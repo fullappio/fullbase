@@ -5,7 +5,7 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{Grant, boundary, denied, digest, event, first, missing, validated_scopes};
+use super::{Grant, denied, digest, event, first, grant_boundary, missing, validated_scopes};
 use crate::{
     account::{input_with_limit, invalid_parameter, iso},
     compute_runtime::Deployment,
@@ -91,7 +91,7 @@ pub(super) async fn issue(
     let expires_at = exp * 1000;
     let policy = json!({"scopes":scopes,"expires":expires_at,"sequence":sequence}).to_string();
     let granted = if grant.trusted { "1=1" } else { GRANTED };
-    let boundary = boundary(grant, "json_extract(?5,'$.scopes')", "json_extract(?5,'$.expires')");
+    let boundary = grant_boundary(grant, "json_extract(?5,'$.scopes')", "json_extract(?5,'$.expires')");
     let insert = db
         .prepare(format!(
             r#"INSERT INTO platform_project_keys

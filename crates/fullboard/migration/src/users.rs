@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 
+use base64::{Engine, engine::general_purpose::STANDARD_PAD_INDIFFERENT};
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use utopia_auth::phpass::ITOA64;
 
 use crate::{
     Result,
@@ -171,6 +173,8 @@ struct Credentials {
 pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut records = BTreeMap::new();
     let mut membership_ids = BTreeSet::new();
+    let mut emails = BTreeMap::new();
+    let mut phones = BTreeMap::new();
     for (line, item) in input.lines().enumerate() {
         let item = item?;
         let line = line + 1;
@@ -185,6 +189,15 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             if !membership_ids.insert((key.0.clone(), member.id.clone())) {
                 return Err(format!("user record {line}: duplicate membership ID in project").into());
             }
+        }
+        if !rows.credentials.email.is_empty()
+            && emails.insert((key.0.clone(), rows.credentials.email.clone()), line).is_some()
+        {
+            return Err(format!("user record {line}: duplicate email in project").into());
+        }
+        let phone = rows.record.user.fields.get("phone").and_then(Value::as_str).unwrap_or_default();
+        if !phone.is_empty() && phones.insert((key.0.clone(), phone.to_owned()), line).is_some() {
+            return Err(format!("user record {line}: duplicate phone in project").into());
         }
         if records.insert(key, rows).is_some() {
             return Err(format!("user record {line}: duplicate user in project").into());
@@ -361,21 +374,19 @@ fn prepare(mut record: UserRecord, line: usize) -> Result<UserRows> {
         }
         Some(_) => return Err(format!("user record {line}: alertsUnsubscribed must be a string array").into()),
     };
-    let target_sessions = target_sessions(&record.user, line)?;
     let mut session_ids = BTreeSet::new();
     let mut session_digests = BTreeSet::new();
     let mut sessions = Vec::new();
     for (index, session) in std::mem::take(&mut record.user.sessions).into_iter().enumerate() {
         let problem = |message: &str| format!("user record {line}, session {}: {message}", index + 1);
-        if !valid_id(&session.id) || session.provider.is_empty() {
+        if !valid_id(&session.id) || session.provider.is_empty() || session.provider.contains('\0') {
             return Err(problem("invalid session ID or provider").into());
         }
-        let secret = secrets::decoded_text(&session.secret)
-            .map_err(|_| problem("could not open the historical session digest"))?;
-        if secret.len() != 64 || !secret.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(problem("expected the SHA-256 digest stored by Appwrite").into());
+        if session.factors.iter().any(|factor| factor.is_empty() || factor.contains('\0')) {
+            return Err(problem("invalid session factor").into());
         }
-        let digest = secret.to_ascii_lowercase();
+        let digest = secrets::decoded_digest(&session.secret)
+            .map_err(|_| problem("expected the SHA-256 digest stored by Appwrite, not a plaintext secret"))?;
         if !session_ids.insert(session.id.clone()) || !session_digests.insert(digest.clone()) {
             return Err(problem("duplicate session ID or digest").into());
         }
@@ -411,6 +422,7 @@ fn prepare(mut record: UserRecord, line: usize) -> Result<UserRows> {
             source_sequence,
         });
     }
+    let target_sessions = target_sessions(&record.user, &session_ids, line)?;
     let memberships = memberships(&record.user, line)?;
     let credentials = credentials(&record.user, line)?;
     let tokens = account_tokens(&record.user, &credentials.email, line)?;
@@ -473,10 +485,8 @@ fn account_tokens(user: &User, email: &str, line: usize) -> Result<Option<Vec<Ac
             return Err(problem("invalid or duplicate identity or destination").into());
         }
         let saved = row.get("secret").ok_or_else(|| problem("missing historical token digest"))?;
-        let digest = secrets::decoded_text(saved).map_err(|_| problem("could not open the historical token digest"))?;
-        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(problem("expected the stored SHA-256 digest").into());
-        }
+        let digest = secrets::decoded_digest(saved)
+            .map_err(|_| problem("expected the stored SHA-256 digest, not a plaintext secret"))?;
         let expire = string_field(row, "expire", line)?;
         let stamp = string_field(row, "$createdAt", line)?;
         let expiry = timestamp(expire).map_err(|_| problem("invalid expiration date"))?;

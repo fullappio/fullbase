@@ -97,7 +97,8 @@ const OBJECT_GRACE: i64 = DAY;
 pub(crate) async fn outbox(env: &Env) -> Result<usize> {
     let db = env.d1("PLATFORM")?;
     let now = now_ms();
-    let events = clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_EVENTS", EVENT_RETENTION), HOUR / 1000, 90 * DAY / 1000);
+    let events =
+        clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_EVENTS", EVENT_RETENTION), HOUR / 1000, 90 * DAY / 1000);
     let audit = clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_AUDIT", AUDIT_RETENTION), HOUR / 1000, 365 * DAY / 1000);
     let console = clamp(
         seconds(env, "_APP_MAINTENANCE_RETENTION_AUDIT_CONSOLE", AUDIT_CONSOLE_RETENTION),
@@ -155,12 +156,20 @@ pub(crate) async fn auth(env: &Env) -> Result<usize> {
 pub(crate) async fn delivery(env: &Env) -> Result<usize> {
     let db = env.d1("PLATFORM")?;
     let now = now_ms();
-    let plans = clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_DELIVERIES", DELIVERY_RETENTION), HOUR / 1000, 90 * DAY / 1000);
-    let pending = clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_DELIVERIES_PENDING", PENDING_RETENTION), DAY / 1000, 365 * DAY / 1000);
-    let messages = clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_MESSAGES", MESSAGE_RETENTION), DAY / 1000, 365 * DAY / 1000);
+    let plans =
+        clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_DELIVERIES", DELIVERY_RETENTION), HOUR / 1000, 90 * DAY / 1000);
+    let pending = clamp(
+        seconds(env, "_APP_MAINTENANCE_RETENTION_DELIVERIES_PENDING", PENDING_RETENTION),
+        DAY / 1000,
+        365 * DAY / 1000,
+    );
+    let messages =
+        clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_MESSAGES", MESSAGE_RETENTION), DAY / 1000, 365 * DAY / 1000);
     let vcs = clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_VCS", VCS_RETENTION), HOUR / 1000, 90 * DAY / 1000);
-    let migrations = clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_MIGRATIONS", MIGRATION_RETENTION), DAY / 1000, 365 * DAY / 1000);
-    let notifications = clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_ALERTS", NOTIFICATION_RETENTION), DAY / 1000, 365 * DAY / 1000);
+    let migrations =
+        clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_MIGRATIONS", MIGRATION_RETENTION), DAY / 1000, 365 * DAY / 1000);
+    let notifications =
+        clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_ALERTS", NOTIFICATION_RETENTION), DAY / 1000, 365 * DAY / 1000);
 
     let plans_cutoff = (now - plans * 1000) as f64;
     let pending_cutoff = (now - pending * 1000) as f64;
@@ -178,23 +187,17 @@ pub(crate) async fn delivery(env: &Env) -> Result<usize> {
     let webhook_args = [D1Type::Real(plans_cutoff), D1Type::Integer(BATCH)];
     total.add(env, "retention.webhook_deliveries", prune(&db, SQL_WEBHOOK_DELIVERIES, &webhook_args)).await;
     let webhook_pending_args = [D1Type::Real(pending_cutoff), D1Type::Integer(BATCH)];
-    total
-        .add(env, "retention.webhook_pending", prune(&db, SQL_WEBHOOK_PENDING, &webhook_pending_args))
-        .await;
+    total.add(env, "retention.webhook_pending", prune(&db, SQL_WEBHOOK_PENDING, &webhook_pending_args)).await;
     let message_args = [D1Type::Text(messages_cutoff.as_str()), D1Type::Integer(BATCH)];
     total.add(env, "retention.messages", prune(&db, SQL_MESSAGES, &message_args)).await;
     let vcs_args = [D1Type::Real(vcs_cutoff), D1Type::Integer(BATCH)];
     total.add(env, "retention.vcs_jobs", prune(&db, SQL_VCS_JOBS, &vcs_args)).await;
     let transfer_args = [D1Type::Real(transfers_cutoff), D1Type::Integer(BATCH)];
     total.add(env, "retention.transfers", prune(&db, SQL_TRANSFERS, &transfer_args)).await;
-    let migration_args =
-        [D1Type::Text(migrations_cutoff.as_str()), D1Type::Real(now as f64), D1Type::Integer(BATCH)];
+    let migration_args = [D1Type::Text(migrations_cutoff.as_str()), D1Type::Real(now as f64), D1Type::Integer(BATCH)];
     total.add(env, "retention.migrations", prune(&db, SQL_MIGRATIONS, &migration_args)).await;
-    let notification_args = [
-        D1Type::Text(notifications_cutoff.as_str()),
-        D1Type::Text(dangling_cutoff.as_str()),
-        D1Type::Integer(BATCH),
-    ];
+    let notification_args =
+        [D1Type::Text(notifications_cutoff.as_str()), D1Type::Text(dangling_cutoff.as_str()), D1Type::Integer(BATCH)];
     total.add(env, "retention.notifications", prune(&db, SQL_NOTIFICATIONS, &notification_args)).await;
     let invite_args = [D1Type::Real(invite_cutoff), D1Type::Integer(BATCH)];
     total.add(env, "retention.invite_mail", prune(&db, SQL_INVITE_SANITIZE, &invite_args)).await;
@@ -206,9 +209,14 @@ pub(crate) async fn delivery(env: &Env) -> Result<usize> {
 pub(crate) async fn logs(env: &Env) -> Result<usize> {
     let db = env.d1("PLATFORM")?;
     let now = now_ms();
-    let executions = clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_EXECUTION", EXECUTION_RETENTION), HOUR / 1000, 365 * DAY / 1000);
+    let executions =
+        clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_EXECUTION", EXECUTION_RETENTION), HOUR / 1000, 365 * DAY / 1000);
     let usage = clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_USAGE", USAGE_RETENTION), DAY / 1000, 3650 * DAY / 1000);
-    let deployments = clamp(seconds(env, "_APP_MAINTENANCE_RETENTION_DEPLOYMENTS", DEPLOYMENT_RETENTION), DAY / 1000, 365 * DAY / 1000);
+    let deployments = clamp(
+        seconds(env, "_APP_MAINTENANCE_RETENTION_DEPLOYMENTS", DEPLOYMENT_RETENTION),
+        DAY / 1000,
+        365 * DAY / 1000,
+    );
 
     let executions_cutoff = (now - executions * 1000) as f64;
     let usage_cutoff = (now - usage * 1000) as f64;
@@ -220,7 +228,7 @@ pub(crate) async fn logs(env: &Env) -> Result<usize> {
     let log_args = [D1Type::Real(executions_cutoff), D1Type::Integer(LOG_BATCH)];
     total.add(env, "retention.site_logs", prune(&db, SQL_SITE_LOGS, &log_args)).await;
     total.add(env, "retention.executions", prune(&db, SQL_EXECUTIONS, &log_args)).await;
-    let upload_args = [D1Type::Integer(COMPUTE_BATCH)];
+    let upload_args = [D1Type::Integer(COMPUTE_BATCH), D1Type::Real(now as f64)];
     total.add(env, "retention.uploads", prune(&db, SQL_CANCELED_UPLOADS, &upload_args)).await;
     let deployment_args = [D1Type::Real(deployments_cutoff), D1Type::Real(now as f64), D1Type::Integer(COMPUTE_BATCH)];
     total.add(env, "retention.deployments", prune(&db, SQL_DEPLOYMENTS, &deployment_args)).await;
@@ -252,11 +260,7 @@ async fn expire_outbox(db: &D1Database, predicate: &str, cutoff: &str, batch: &D
         .prepare(format!("DELETE FROM platform_outbox WHERE id IN ({deletable})"))
         .bind_refs([&D1Type::Text(cutoff), batch])?;
     let results = db.batch(vec![log, events]).await?;
-    Ok(results
-        .get(1)
-        .and_then(|result| result.meta().ok().flatten())
-        .and_then(|meta| meta.changes)
-        .unwrap_or(0))
+    Ok(results.get(1).and_then(|result| result.meta().ok().flatten()).and_then(|meta| meta.changes).unwrap_or(0))
 }
 
 fn outbox_batch(env: &Env) -> D1Type<'static> {
@@ -438,6 +442,9 @@ const SQL_CANCELED_UPLOADS: &str = r#"DELETE FROM platform_compute_uploads WHERE
     SELECT u.rowid FROM platform_compute_uploads u
     JOIN platform_compute_deployments d ON (d.project_id,d.id)=(u.project_id,u.deployment_id)
     WHERE d.status IN ('failed','canceled','ready') AND u.received<u.parts
+      AND NOT EXISTS (
+          SELECT 1 FROM platform_compute_build_intents b
+          WHERE (b.project_id,b.deployment_id)=(u.project_id,u.deployment_id) AND b.lease_until_ms>?2)
     ORDER BY u.created_at_ms LIMIT ?1)"#;
 
 /// A terminal deployment is deleted only when it is neither the active nor the
@@ -491,9 +498,9 @@ async fn objects(env: &Env) -> Result<usize> {
     let mut deleted = 0;
     match env.bucket("AVATARS") {
         Ok(bucket) => deleted += avatars(&db, &bucket).await?,
-        Err(_) => worker::console_log!(
-            "Retention: the AVATARS binding is unavailable; orphaned avatar objects stay pending"
-        ),
+        Err(_) => {
+            worker::console_log!("Retention: the AVATARS binding is unavailable; orphaned avatar objects stay pending")
+        }
     }
     match env.bucket("FUNCTIONS") {
         Ok(bucket) => deleted += function_inputs(&db, &bucket).await?,
@@ -538,21 +545,13 @@ fn parse_avatar(key: &str) -> Option<Avatar<'_>> {
     let parts = key.split('/').collect::<Vec<_>>();
     match parts.as_slice() {
         ["_photos", owner, photo] => Some(Avatar { project: None, team: false, owner: *owner, photo: *photo }),
-        ["_photos_teams", owner, photo] => {
-            Some(Avatar { project: None, team: true, owner: *owner, photo: *photo })
+        ["_photos_teams", owner, photo] => Some(Avatar { project: None, team: true, owner: *owner, photo: *photo }),
+        [project, "avatars", "users", owner, photo] => {
+            Some(Avatar { project: Some(*project), team: false, owner: *owner, photo: *photo })
         }
-        [project, "avatars", "users", owner, photo] => Some(Avatar {
-            project: Some(*project),
-            team: false,
-            owner: *owner,
-            photo: *photo,
-        }),
-        [project, "avatars", "teams", owner, photo] => Some(Avatar {
-            project: Some(*project),
-            team: true,
-            owner: *owner,
-            photo: *photo,
-        }),
+        [project, "avatars", "teams", owner, photo] => {
+            Some(Avatar { project: Some(*project), team: true, owner: *owner, photo: *photo })
+        }
         _ => None,
     }
 }
@@ -561,22 +560,22 @@ async fn avatar_live(db: &D1Database, avatar: &Avatar<'_>) -> Result<bool> {
     let table = if avatar.team { "platform_team_photos" } else { "platform_user_photos" };
     let column = if avatar.team { "team_id" } else { "user_id" };
     let sql = match avatar.project {
-        Some(_) => format!(
-            "SELECT 1 AS live FROM {table} WHERE project_id=?1 AND {column}=?2 AND photo_id=?3 LIMIT 1"
-        ),
+        Some(_) => format!("SELECT 1 AS live FROM {table} WHERE project_id=?1 AND {column}=?2 AND photo_id=?3 LIMIT 1"),
         None => format!("SELECT 1 AS live FROM {table} WHERE {column}=?1 AND photo_id=?2 LIMIT 1"),
     };
     let row = match avatar.project {
-        Some(project) => db
-            .prepare(sql)
-            .bind_refs([D1Type::Text(project), D1Type::Text(avatar.owner), D1Type::Text(avatar.photo)].iter())?
-            .first::<i32>(Some("live"))
-            .await?,
-        None => db
-            .prepare(sql)
-            .bind_refs([D1Type::Text(avatar.owner), D1Type::Text(avatar.photo)].iter())?
-            .first::<i32>(Some("live"))
-            .await?,
+        Some(project) => {
+            db.prepare(sql)
+                .bind_refs([D1Type::Text(project), D1Type::Text(avatar.owner), D1Type::Text(avatar.photo)].iter())?
+                .first::<i32>(Some("live"))
+                .await?
+        }
+        None => {
+            db.prepare(sql)
+                .bind_refs([D1Type::Text(avatar.owner), D1Type::Text(avatar.photo)].iter())?
+                .first::<i32>(Some("live"))
+                .await?
+        }
     };
     Ok(row.is_some())
 }
@@ -652,13 +651,15 @@ async fn write_cursor(db: &D1Database, name: &str, read: &Cursor, next: &str) ->
             r#"UPDATE platform_worker_jobs SET cursor=?3,revision=revision+1
                WHERE name=?1 AND cursor=?2 AND revision=?4 RETURNING name"#,
         )
-        .bind_refs([
-            D1Type::Text(name),
-            D1Type::Text(read.value.as_str()),
-            D1Type::Text(next),
-            D1Type::Real(read.revision as f64),
-        ]
-        .iter())?
+        .bind_refs(
+            [
+                D1Type::Text(name),
+                D1Type::Text(read.value.as_str()),
+                D1Type::Text(next),
+                D1Type::Real(read.revision as f64),
+            ]
+            .iter(),
+        )?
         .first::<String>(Some("name"))
         .await?;
     if updated.is_some() || !read.value.is_empty() || read.revision != 0 {
@@ -766,16 +767,18 @@ async fn record(env: &Env, name: &str, started: i64, observed: usize, error: Opt
                    observed=CAST(?6 AS INTEGER),
                    last_error=?7"#,
         )
-        .bind_refs([
-            D1Type::Text(name),
-            D1Type::Real(started as f64),
-            D1Type::Real(finished as f64),
-            success,
-            failure,
-            D1Type::Real(observed as f64),
-            error.map_or(D1Type::Null, D1Type::Text),
-        ]
-        .iter())?
+        .bind_refs(
+            [
+                D1Type::Text(name),
+                D1Type::Real(started as f64),
+                D1Type::Real(finished as f64),
+                success,
+                failure,
+                D1Type::Real(observed as f64),
+                error.map_or(D1Type::Null, D1Type::Text),
+            ]
+            .iter(),
+        )?
         .run()
         .await?;
     Ok(())

@@ -31,7 +31,7 @@ candidate route tables. Regenerate after changing a route table or a reference a
 | Console | 14 | 14 | 0 | 0 |
 | Databases | 207 | 207 | 0 | 0 |
 | Functions | 34 | 30 | 4 | 0 |
-| General | 6 | 2 | 0 | 4 |
+| General | 5 | 2 | 0 | 3 |
 | GraphQL | 3 | 3 | 0 | 0 |
 | Health | 15 | 15 | 0 | 0 |
 | Locale | 8 | 8 | 0 | 0 |
@@ -54,9 +54,9 @@ candidate route tables. Regenerate after changing a route table or a reference a
 | VCS | 24 | 24 | 0 | 0 |
 | Videos | 25 | 24 | 1 | 0 |
 | Webhooks | 12 | 12 | 0 | 0 |
-| **Total** | **912** | **882** | **26** | **4** |
+| **Total** | **911** | **882** | **26** | **3** |
 
-882 of 912 reference HTTP declarations are dispatched (96.7 %), 26 are partial and 4 are missing.
+882 of 911 reference HTTP declarations are dispatched (96.8 %), 26 are partial and 3 are missing.
 
 ## Routes
 
@@ -188,9 +188,9 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `DELETE /v1/avatars/teams/:teamId/photo` | dispatched | `crates/fullboard/worker/src/avatars/photo.rs:76` | `teams.write` | `scenarios/avatars.json` |
 | `GET /v1/avatars/teams/:teamId/photo` | dispatched | `crates/fullboard/worker/src/avatars/photo.rs:76` | `teams.read` | `scenarios/avatars.json` |
 | `PUT /v1/avatars/teams/:teamId/photo` | dispatched | `crates/fullboard/worker/src/avatars/photo.rs:76` | `teams.write` | `scenarios/avatars.json` |
-| `DELETE /v1/teams/:teamId/photo` | dispatched | `crates/fullboard/worker/src/avatars.rs:33` | `teams.write` | `fixtures/avatars-proof.mjs` |
-| `GET /v1/teams/:teamId/photo` | dispatched | `crates/fullboard/worker/src/avatars.rs:33` | `teams.read` | `scenarios/avatars.json` |
-| `PUT /v1/teams/:teamId/photo` | dispatched | `crates/fullboard/worker/src/avatars.rs:33` | `teams.write` | `fixtures/avatars-proof.mjs` |
+| `DELETE /v1/teams/:teamId/photo` | dispatched | `crates/fullboard/worker/src/avatars.rs:39` | `teams.write` | `fixtures/avatars-proof.mjs` |
+| `GET /v1/teams/:teamId/photo` | dispatched | `crates/fullboard/worker/src/avatars.rs:39` | `teams.read` | `scenarios/avatars.json` |
+| `PUT /v1/teams/:teamId/photo` | dispatched | `crates/fullboard/worker/src/avatars.rs:39` | `teams.write` | `fixtures/avatars-proof.mjs` |
 
 ### Console
 
@@ -471,7 +471,6 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `GET /.well-known/acme-challenge/*` | dispatched | `crates/fullboard/worker/src/project/proxy.rs:475` | `public` | — |
 | `GET /humans.txt` | missing | — | `public` | — |
 | `GET /robots.txt` | missing | — | `public` | — |
-| `OPTIONS preflight` | missing | — | — | `scenarios/http-origins.json` |
 
 ### GraphQL
 
@@ -505,14 +504,14 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 
 | Reference | Status | Handler | Scope | Proof |
 |---|---|---|---|---|
-| `GET /v1/locale` | dispatched | `crates/fullboard/worker/src/locale.rs:72` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
-| `GET /v1/locale/codes` | dispatched | `crates/fullboard/worker/src/locale.rs:73` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
-| `GET /v1/locale/continents` | dispatched | `crates/fullboard/worker/src/locale.rs:74` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
-| `GET /v1/locale/countries` | dispatched | `crates/fullboard/worker/src/locale.rs:75` | `locale.read` | `scenarios/project-controls.json, scenarios/project-keys.json` |
-| `GET /v1/locale/countries/eu` | dispatched | `crates/fullboard/worker/src/locale.rs:76` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
-| `GET /v1/locale/countries/phones` | dispatched | `crates/fullboard/worker/src/locale.rs:77` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
-| `GET /v1/locale/currencies` | dispatched | `crates/fullboard/worker/src/locale.rs:78` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
-| `GET /v1/locale/languages` | dispatched | `crates/fullboard/worker/src/locale.rs:79` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
+| `GET /v1/locale` | dispatched | `crates/fullboard/worker/src/locale.rs:87` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
+| `GET /v1/locale/codes` | dispatched | `crates/fullboard/worker/src/locale.rs:88` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
+| `GET /v1/locale/continents` | dispatched | `crates/fullboard/worker/src/locale.rs:89` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
+| `GET /v1/locale/countries` | dispatched | `crates/fullboard/worker/src/locale.rs:90` | `locale.read` | `scenarios/project-controls.json, scenarios/project-keys.json` |
+| `GET /v1/locale/countries/eu` | dispatched | `crates/fullboard/worker/src/locale.rs:91` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
+| `GET /v1/locale/countries/phones` | dispatched | `crates/fullboard/worker/src/locale.rs:92` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
+| `GET /v1/locale/currencies` | dispatched | `crates/fullboard/worker/src/locale.rs:93` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
+| `GET /v1/locale/languages` | dispatched | `crates/fullboard/worker/src/locale.rs:94` | `locale.read` | `fixtures/config-coverage-proof.mjs` |
 
 ### Messaging
 
@@ -629,17 +628,17 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 
 | Reference | Status | Handler | Scope | Proof |
 |---|---|---|---|---|
-| `GET /v1/organization/projects` | dispatched | `crates/fullboard/worker/src/project/directory.rs:82` | `projects.read` | `scenarios/catalog-projects.json` |
-| `POST /v1/organization/projects` | dispatched | `crates/fullboard/worker/src/project/directory.rs:82` | `projects.write` | `scenarios/catalog-projects.json` |
-| `DELETE /v1/organization/projects/:projectId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:105` | `projects.write` | `scenarios/catalog-projects.json` |
-| `GET /v1/organization/projects/:projectId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:103` | `projects.read` | `scenarios/catalog-projects.json, scenarios/organization-transfers.json` |
-| `PATCH /v1/organization/projects/:projectId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:104` | `projects.write` | `scenarios/catalog-projects.json` |
-| `GET /v1/organization/projects/:projectId/keys` | dispatched | `crates/fullboard/worker/src/project/directory.rs:107` | `organization.projects.keys.read, keys.read` | `scenarios/organization-keys.json` |
-| `POST /v1/organization/projects/:projectId/keys` | dispatched | `crates/fullboard/worker/src/project/directory.rs:107` | `organization.projects.keys.write, keys.write` | `scenarios/organization-keys.json` |
-| `DELETE /v1/organization/projects/:projectId/keys/:keyId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:107` | `organization.projects.keys.write, keys.write` | `scenarios/organization-keys.json` |
-| `GET /v1/organization/projects/:projectId/keys/:keyId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:107` | `organization.projects.keys.read, keys.read` | `scenarios/organization-keys.json` |
-| `PUT /v1/organization/projects/:projectId/keys/:keyId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:107` | `organization.projects.keys.write, keys.write` | `scenarios/organization-keys.json` |
-| `POST /v1/organization/projects/:projectId/keys/ephemeral` | dispatched | `crates/fullboard/worker/src/project/directory.rs:107` | `organization.projects.keys.write, keys.write` | `fixtures/catalog-projects-proof.sql` |
+| `GET /v1/organization/projects` | dispatched | `crates/fullboard/worker/src/project/directory.rs:78` | `projects.read` | `scenarios/catalog-projects.json` |
+| `POST /v1/organization/projects` | dispatched | `crates/fullboard/worker/src/project/directory.rs:78` | `projects.write` | `scenarios/catalog-projects.json` |
+| `DELETE /v1/organization/projects/:projectId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:101` | `projects.write` | `scenarios/catalog-projects.json` |
+| `GET /v1/organization/projects/:projectId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:99` | `projects.read` | `scenarios/catalog-projects.json, scenarios/organization-transfers.json` |
+| `PATCH /v1/organization/projects/:projectId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:100` | `projects.write` | `scenarios/catalog-projects.json` |
+| `GET /v1/organization/projects/:projectId/keys` | dispatched | `crates/fullboard/worker/src/project/directory.rs:103` | `organization.projects.keys.read, keys.read` | `scenarios/organization-keys.json` |
+| `POST /v1/organization/projects/:projectId/keys` | dispatched | `crates/fullboard/worker/src/project/directory.rs:103` | `organization.projects.keys.write, keys.write` | `scenarios/organization-keys.json` |
+| `DELETE /v1/organization/projects/:projectId/keys/:keyId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:103` | `organization.projects.keys.write, keys.write` | `scenarios/organization-keys.json` |
+| `GET /v1/organization/projects/:projectId/keys/:keyId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:103` | `organization.projects.keys.read, keys.read` | `scenarios/organization-keys.json` |
+| `PUT /v1/organization/projects/:projectId/keys/:keyId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:103` | `organization.projects.keys.write, keys.write` | `scenarios/organization-keys.json` |
+| `POST /v1/organization/projects/:projectId/keys/ephemeral` | dispatched | `crates/fullboard/worker/src/project/directory.rs:103` | `organization.projects.keys.write, keys.write` | `fixtures/catalog-projects-proof.sql` |
 | `GET /v1/organization/transfers` | dispatched | `crates/fullboard/worker/src/project/directory/transfers.rs:40` | `projects.read` | `scenarios/organization-transfers.json` |
 | `POST /v1/organization/transfers` | dispatched | `crates/fullboard/worker/src/project/directory/transfers.rs:41` | `projects.write` | `scenarios/organization-transfers.json` |
 | `DELETE /v1/organization/transfers/:transferId` | dispatched | `crates/fullboard/worker/src/project/directory/transfers.rs:48` | `projects.write` | `scenarios/organization-transfers.json` |
@@ -852,17 +851,17 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 
 | Reference | Status | Handler | Scope | Proof |
 |---|---|---|---|---|
-| `GET /v1/projects` | dispatched | `crates/fullboard/worker/src/project/directory.rs:85` | `projects.read` | `scenarios/catalog-projects.json` |
-| `POST /v1/projects` | dispatched | `crates/fullboard/worker/src/project/directory.rs:85` | `projects.write` | `scenarios/catalog-projects.json` |
-| `PATCH /v1/projects/:projectId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:104` | `projects.write` | `scenarios/catalog-projects.json` |
-| `PATCH /v1/projects/:projectId/auth/mock-numbers` | dispatched | `crates/fullboard/worker/src/project/directory.rs:109` | `projects.write` | `fixtures/catalog-projects-proof.sql` |
+| `GET /v1/projects` | dispatched | `crates/fullboard/worker/src/project/directory.rs:81` | `projects.read` | `scenarios/catalog-projects.json` |
+| `POST /v1/projects` | dispatched | `crates/fullboard/worker/src/project/directory.rs:81` | `projects.write` | `scenarios/catalog-projects.json` |
+| `PATCH /v1/projects/:projectId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:100` | `projects.write` | `scenarios/catalog-projects.json` |
+| `PATCH /v1/projects/:projectId/auth/mock-numbers` | dispatched | `crates/fullboard/worker/src/project/directory.rs:105` | `projects.write` | `fixtures/catalog-projects-proof.sql` |
 | `PATCH /v1/projects/:projectId/oauth2` | dispatched | `crates/fullboard/worker/src/project.rs:254` | `projects.write` | `scenarios/project-oauth2.json` |
-| `GET /v1/projects/:projectId/schedules` | dispatched | `crates/fullboard/worker/src/project/directory.rs:115` | `schedules.read` | `fixtures/catalog-projects-proof.sql` |
-| `POST /v1/projects/:projectId/schedules` | dispatched | `crates/fullboard/worker/src/project/directory.rs:115` | `schedules.write` | `fixtures/catalog-projects-proof.sql` |
-| `GET /v1/projects/:projectId/schedules/:scheduleId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:122` | `schedules.read` | `fixtures/catalog-projects-proof.sql` |
-| `GET /v1/projects/:projectId/stages` | dispatched | `crates/fullboard/worker/src/project/directory.rs:110` | `stages.read` | `fixtures/catalog-projects-proof.sql` |
-| `PATCH /v1/projects/:projectId/stages/:stageId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:112` | `stages.write` | `fixtures/catalog-projects-proof.sql` |
-| `PATCH /v1/projects/:projectId/team` | dispatched | `crates/fullboard/worker/src/project/directory.rs:108` | `projects.write` | `fixtures/catalog-projects-proof.sql` |
+| `GET /v1/projects/:projectId/schedules` | dispatched | `crates/fullboard/worker/src/project/directory.rs:111` | `schedules.read` | `fixtures/catalog-projects-proof.sql` |
+| `POST /v1/projects/:projectId/schedules` | dispatched | `crates/fullboard/worker/src/project/directory.rs:111` | `schedules.write` | `fixtures/catalog-projects-proof.sql` |
+| `GET /v1/projects/:projectId/schedules/:scheduleId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:118` | `schedules.read` | `fixtures/catalog-projects-proof.sql` |
+| `GET /v1/projects/:projectId/stages` | dispatched | `crates/fullboard/worker/src/project/directory.rs:106` | `stages.read` | `fixtures/catalog-projects-proof.sql` |
+| `PATCH /v1/projects/:projectId/stages/:stageId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:108` | `stages.write` | `fixtures/catalog-projects-proof.sql` |
+| `PATCH /v1/projects/:projectId/team` | dispatched | `crates/fullboard/worker/src/project/directory.rs:104` | `projects.write` | `fixtures/catalog-projects-proof.sql` |
 | `DELETE /v1/projects/:projectId/templates/email` | dispatched | `crates/fullboard/worker/src/project.rs:268` | `projects.write` | `fixtures/catalog-projects-proof.sql` |
 | `DELETE /v1/projects/:projectId/templates/email/:type/:locale` | dispatched | `crates/fullboard/worker/src/project.rs:268` | `projects.write` | `fixtures/catalog-projects-proof.sql` |
 
@@ -1260,10 +1259,10 @@ Mismatches and stale claims found while reconciling:
 
 ## Reconciliation notes
 
-- The matrix has **912** reference HTTP contracts; the registry has **1,510** contracts of all
+- The matrix has **911** reference HTTP contracts; the registry has **1,510** contracts of all
   kinds (HTTP, aliases, transport, MQTT, WebSocket, console sources, commands, config).
 - The registry's `implemented_unverified` state is route- and handler-level. This matrix marks **26** routes partial, mostly because a documented 501/503 path remains.
-- Missing routes: `GET /v1/ping`, `GET /humans.txt`, `GET /robots.txt`, `OPTIONS preflight`.
+- Missing routes: `GET /v1/ping`, `GET /humans.txt`, `GET /robots.txt`.
 
 ## Protocol surfaces
 

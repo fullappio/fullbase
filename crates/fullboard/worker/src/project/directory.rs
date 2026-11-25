@@ -5,11 +5,7 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{
-    Grant, Project,
-    model::{Format},
-    private_json,
-};
+use super::{Grant, Project, model::Format, private_json};
 use crate::{
     access::{self, Access, Denial, Scope},
     account::invalid_parameter,
@@ -237,12 +233,8 @@ impl<'a> Route<'a> {
         }
         let format = Format::read(request, env)?;
         match self {
-            Self::List { .. } if is_organization_key(&user) => {
-                list_team(request, env, &db, &team, format, false).await
-            }
-            Self::Get(id) if is_organization_key(&user) => {
-                get_team(env, &db, &team, id, format, false).await
-            }
+            Self::List { .. } if is_organization_key(&user) => list_team(request, env, &db, &team, format, false).await,
+            Self::Get(id) if is_organization_key(&user) => get_team(env, &db, &team, id, format, false).await,
             Self::List { organization } => {
                 list(request, env, &db, &user, &team, organization, format, keys_visible).await
             }
@@ -593,14 +585,9 @@ pub(super) fn project_model(project: &Project, format: Format) -> Result<Map<Str
     let mut model = project.view(&auth)?;
     format.shape(&mut model);
     if format.before((1, 9, 5)) {
-        let raw = compat::ProjectRaw {
-            id: &project.id,
-            metadata: Some(&metadata),
-            auths: Some(&auth),
-            ..Default::default()
-        };
-        let context =
-            compat::Context { projects: std::slice::from_ref(&raw), ..Default::default() };
+        let raw =
+            compat::ProjectRaw { id: &project.id, metadata: Some(&metadata), auths: Some(&auth), ..Default::default() };
+        let context = compat::Context { projects: std::slice::from_ref(&raw), ..Default::default() };
         compat::shape_response_selected(format.selection(), "project", &mut model, &context);
     }
     let Value::Object(fields) = model else {
@@ -619,12 +606,7 @@ struct Assets {
 }
 
 /// Loads the current project, platforms, webhooks and keys for one legacy response.
-async fn assets(
-    env: &Env,
-    db: &D1Database,
-    user: &SessionUser,
-    project: &Project,
-) -> Result<Assets> {
+async fn assets(env: &Env, db: &D1Database, user: &SessionUser, project: &Project) -> Result<Assets> {
     let proof = json!({"user": user.user_id, "session": user.session_id, "digest": user.digest}).to_string();
     let grant = Grant {
         project: &project.id,

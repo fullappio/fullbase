@@ -27,25 +27,78 @@
 //   node crates/fullboard/migration/fixtures/permissions-proof.mjs \
 //     crates/fullboard/worker/build /tmp/fullboard-permissions-state
 //
+// Without arguments it runs only the grammar matrix: it compiles
+// `crates/fullboard/worker/src/permissions/grammar.rs` as a standalone test
+// binary, so the role/permission rules and their exact messages are proven even
+// while another module leaves the Worker crate uncompilable.
+//
+//   node crates/fullboard/migration/fixtures/permissions-proof.mjs
+//
 // The fixture directory is applied to the state before the Worker starts, so the
 // run does not depend on a pre-populated database.
 
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { migrate, sha256, sessionCredential } from "./worker-harness.mjs";
 
-const [bundle, dataDirectory] = process.argv.slice(2);
-if (!bundle || !dataDirectory) {
-  throw new Error("Usage: node permissions-proof.mjs <worker bundle directory> <local D1 persistence directory>");
+const here = dirname(fileURLToPath(import.meta.url));
+const arguments_ = process.argv.slice(2);
+const [bundle, dataDirectory] = arguments_;
+if (arguments_.length !== 0 && arguments_.length !== 2) {
+  throw new Error(
+    "Usage: node permissions-proof.mjs [<worker bundle directory> <local D1 persistence directory>]",
+  );
+}
+if (arguments_.length === 0) {
+  runGrammarProof();
+  process.exit(0);
+}
+
+function runGrammarProof() {
+  const directory = mkdtempSync(resolve(tmpdir(), "permissions-proof-"));
+  try {
+    const binary = resolve(directory, "grammar-test");
+    execFileSync(
+      "rustup",
+      [
+        "run",
+        "1.99.1",
+        "rustc",
+        "--edition",
+        "2024",
+        "--test",
+        resolve(here, "../../worker/src/permissions/grammar.rs"),
+        "-o",
+        binary,
+      ],
+      { stdio: "inherit" },
+    );
+    const output = execFileSync(binary, ["--test-threads=1"], { encoding: "utf8" });
+    const tests = [...output.matchAll(/^test (.+) \.\.\. ok$/gm)].map((match) => match[1]);
+    if (tests.length === 0) {
+      throw new Error(`the grammar test binary reported no passing tests:\n${output}`);
+    }
+    process.stdout.write(
+      JSON.stringify({
+        suite: "permissions-proof",
+        mode: "grammar",
+        status: "passed",
+        scenarios: tests.map((name) => `permissions-proof:${name}`),
+      }) + "\n",
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 const require = createRequire(new URL("../../worker/package.json", import.meta.url));
 const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
-const here = dirname(fileURLToPath(import.meta.url));
 const migrations = process.env.FULLBOARD_MIGRATIONS_DIR ?? resolve(here, "../../worker/migrations");
 
 const project = "permissions-proof";

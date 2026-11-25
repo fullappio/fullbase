@@ -7,12 +7,18 @@
 //! | `Token::__construct($length)`, `generate()` | [`token`] |
 //! | `Code::__construct($length)`, `generate()` | [`code`] |
 //! | `bin2hex()` | [`hex`] |
+//! | `hex2bin()` | [`unhex`] |
 //! | `PKCE::base64UrlEncode()`, `base64UrlDecode()` | [`base64_url_encode`], [`base64_url_decode`] |
 //!
 //! `Token::generate()` draws `max(1, ceil($length / 2))` random bytes, hex-encodes
 //! them, and cuts the string to `$length`: an odd length discards one hex digit.
 //! `Code::generate()` draws one uniform digit per position; [`code`] uses
 //! rejection sampling so every digit has the same probability.
+//!
+//! [`base64_url_decode`] is the reference's strict decoder after its `strtr()`:
+//! both alphabets are accepted (`+`/`/` survive the translation, `-`/`_` become
+//! them), `\t`, `\n`, `\r` and spaces are skipped, and padding is validated
+//! (`Zg` and `Zg==` decode, `Zg=` and `Z=g=` do not).
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
@@ -83,16 +89,92 @@ pub fn base64_url_encode(value: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(value)
 }
 
-/// `base64UrlDecode()`, also accepting padded input: PHP decodes it after
-/// translating `-_` back to `+/`, and its strict decoder accepts `=`.
+/// `base64UrlDecode()`: `base64_decode(strtr($value, '-_', '+/'), true)`.
+///
+/// Both alphabets decode, as in the reference: `strtr()` rewrites `-` and `_`
+/// but leaves `+` and `/` alone. PHP's strict decoder skips `\t`, `\n`, `\r`
+/// and spaces, and fails on anything else, on data after padding, on a lone
+/// final character, and on padding that does not complete the final quartet.
 #[must_use]
 pub fn base64_url_decode(value: &str) -> Option<Vec<u8>> {
-    URL_SAFE_NO_PAD.decode(value.trim_end_matches('=')).ok()
+    /// `base64_reverse_table` for the characters the reference's `strtr()` can
+    /// leave: the standard alphabet.
+    fn digit(byte: u8) -> Option<u8> {
+        match byte {
+            b'A'..=b'Z' => Some(byte - b'A'),
+            b'a'..=b'z' => Some(byte - b'a' + 26),
+            b'0'..=b'9' => Some(byte - b'0' + 52),
+            b'+' | b'-' => Some(62),
+            b'/' | b'_' => Some(63),
+            _ => None,
+        }
+    }
+
+    let mut decoded = Vec::with_capacity(value.len() / 4 * 3 + 3);
+    let mut quartet = [0u8; 4];
+    let mut filled = 0;
+    let mut padding = 0usize;
+    for byte in value.bytes() {
+        if matches!(byte, b'\t' | b'\n' | b'\r' | b' ') {
+            continue;
+        }
+        if byte == b'=' {
+            padding += 1;
+            continue;
+        }
+        let digit = digit(byte)?;
+        // `=` only pads the end of the string: more data after it is invalid.
+        if padding > 0 {
+            return None;
+        }
+        quartet[filled] = digit;
+        filled += 1;
+        if filled == 4 {
+            decoded.push(quartet[0] << 2 | quartet[1] >> 4);
+            decoded.push(quartet[1] << 4 | quartet[2] >> 2);
+            decoded.push(quartet[2] << 6 | quartet[3]);
+            filled = 0;
+        }
+    }
+    match filled {
+        // A single leftover character carries six bits, not a byte.
+        1 => return None,
+        2 => decoded.push(quartet[0] << 2 | quartet[1] >> 4),
+        3 => {
+            decoded.push(quartet[0] << 2 | quartet[1] >> 4);
+            decoded.push(quartet[1] << 4 | quartet[2] >> 2);
+        }
+        _ => {}
+    }
+    if padding > 0 && (padding > 2 || (filled + padding) % 4 != 0) {
+        return None;
+    }
+    Some(decoded)
+}
+
+/// `hex2bin()`: the bytes of a hexadecimal string, either case, or `None` where
+/// PHP returns `false` (an odd length or a non-hexadecimal character).
+#[must_use]
+pub fn unhex(value: &str) -> Option<Vec<u8>> {
+    fn digit(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    let bytes = value.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    bytes.chunks_exact(2).map(|pair| Some((digit(pair[0])? << 4) | digit(pair[1])?)).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{base64_url_decode, base64_url_encode, code, hex, token};
+    use super::{base64_url_decode, base64_url_encode, code, hex, token, unhex};
 
     #[test]
     fn tokens_are_hex_and_exactly_the_requested_length() {
@@ -134,8 +216,66 @@ mod tests {
         assert_eq!(base64_url_decode("-_8").as_deref(), Some(&[0xfb, 0xff][..]));
         assert_eq!(base64_url_decode("-__8").as_deref(), Some(&[0xfb, 0xff, 0xfc][..]));
         assert_eq!(base64_url_decode("-__!"), None);
-        // PHP's strict decoder accepts padding; generated values never carry it.
+    }
+
+    /// `base64_decode(strtr($value, '-_', '+/'), true)`: both alphabets decode,
+    /// PHP's whitespace is skipped, and padding must complete the final quartet.
+    #[test]
+    fn base64url_decode_is_php_strict() {
+        // The standard alphabet survives the reference's translation.
+        assert_eq!(base64_url_decode("+/8").as_deref(), Some(&[0xfb, 0xff][..]));
+        assert_eq!(base64_url_decode("-_8").as_deref(), Some(&[0xfb, 0xff][..]));
+        // PHP's strict decoder skips exactly these four bytes.
+        assert_eq!(base64_url_decode(" Z g ==").as_deref(), Some(&b"f"[..]));
+        assert_eq!(base64_url_decode("Zg\t=\r\n=").as_deref(), Some(&b"f"[..]));
+        assert_eq!(base64_url_decode("Zg\x0b=="), None);
+        // Padding rules: 'Zg', 'Zg==', 'Zm8=', 'Zm8' decode; bad padding does not.
+        assert_eq!(base64_url_decode("Zg").as_deref(), Some(&b"f"[..]));
         assert_eq!(base64_url_decode("Zg==").as_deref(), Some(&b"f"[..]));
+        assert_eq!(base64_url_decode("Zg="), None);
+        assert_eq!(base64_url_decode("Zm8=").as_deref(), Some(&b"fo"[..]));
+        assert_eq!(base64_url_decode("Zm8").as_deref(), Some(&b"fo"[..]));
+        assert_eq!(base64_url_decode("Z"), None);
+        assert_eq!(base64_url_decode("Zg==="), None);
+        assert_eq!(base64_url_decode("===="), None);
+        assert_eq!(base64_url_decode("=="), None);
+        assert_eq!(base64_url_decode(""), Some(Vec::new()));
+        // Data after padding, and characters outside the alphabet.
+        assert_eq!(base64_url_decode("Zg==AA"), None);
+        assert_eq!(base64_url_decode("Z=g="), None);
+        assert_eq!(base64_url_decode("Zg!"), None);
+        assert_eq!(base64_url_decode("Zé"), None);
+    }
+
+    /// The reference is `php-std`'s port of `base64_decode()`, so both
+    /// decoders must agree on every input here.
+    #[test]
+    fn base64url_decode_matches_php_base64_decode() {
+        let cases = [
+            "", "Zg", "Zg=", "Zg==", "Zg===", "Zm8", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy",
+            " Z g ==", "Zg\t=", "Zg\n=", "Zg\r=", "Zg\x0b==", "Z=g=", "Zg==AA", "Zg!", "Zé", "Z", "=", "==",
+            "====", "AA", "AAA", "AAAA", "AAAAA", "////", "++++", "____", "----", "-_-_", "+/+/",
+        ];
+        for case in cases {
+            let translated: Vec<u8> =
+                case.bytes().map(|byte| match byte { b'-' => b'+', b'_' => b'/', other => other }).collect();
+            let php = php_std::encoding::base64_decode(&translated, true);
+            assert_eq!(base64_url_decode(case), php, "{case:?}");
+        }
+    }
+
+    #[test]
+    fn unhex_is_php_hex2bin() {
+        assert_eq!(unhex("").as_deref(), Some(&b""[..]));
+        assert_eq!(unhex("0001abff").as_deref(), Some(&[0, 1, 0xab, 0xff][..]));
+        assert_eq!(unhex("ABcd").as_deref(), Some(&[0xab, 0xcd][..]));
+        assert_eq!(unhex("0"), None);
+        assert_eq!(unhex("0g"), None);
+        assert_eq!(unhex("éé"), None);
+        assert_eq!(unhex("0001abf"), None);
+        // `hex` and `unhex` are inverses over arbitrary bytes.
+        let bytes: Vec<u8> = (0..=255).collect();
+        assert_eq!(unhex(&hex(&bytes)), Some(bytes));
     }
 
     #[test]

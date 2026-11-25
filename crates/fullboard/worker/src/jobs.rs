@@ -329,7 +329,7 @@ async fn maintain_in(env: &Env, db: &D1Database, now: i64) -> Result<Maintenance
              WHERE status='pending' OR (status='failed' AND attempts<?1)
              ORDER BY received_at_ms,rowid LIMIT ?2",
         )
-        .bind_refs([&D1Type::Integer(MAX_ATTEMPTS as i32), &D1Type::Integer(REPLAY_LIMIT as i32)].iter())?
+        .bind_refs([D1Type::Integer(MAX_ATTEMPTS as i32), D1Type::Integer(REPLAY_LIMIT as i32)].iter())?
         .all()
         .await?
         .results::<Pending>()?;
@@ -363,9 +363,9 @@ async fn maintain_in(env: &Env, db: &D1Database, now: i64) -> Result<Maintenance
                      WHERE project_id=?1 AND id=?2 AND status IN ('pending','failed')",
                 )
                 .bind_refs([
-                    &D1Type::Text(&row.project_id),
-                    &D1Type::Text(&row.id),
-                    &D1Type::Text(status),
+                    D1Type::Text(&row.project_id),
+                    D1Type::Text(&row.id),
+                    D1Type::Text(status),
                 ]
                 .iter())?
                 .run()
@@ -384,9 +384,9 @@ async fn maintain_in(env: &Env, db: &D1Database, now: i64) -> Result<Maintenance
              )",
         )
         .bind_refs([
-            &D1Type::Integer(MAX_ATTEMPTS as i32),
-            &D1Type::Real(cutoff as f64),
-            &D1Type::Integer(PRUNE_LIMIT as i32),
+            D1Type::Integer(MAX_ATTEMPTS as i32),
+            D1Type::Real(cutoff as f64),
+            D1Type::Integer(PRUNE_LIMIT as i32),
         ]
         .iter())?
         .run()
@@ -412,13 +412,13 @@ async fn ingest(
              ON CONFLICT(project_id,id) DO NOTHING RETURNING id",
         )
         .bind_refs([
-            &D1Type::Text(project),
-            &D1Type::Text(&event.id),
-            &D1Type::Text(&event.kind),
-            &D1Type::Text(target.kind()),
-            &D1Type::Text(target.id()),
-            &D1Type::Text(body),
-            &D1Type::Real(now as f64),
+            D1Type::Text(project),
+            D1Type::Text(&event.id),
+            D1Type::Text(&event.kind),
+            D1Type::Text(target.kind()),
+            D1Type::Text(target.id()),
+            D1Type::Text(body),
+            D1Type::Real(now as f64),
         ]
         .iter())?
         .first::<String>(Some("id"))
@@ -442,11 +442,11 @@ async fn record(db: &D1Database, row: &Pending, outcome: &Outcome, now: i64) -> 
          WHERE project_id=?1 AND id=?2 AND status IN ('pending','failed')",
     )
     .bind_refs([
-        &D1Type::Text(&row.project_id),
-        &D1Type::Text(&row.id),
-        &D1Type::Text(outcome.status()),
-        &D1Type::Text(outcome.reason()),
-        &D1Type::Real(now as f64),
+        D1Type::Text(&row.project_id),
+        D1Type::Text(&row.id),
+        D1Type::Text(outcome.status()),
+        D1Type::Text(outcome.reason()),
+        D1Type::Real(now as f64),
     ]
     .iter())?
     .run()
@@ -495,10 +495,10 @@ async fn start(db: &D1Database, project: &str, id: &str, now: i64) -> Result<Out
              RETURNING id",
         )
         .bind_refs([
-            &D1Type::Text(project),
-            &D1Type::Text(id),
-            &D1Type::Real(now as f64),
-            &D1Type::Text(&stamp),
+            D1Type::Text(project),
+            D1Type::Text(id),
+            D1Type::Real(now as f64),
+            D1Type::Text(&stamp),
         ]
         .iter())?
         .first::<String>(Some("id"))
@@ -536,12 +536,12 @@ async fn log(db: &D1Database, project: &str, id: &str, event: &Event, now: i64) 
              RETURNING id",
         )
         .bind_refs([
-            &D1Type::Text(project),
-            &D1Type::Text(id),
-            &D1Type::Text(&chunk),
-            &D1Type::Integer(LOG_LIMIT as i32),
-            &D1Type::Text(&stamp),
-            &D1Type::Real(now as f64),
+            D1Type::Text(project),
+            D1Type::Text(id),
+            D1Type::Text(&chunk),
+            D1Type::Integer(LOG_LIMIT as i32),
+            D1Type::Text(&stamp),
+            D1Type::Real(now as f64),
         ]
         .iter())?
         .first::<String>(Some("id"))
@@ -661,10 +661,10 @@ async fn exit(
            AND json_extract(document,'$.buildDuration') IS NULL",
     )
     .bind_refs([
-        &D1Type::Text(project),
-        &D1Type::Text(id),
-        &D1Type::Real(duration as f64),
-        &D1Type::Text(&stamp),
+        D1Type::Text(project),
+        D1Type::Text(id),
+        D1Type::Real(duration as f64),
+        D1Type::Text(&stamp),
     ]
     .iter())?
     .run()
@@ -710,10 +710,10 @@ async fn complete(
              RETURNING id",
         )
         .bind_refs([
-            &D1Type::Text(project),
-            &D1Type::Text(id),
-            &D1Type::Real(now as f64),
-            &D1Type::Text(&stamp),
+            D1Type::Text(project),
+            D1Type::Text(id),
+            D1Type::Real(now as f64),
+            D1Type::Text(&stamp),
         ]
         .iter())?
         .first::<String>(Some("id"))
@@ -764,7 +764,7 @@ async fn try_ready(db: &D1Database, project: &str, id: &str, now: i64) -> Result
                   AND json_extract(payload,'$.data.artifactId')='manifest'
                   AND json_extract(payload,'$.data.status')='success') AS manifest",
         )
-        .bind_refs([&D1Type::Text(project), &D1Type::Text(id)].iter())?
+        .bind_refs([D1Type::Text(project), D1Type::Text(id)].iter())?
         .first::<Evidence>(None)
         .await?;
     let Some(evidence) = evidence else { return Ok(false) };
@@ -802,12 +802,12 @@ async fn finalize_failed(db: &D1Database, project: &str, id: &str, now: i64, mes
              RETURNING id",
         )
         .bind_refs([
-            &D1Type::Text(project),
-            &D1Type::Text(id),
-            &D1Type::Real(now as f64),
-            &D1Type::Text(&stamp),
-            &D1Type::Text(&trailer),
-            &D1Type::Integer(LOG_LIMIT as i32),
+            D1Type::Text(project),
+            D1Type::Text(id),
+            D1Type::Real(now as f64),
+            D1Type::Text(&stamp),
+            D1Type::Text(&trailer),
+            D1Type::Integer(LOG_LIMIT as i32),
         ]
         .iter())?
         .first::<String>(Some("id"))
@@ -838,13 +838,13 @@ async fn finalize_ready(db: &D1Database, project: &str, id: &str, now: i64, size
              RETURNING id",
         )
         .bind_refs([
-            &D1Type::Text(project),
-            &D1Type::Text(id),
-            &D1Type::Real(now as f64),
-            &D1Type::Text(&stamp),
-            &D1Type::Text(&trailer),
-            &D1Type::Integer(LOG_LIMIT as i32),
-            &D1Type::Real(size as f64),
+            D1Type::Text(project),
+            D1Type::Text(id),
+            D1Type::Real(now as f64),
+            D1Type::Text(&stamp),
+            D1Type::Text(&trailer),
+            D1Type::Integer(LOG_LIMIT as i32),
+            D1Type::Real(size as f64),
         ]
         .iter())?
         .first::<String>(Some("id"))
@@ -878,13 +878,13 @@ async fn cancel(db: &D1Database, project: &str, id: &str, row: &DeploymentRow, n
              RETURNING id",
         )
         .bind_refs([
-            &D1Type::Text(project),
-            &D1Type::Text(id),
-            &D1Type::Real(now as f64),
-            &D1Type::Real(duration as f64),
-            &D1Type::Text(&stamp),
-            &D1Type::Text(&trailer),
-            &D1Type::Integer(LOG_LIMIT as i32),
+            D1Type::Text(project),
+            D1Type::Text(id),
+            D1Type::Real(now as f64),
+            D1Type::Real(duration as f64),
+            D1Type::Text(&stamp),
+            D1Type::Text(&trailer),
+            D1Type::Integer(LOG_LIMIT as i32),
         ]
         .iter())?
         .first::<String>(Some("id"))
@@ -919,10 +919,10 @@ async fn set_adapter(db: &D1Database, project: &str, id: &str, value: &str, stam
          WHERE project_id=?1 AND id=?2 AND status<>'canceled'",
     )
     .bind_refs([
-        &D1Type::Text(project),
-        &D1Type::Text(id),
-        &D1Type::Text(value),
-        &D1Type::Text(stamp),
+        D1Type::Text(project),
+        D1Type::Text(id),
+        D1Type::Text(value),
+        D1Type::Text(stamp),
     ]
     .iter())?
     .run()
@@ -939,10 +939,10 @@ async fn set_source_size(db: &D1Database, project: &str, id: &str, size: u64, st
          WHERE project_id=?1 AND id=?2 AND status<>'canceled'",
     )
     .bind_refs([
-        &D1Type::Text(project),
-        &D1Type::Text(id),
-        &D1Type::Real(size as f64),
-        &D1Type::Text(stamp),
+        D1Type::Text(project),
+        D1Type::Text(id),
+        D1Type::Real(size as f64),
+        D1Type::Text(stamp),
     ]
     .iter())?
     .run()
@@ -959,10 +959,10 @@ async fn set_build_size(db: &D1Database, project: &str, id: &str, size: u64, sta
          WHERE project_id=?1 AND id=?2 AND status<>'canceled'",
     )
     .bind_refs([
-        &D1Type::Text(project),
-        &D1Type::Text(id),
-        &D1Type::Real(size as f64),
-        &D1Type::Text(stamp),
+        D1Type::Text(project),
+        D1Type::Text(id),
+        D1Type::Real(size as f64),
+        D1Type::Text(stamp),
     ]
     .iter())?
     .run()
@@ -985,13 +985,13 @@ async fn activate(db: &D1Database, project: &str, row: &DeploymentRow, id: &str,
            AND json_extract(d.document,'$.activate')=1",
     )
     .bind_refs([
-        &D1Type::Text(project),
-        &D1Type::Text(id),
-        &D1Type::Text(&row.source_sequence),
-        &D1Type::Text(&row.resource_kind),
-        &D1Type::Text(&row.resource_id),
-        &D1Type::Text(&row.resource_sequence),
-        &D1Type::Text(stamp),
+        D1Type::Text(project),
+        D1Type::Text(id),
+        D1Type::Text(&row.source_sequence),
+        D1Type::Text(&row.resource_kind),
+        D1Type::Text(&row.resource_id),
+        D1Type::Text(&row.resource_sequence),
+        D1Type::Text(stamp),
     ]
     .iter())?
     .run()
@@ -1008,13 +1008,13 @@ async fn activate(db: &D1Database, project: &str, row: &DeploymentRow, id: &str,
            AND coalesce(json_extract(document,'$.deploymentVcsProviderBranch'),'')=''",
     )
     .bind_refs([
-        &D1Type::Text(project),
-        &D1Type::Text(id),
-        &D1Type::Text(&row.resource_kind),
-        &D1Type::Text(&row.resource_id),
-        &D1Type::Text(&row.resource_sequence),
-        &D1Type::Text(&row.source_sequence),
-        &D1Type::Text(stamp),
+        D1Type::Text(project),
+        D1Type::Text(id),
+        D1Type::Text(&row.resource_kind),
+        D1Type::Text(&row.resource_id),
+        D1Type::Text(&row.resource_sequence),
+        D1Type::Text(&row.source_sequence),
+        D1Type::Text(stamp),
     ]
     .iter())?
     .run()
@@ -1033,11 +1033,11 @@ async fn publish(db: &D1Database, project: &str, id: &str, row: &DeploymentRow, 
            AND json_extract(document,'$.latestDeploymentId')=?5",
     )
     .bind_refs([
-        &D1Type::Text(project),
-        &D1Type::Text(&row.resource_kind),
-        &D1Type::Text(&row.resource_id),
-        &D1Type::Text(&row.resource_sequence),
-        &D1Type::Text(id),
+        D1Type::Text(project),
+        D1Type::Text(&row.resource_kind),
+        D1Type::Text(&row.resource_id),
+        D1Type::Text(&row.resource_sequence),
+        D1Type::Text(id),
     ]
     .iter())?
     .run()
@@ -1050,11 +1050,11 @@ async fn publish(db: &D1Database, project: &str, id: &str, row: &DeploymentRow, 
          FROM platform_compute_deployments WHERE project_id=?1 AND id=?2",
     )
     .bind_refs([
-        &D1Type::Text(project),
-        &D1Type::Text(id),
-        &D1Type::Text(&event),
-        &D1Type::Text(&resource),
-        &D1Type::Text(stamp),
+        D1Type::Text(project),
+        D1Type::Text(id),
+        D1Type::Text(&event),
+        D1Type::Text(&resource),
+        D1Type::Text(stamp),
     ]
     .iter())?
     .run()
@@ -1068,7 +1068,7 @@ async fn load(db: &D1Database, project: &str, id: &str) -> Result<Option<Deploym
                 created_at_ms,build_started_at_ms
          FROM platform_compute_deployments WHERE project_id=?1 AND id=?2",
     )
-    .bind_refs([&D1Type::Text(project), &D1Type::Text(id)].iter())?
+    .bind_refs([D1Type::Text(project), D1Type::Text(id)].iter())?
     .first::<DeploymentRow>(None)
     .await
 }
@@ -1194,11 +1194,11 @@ async fn execution_log(db: &D1Database, project: &str, id: &str, event: &Event, 
            AND json_extract(response,'$.status') NOT IN ('completed','failed')",
     )
     .bind_refs([
-        &D1Type::Text(project),
-        &D1Type::Text(id),
-        &D1Type::Text(&chunk),
-        &D1Type::Integer(EXECUTION_LOG_LIMIT as i32),
-        &D1Type::Text(&stamp),
+        D1Type::Text(project),
+        D1Type::Text(id),
+        D1Type::Text(&chunk),
+        D1Type::Integer(EXECUTION_LOG_LIMIT as i32),
+        D1Type::Text(&stamp),
     ]
     .iter())?
     .run()
@@ -1250,17 +1250,17 @@ async fn execution_response(db: &D1Database, project: &str, id: &str, event: &Ev
            AND json_extract(response,'$.status') NOT IN ('completed','failed')",
     )
     .bind_refs([
-        &D1Type::Text(project),
-        &D1Type::Text(id),
-        &D1Type::Text(if failed { "failed" } else { "completed" }),
-        &D1Type::Real(status_code.unwrap_or(0) as f64),
-        &D1Type::Text(&headers),
-        &D1Type::Text(&body),
-        &D1Type::Text(error.as_deref().unwrap_or("")),
-        &D1Type::Real(duration),
-        &D1Type::Text(&stamp),
-        &logs,
-        &deployment,
+        D1Type::Text(project),
+        D1Type::Text(id),
+        D1Type::Text(if failed { "failed" } else { "completed" }),
+        D1Type::Real(status_code.unwrap_or(0) as f64),
+        D1Type::Text(&headers),
+        D1Type::Text(&body),
+        D1Type::Text(error.as_deref().unwrap_or("")),
+        D1Type::Real(duration),
+        D1Type::Text(&stamp),
+        logs,
+        deployment,
     ]
     .iter())?
     .run()
@@ -1268,7 +1268,7 @@ async fn execution_response(db: &D1Database, project: &str, id: &str, event: &Ev
     // A jobs-service invocation is not a D1 function job; if one was reserved
     // for this execution, the callback supersedes it.
     db.prepare("DELETE FROM platform_function_jobs WHERE project_id=?1 AND execution_id=?2")
-        .bind_refs([&D1Type::Text(project), &D1Type::Text(id)].iter())?
+        .bind_refs([D1Type::Text(project), D1Type::Text(id)].iter())?
         .run()
         .await?;
     Ok(Outcome::Applied)
@@ -1277,7 +1277,7 @@ async fn execution_response(db: &D1Database, project: &str, id: &str, event: &Ev
 async fn execution_status(db: &D1Database, project: &str, id: &str) -> Result<Option<String>> {
     let response = db
         .prepare("SELECT response FROM platform_function_executions WHERE project_id=?1 AND id=?2")
-        .bind_refs([&D1Type::Text(project), &D1Type::Text(id)].iter())?
+        .bind_refs([D1Type::Text(project), D1Type::Text(id)].iter())?
         .first::<String>(Some("response"))
         .await?;
     let Some(response) = response else { return Ok(None) };
@@ -1362,7 +1362,7 @@ fn named_project(request: &Request) -> Result<Option<String>> {
 async fn project_exists(db: &D1Database, project: &str) -> Result<bool> {
     Ok(db
         .prepare("SELECT 1 AS ok FROM platform_projects WHERE id=?1")
-        .bind_refs([&D1Type::Text(project)].iter())?
+        .bind_refs([D1Type::Text(project)].iter())?
         .first::<i32>(Some("ok"))
         .await?
         .is_some())
@@ -1379,7 +1379,7 @@ async fn foreign(db: &D1Database, project: &str, target: &Target) -> Result<bool
     };
     let present = db
         .prepare(format!("SELECT 1 AS ok FROM {table} WHERE project_id=?1 AND id=?2"))
-        .bind_refs([&D1Type::Text(project), &D1Type::Text(id)].iter())?
+        .bind_refs([D1Type::Text(project), D1Type::Text(id)].iter())?
         .first::<i32>(Some("ok"))
         .await?;
     if present.is_some() {
@@ -1387,7 +1387,7 @@ async fn foreign(db: &D1Database, project: &str, target: &Target) -> Result<bool
     }
     let elsewhere = db
         .prepare(format!("SELECT 1 AS ok FROM {table} WHERE id=?1 LIMIT 1"))
-        .bind_refs([&D1Type::Text(id)].iter())?
+        .bind_refs([D1Type::Text(id)].iter())?
         .first::<i32>(Some("ok"))
         .await?;
     Ok(elsewhere.is_some())

@@ -113,7 +113,9 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
         match argument.as_str() {
             "--check" => check = true,
             "--write-lock" => {
-                let path = arguments.next().ok_or("usage: fullboard-migration graphql-contracts --write-lock <lock.json> <graphql-metadata.json>")?;
+                let path = arguments.next().ok_or(
+                    "usage: fullboard-migration graphql-contracts --write-lock <lock.json> <graphql-metadata.json>",
+                )?;
                 write_lock = Some(PathBuf::from(path));
             }
             _ => positional.push(argument.as_str()),
@@ -306,9 +308,7 @@ fn schema_fingerprint(routes: &[Route], models: &BTreeMap<String, Model>, unreso
             let fields = model
                 .fields
                 .iter()
-                .map(|(field, definition)| {
-                    (field.clone(), json!({"types":definition.types, "array":definition.array}))
-                })
+                .map(|(field, definition)| (field.clone(), json!({"types":definition.types, "array":definition.array})))
                 .collect::<BTreeMap<_, _>>();
             (name.clone(), json!({"any":model.any, "fields":fields}))
         })
@@ -427,7 +427,10 @@ mod tests {
     #[test]
     fn check_reports_a_field_type_drift() {
         let baseline = build(manifest(MANIFEST)).unwrap().lock;
-        let changed = MANIFEST.replace("\"types\": [\"String\"], \"array\": false, \"description\": \"User name.\"", "\"types\": [\"Int\"], \"array\": false, \"description\": \"User name.\"");
+        let changed = MANIFEST.replace(
+            "\"types\": [\"String\"], \"array\": false, \"description\": \"User name.\"",
+            "\"types\": [\"Int\"], \"array\": false, \"description\": \"User name.\"",
+        );
         let changed = build(manifest(&changed)).unwrap().lock;
         let error = verify(&baseline, &changed).unwrap_err().to_string();
         assert!(error.contains("GraphQL schema drift detected"), "{error}");

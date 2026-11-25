@@ -224,6 +224,7 @@ async function seedRule({
   kind = "deployment",
   target,
   status = 301,
+  metadata = {},
 }) {
   const document =
     kind === "redirect"
@@ -249,7 +250,7 @@ async function seedRule({
     .prepare(
       "INSERT INTO platform_proxy_rules(project_id,id,domain,route_enabled,metadata,document) VALUES(?1,?2,?3,?4,?5,?6)",
     )
-    .bind(project, id, domain, routeEnabled, "{}", document)
+    .bind(project, id, domain, routeEnabled, JSON.stringify(metadata), document)
     .run();
 }
 
@@ -558,6 +559,7 @@ try {
     domain: "deleted-a.test",
     deployment: "deleted-ready",
     site: "static-deleted",
+    metadata: { deploymentResourceInternalId: "872", deploymentInternalId: "972" },
   });
   await seedRule({
     project: projectA,
@@ -713,6 +715,90 @@ try {
   assert.equal(lastModifiedHeader, lastModified);
   passed("binary_asset");
 
+  // Precompressed siblings are passed through byte-for-byte with the identity
+  // asset's type. The identity response still advertises `Vary` so a cache
+  // never hands gzip bytes to a client that did not ask for them.
+  const identityScript = await request("static-a.test", "/assets/app.4f3a2b1c.js");
+  const identityScriptTag = header(identityScript, "etag");
+  assert.equal(identityScript.body, script);
+  assert.equal(header(identityScript, "content-encoding"), null);
+  assert.match(header(identityScript, "vary"), /Accept-Encoding/i);
+  const brotli = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
+    headers: { "accept-encoding": "br" },
+  });
+  assert.equal(brotli.status, 200);
+  assert.equal(header(brotli, "content-encoding"), "br");
+  assert.equal(header(brotli, "content-type"), javascript);
+  assert.equal(header(brotli, "content-length"), String(scriptBrotli.length));
+  assert.equal(header(brotli, "cache-control"), immutableCache);
+  assert.equal(header(brotli, "accept-ranges"), null);
+  assert.match(header(brotli, "vary"), /Accept-Encoding/i);
+  assert.match(header(brotli, "etag"), /-br"$/);
+  assert.deepEqual(brotli.bytes, scriptBrotli);
+  const gzipped = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(gzipped.status, 200);
+  assert.equal(header(gzipped, "content-encoding"), "gzip");
+  assert.equal(header(gzipped, "content-length"), String(scriptGzip.length));
+  assert.match(header(gzipped, "etag"), /-gzip"$/);
+  assert.deepEqual(gzipped.bytes, scriptGzip);
+  const gzipOnly = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
+    headers: { "accept-encoding": "br;q=0, gzip" },
+  });
+  assert.equal(header(gzipOnly, "content-encoding"), "gzip");
+  const wildcard = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
+    headers: { "accept-encoding": "*" },
+  });
+  assert.equal(header(wildcard, "content-encoding"), "br");
+  const noEncoding = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
+    headers: { "accept-encoding": "identity" },
+  });
+  assert.equal(header(noEncoding, "content-encoding"), null);
+  assert.equal(header(noEncoding, "etag"), identityScriptTag);
+  assert.equal(noEncoding.body, script);
+  // A range addresses the stored bytes; an encoded variant is whole.
+  const encodedRange = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
+    headers: { "accept-encoding": "br", range: "bytes=0-3" },
+  });
+  assert.equal(encodedRange.status, 200);
+  assert.equal(header(encodedRange, "content-range"), null);
+  assert.deepEqual(encodedRange.bytes, scriptBrotli);
+  const encodedHead = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
+    method: "HEAD",
+    headers: { "accept-encoding": "br" },
+  });
+  assert.equal(encodedHead.status, 200);
+  assert.equal(header(encodedHead, "content-encoding"), "br");
+  assert.equal(header(encodedHead, "content-length"), String(scriptBrotli.length));
+  assert.equal(encodedHead.bytes.length, 0);
+  const encodedNotModified = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
+    headers: { "accept-encoding": "br", "if-none-match": header(brotli, "etag") },
+  });
+  assert.equal(encodedNotModified.status, 304);
+  assert.equal(header(encodedNotModified, "content-encoding"), "br");
+  assert.equal(header(encodedNotModified, "etag"), header(brotli, "etag"));
+  assert.equal(encodedNotModified.bytes.length, 0);
+  const identityTagVsBrotli = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
+    headers: { "accept-encoding": "br", "if-none-match": identityScriptTag },
+  });
+  assert.equal(identityTagVsBrotli.status, 200);
+  assert.equal(header(identityTagVsBrotli, "content-encoding"), "br");
+  // The HTML index also has both variants; a preview banner forces the
+  // identity representation because it is appended as plain bytes.
+  const brotliIndex = await request("static-a.test", "/", { headers: { "accept-encoding": "br" } });
+  assert.equal(brotliIndex.status, 200);
+  assert.equal(header(brotliIndex, "content-encoding"), "br");
+  assert.deepEqual(brotliIndex.bytes, indexBrotli);
+  const bannerWithVariants = await request("preview-a.test", "/", {
+    headers: { "accept-encoding": "br", "x-appwrite-key": internalKey({ bannerDisabled: false }) },
+  });
+  assert.equal(bannerWithVariants.status, 200);
+  assert.equal(header(bannerWithVariants, "content-encoding"), null);
+  assert.match(bannerWithVariants.body, /A index/);
+  assert.match(bannerWithVariants.body, /Preview by/);
+  passed("precompressed_passthrough");
+
   // HEAD mirrors the GET metadata but never returns a body.
   const head = await request("static-a.test", "/assets/block.bin", { method: "HEAD" });
   assert.equal(head.status, 200);
@@ -785,6 +871,19 @@ try {
   }
   passed("env_withheld");
 
+  // `.well-known` is legitimate site content; the runtime's own build archives
+  // and extracted tree are never published.
+  const wellKnown = await request("static-a.test", "/.well-known/assetlinks.json");
+  assert.equal(wellKnown.status, 200);
+  assert.equal(wellKnown.body, "[]");
+  assert.equal(header(wellKnown, "content-type"), json);
+  for (const path of ["/__opr/index.js", "/.extracted/index.js", "/code.tar", "/code.tar.gz", "/code.sqfs", "/code.gz"]) {
+    const internal = await request("static-a.test", path);
+    assert.equal(internal.status, 404);
+    assert.doesNotMatch(internal.body, /withheld/);
+  }
+  passed("well_known_and_build_internals");
+
   // Traversal and separators inside a segment are rejected by the resolver, not
   // handed to the object store. The corrupt fallback path from static-hostile is
   // also refused, so its `../escape.txt` row stays unreachable.
@@ -792,6 +891,7 @@ try {
     "/%2e%2e%2f%2e%2e%2fetc%2fpasswd",
     "/assets/%2e%2e%2f%2e%2e%2findex.html",
     "/..%5c..%5cetc%5cpasswd",
+    "/%00etc/passwd",
   ]) {
     const traversal = await request("static-a.test", path);
     assert.equal(traversal.status, 404);
@@ -868,6 +968,58 @@ try {
   assert.equal(unknown.status, 404);
   assert.equal(JSON.parse(unknown.body).type, "general_route_not_found");
   passed("missing_deployment_disabled_site_and_unknown_host");
+
+  // A platform preview subdomain resolves by the same exact rule lookup, and
+  // host matching is case-insensitive. An unprovisioned branch host reaches the
+  // API router and keeps its JSON 404.
+  const subdomain = await request("commit-abc123-static-proof-a.sites.test", "/");
+  assert.equal(subdomain.status, 200);
+  assert.equal(subdomain.body, "<h1>A index</h1>");
+  const subdomainUpper = await request("COMMIT-ABC123-STATIC-PROOF-A.SITES.TEST", "/");
+  assert.equal(subdomainUpper.status, 200);
+  assert.equal(subdomainUpper.body, "<h1>A index</h1>");
+  const unknownSubdomain = await request("branch-main-static-proof-a.sites.test", "/");
+  assert.equal(unknownSubdomain.status, 404);
+  assert.equal(JSON.parse(unknownSubdomain.body).type, "general_route_not_found");
+  // A per-domain redirect rule short-circuits before any site lookup.
+  const redirectRule = await request("redirect-a.test", "/old/path?x=1");
+  assert.equal(redirectRule.status, 308);
+  assert.equal(header(redirectRule, "location"), "https://example.test/new-home");
+  assert.equal(header(redirectRule, "cache-control"), "private, no-store");
+  // A rule with routing disabled answers `rule_not_found`, not the site.
+  const routeDisabled = await request("disabled-rule-a.test", "/");
+  assert.equal(routeDisabled.status, 404);
+  assert.equal(JSON.parse(routeDisabled.body).type, "rule_not_found");
+  passed("subdomain_redirect_and_disabled_rule");
+
+  // Deleting the resource cascades its deployments and domain rule; the host
+  // never falls back to a cached asset and reaches the API router instead.
+  await db
+    .prepare("DELETE FROM platform_compute_resources WHERE project_id=?1 AND kind='site' AND id=?2")
+    .bind(projectA, "static-deleted")
+    .run();
+  const deletedRule = await db
+    .prepare("SELECT count(*) AS total FROM platform_proxy_rules WHERE domain=?1")
+    .bind("deleted-a.test")
+    .first();
+  assert.equal(deletedRule.total, 0);
+  const deletedSite = await request("deleted-a.test", "/");
+  assert.equal(deletedSite.status, 404);
+  assert.equal(JSON.parse(deletedSite.body).type, "general_route_not_found");
+  assert.doesNotMatch(deletedSite.body, /Deleted index/);
+  // Deleting the pinned deployment of a manual rule leaves the rule orphaned:
+  // the branded deployment page replaces the asset.
+  await db
+    .prepare("DELETE FROM platform_compute_deployments WHERE project_id=?1 AND id=?2")
+    .bind(projectA, "gone-ready")
+    .run();
+  const gone = await request("gone-a.test", "/");
+  assert.equal(gone.status, 404);
+  assert.equal(header(gone, "content-type"), html);
+  assert.match(gone.body, /No active deployments/);
+  assert.match(gone.body, /deployment_not_found/);
+  assert.doesNotMatch(gone.body, /Gone index/);
+  passed("deleted_site_and_deployment");
 
   // The project block list returns the branded 403 for the named site only.
   await setBlocks(["sites:static-blocked"]);

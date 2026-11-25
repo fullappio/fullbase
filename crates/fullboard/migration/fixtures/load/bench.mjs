@@ -1011,7 +1011,7 @@ async function main() {
   mkdirSync(options.out, { recursive: true });
   options.work = join(options.out, "workloads");
 
-  process.__loadAtStart = readFileSync("/proc/loadavg", "utf8").trim();
+  const loadAtStart = readFileSync("/proc/loadavg", "utf8").trim();
   const bundle = bundleInfo(options.bundle);
   process.stderr.write(
     `bundle ${bundle.directory}\n  index.js ${bundle.index.sha256}\n  index_bg.wasm ${bundle.wasm.sha256}\n`,
@@ -1095,7 +1095,7 @@ async function main() {
     version: 1,
     startedAt,
     hostAtStart: {
-      loadAverage: process.__loadAtStart,
+      loadAverage: loadAtStart,
       node: process.version,
       cpus: process.availableParallelism?.() ?? null,
       cpuModel: os.cpus()[0]?.model ?? null,

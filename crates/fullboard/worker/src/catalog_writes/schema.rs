@@ -131,7 +131,46 @@ pub(crate) fn relationship(
     Definition { kind: "attribute", key: key.into(), position: 0, definition, validation: None }
 }
 
+/// Reference `Appwrite\Utopia\Database\Validator\Attributes::INTERNAL_FILTERS`:
+/// filters the server registers for its own metadata, never for a user attribute.
+const INTERNAL_FILTERS: [&str; 26] = [
+    "casting",
+    "enum",
+    "range",
+    "messageSearch",
+    "providerSearch",
+    "subQueryAccountKeys",
+    "subQueryAttributes",
+    "subQueryAuthenticators",
+    "subQueryChallenges",
+    "subQueryDevKeys",
+    "subQueryDeviceSessions",
+    "subQueryIndexes",
+    "subQueryKeys",
+    "subQueryMemberships",
+    "subQueryOrganizationKeys",
+    "subQueryPlatforms",
+    "subQueryProjectVariables",
+    "subQueryReportInsights",
+    "subQueryRuleRecords",
+    "subQuerySessions",
+    "subQueryTargets",
+    "subQueryTokens",
+    "subQueryTopicTargets",
+    "subQueryVariables",
+    "subQueryWebhooks",
+    "userSearch",
+];
+
+/// Reference reserved attribute keys, refused by the inline validator.
+const RESERVED_KEYS: [&str; 5] = ["$id", "$createdAt", "$updatedAt", "$permissions", "$collection"];
+
 pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) -> Result<Definition, Input> {
+    if let Some(key) = entry.get("key").and_then(Value::as_str)
+        && RESERVED_KEYS.contains(&key)
+    {
+        return Err(Input::invalid(format!("Attribute key '{key}' is reserved and cannot be used")));
+    }
     let key = key(entry, "attribute")?;
     let source =
         text(entry, "type", 64)?.ok_or_else(|| Input::invalid(format!("Attribute '{key}' must have a type")))?;
@@ -154,10 +193,13 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
         _ => return Err(Input::invalid(format!("Invalid type for attribute '{key}': {source}"))),
     };
     let filters = list(entry, "filters")?;
-    if filters.iter().any(|value| value.as_str() != Some("encrypt")) {
-        return Err(Input::invalid(format!("Invalid filters for attribute '{key}'")));
+    for filter in filters {
+        let filter = filter.as_str().ok_or_else(|| Input::invalid(format!("Invalid filters for attribute '{key}'")))?;
+        if INTERNAL_FILTERS.contains(&filter) {
+            return Err(Input::invalid(format!("Invalid filter for attribute '{key}': {filter}")));
+        }
     }
-    let encrypt = flag(entry, "encrypt", false)? || !filters.is_empty();
+    let encrypt = flag(entry, "encrypt", false)? || filters.iter().any(|value| value.as_str() == Some("encrypt"));
     // Self-hosted parity: the reference plan gate only restricts non-development
     // instances; this runtime has no plan and mirrors its development default.
     if encrypt && !(matches!(kind, "string" | "varchar" | "text" | "mediumtext" | "longtext") && format.is_empty()) {
@@ -358,7 +400,7 @@ fn index_with(
     let names = if family == Family::Tables && entry.contains_key("columns") { "columns" } else { "attributes" };
     let attributes = list(entry, names)?;
     if attributes.is_empty() {
-        return Err(Input::invalid(format!("Index '{key}' must have at least one attribute")));
+        return Err(Input::invalid("No attributes provided for index"));
     }
     let invalid_index =
         |message: String| Input::coded(400, if tables { "column_index_invalid" } else { "index_invalid" }, message);
@@ -367,7 +409,7 @@ fn index_with(
         let attribute =
             attribute.as_str().ok_or_else(|| Input::invalid(format!("Invalid attribute in index '{key}'")))?;
         if !fields.insert(attribute) {
-            return Err(invalid_index(format!("Duplicate attribute '{attribute}' in index '{key}'")));
+            return Err(invalid_index("Duplicate attributes provided".to_owned()));
         }
         if !matches!(attribute, "$id" | "$createdAt" | "$updatedAt") {
             match known.get(attribute) {
@@ -410,8 +452,8 @@ fn index_with(
     }
     let lengths = list(entry, "lengths")?;
     let orders = list(entry, "orders")?;
-    if entry.get("lengths").is_some_and(|value| !value.is_null()) && lengths.len() != attributes.len()
-        || entry.get("orders").is_some_and(|value| !value.is_null()) && orders.len() != attributes.len()
+    if (!lengths.is_empty() && lengths.len() != attributes.len())
+        || (!orders.is_empty() && orders.len() != attributes.len())
     {
         return Err(Input::invalid(format!("Orders and lengths for index '{key}' must match its attribute count")));
     }

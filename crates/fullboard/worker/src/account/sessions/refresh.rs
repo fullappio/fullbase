@@ -138,7 +138,7 @@ impl Refresh {
         old: &RenewalSnapshot,
     ) -> Result<bool> {
         let now = Date::now().as_millis();
-        let provider = same_provider_config(12, 13);
+        let provider = same_provider_config(11, 12);
         let lease = current_lease(10);
         Ok(db
             .prepare(format!(

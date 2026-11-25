@@ -345,6 +345,7 @@ async fn emit(db: &D1Database, event: Event) -> Result<usize> {
 #[derive(Deserialize)]
 struct AlertRow {
     project_id: String,
+    id: String,
     monitor_id: String,
     name: String,
     status: String,
@@ -364,7 +365,7 @@ async fn drain_alerts(db: &D1Database) -> Result<usize> {
     let (at, row) = decode_alert_cursor(&previous);
     let alerts = db
         .prepare(
-            "SELECT project_id,monitor_id,name,status,metric,comparator,threshold,value,severity,
+            "SELECT project_id,id,monitor_id,name,status,metric,comparator,threshold,value,severity,
                     resolved_at,created_at,updated_at,rowid AS cursor_row
              FROM platform_monitor_alerts
              WHERE updated_at>?1 OR (updated_at=?1 AND rowid>?2)
@@ -408,7 +409,7 @@ async fn alert_notice(db: &D1Database, alert: AlertRow) -> Result<usize> {
         db,
         &project,
         &recipients,
-        &format!("monitor:{}:{}:firing:{}", project.id, alert.monitor_id, alert.created_at),
+        &format!("monitor:{}:{}:{}:firing:{}", project.id, alert.monitor_id, alert.id, alert.created_at),
         kind,
         &firing_headline,
         &firing_body,
@@ -428,7 +429,7 @@ async fn alert_notice(db: &D1Database, alert: AlertRow) -> Result<usize> {
         db,
         &project,
         &recipients,
-        &format!("monitor:{}:{}:resolved:{resolved_at}", project.id, alert.monitor_id),
+        &format!("monitor:{}:{}:{}:resolved:{resolved_at}", project.id, alert.monitor_id, alert.id),
         kind,
         &resolved_headline,
         &resolved_body,

@@ -611,6 +611,9 @@ const UPLOAD_SWEEP = `DELETE FROM platform_compute_uploads WHERE rowid IN (
   SELECT u.rowid FROM platform_compute_uploads u
   JOIN platform_compute_deployments d ON (d.project_id,d.id)=(u.project_id,u.deployment_id)
   WHERE d.status IN ('failed','canceled','ready') AND u.received<u.parts
+    AND NOT EXISTS (
+        SELECT 1 FROM platform_compute_build_intents b
+        WHERE (b.project_id,b.deployment_id)=(u.project_id,u.deployment_id) AND b.lease_until_ms>?2)
   ORDER BY u.created_at_ms LIMIT ?1)`;
 const DEPLOYMENT_SWEEP = `DELETE FROM platform_compute_deployments WHERE rowid IN (
   SELECT d.rowid FROM platform_compute_deployments d
@@ -625,12 +628,13 @@ const DEPLOYMENT_SWEEP = `DELETE FROM platform_compute_deployments WHERE rowid I
   ORDER BY d.created_at_ms,d.id LIMIT ?3)`;
 documented(UPLOAD_SWEEP);
 documented(DEPLOYMENT_SWEEP);
-assert.equal(run(UPLOAD_SWEEP, 100), 1, "only the failed deployment's incomplete upload is released");
+assert.equal(run(UPLOAD_SWEEP, 100, NOW), 1, "only the failed deployment's incomplete upload is released");
 assert.equal(present("platform_compute_uploads", "deployment_id='deployment-building'"), true);
 assert.equal(present("platform_compute_uploads", "deployment_id='deployment-ready-file'"), true, "a complete upload is not a canceled upload");
 assert.equal(present("platform_compute_uploads", "deployment_id='deployment-leased'"), true, "a leased build keeps its upload");
-assert.equal(run(DEPLOYMENT_SWEEP, NOW - days(30), NOW, 100), 1);
+assert.equal(run(DEPLOYMENT_SWEEP, NOW - days(30), NOW, 100), 2);
 assert.equal(present("platform_compute_deployments", "id='deployment-failed'"), false);
+assert.equal(present("platform_compute_deployments", "id='deployment-ready-file'"), false);
 assert.equal(present("platform_compute_deployments", "id='deployment-new'"), true);
 assert.equal(present("platform_compute_deployments", "id='deployment-active'"), true, "the active deployment is kept");
 assert.equal(present("platform_compute_deployments", "id='deployment-latest'"), true, "the latest deployment is kept");
@@ -663,7 +667,6 @@ assert.ok(avatarLive(project, user, "photo-live"));
 assert.ok(avatarLive(project, team, "photo-team", true));
 assert.equal(avatarLive(project, user, "photo-gone"), undefined);
 assert.equal(avatarLive(null, user, "photo-gone"), undefined);
-assert.equal(avatarLive(null, user, "photo-live"), undefined === avatarLive(null, user, "photo-live") ? undefined : undefined);
 assert.ok(avatarLive(null, user, "photo-live"), "a legacy key is live while any project still has the photo row");
 
 const inputLive = (projectId, executionId) =>

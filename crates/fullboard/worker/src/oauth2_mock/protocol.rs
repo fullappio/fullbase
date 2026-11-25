@@ -591,7 +591,7 @@ pub(crate) fn token_grant(env: &Env, params: &Params, client: &Client) -> std::r
             if grant.client != client.id {
                 return Err(OAuthError::invalid_grant("The authorization code belongs to another client"));
             }
-            if !redirect.is_empty() && redirect != grant.redirect {
+            if redirect != grant.redirect {
                 return Err(OAuthError::invalid_grant("The `redirect_uri` does not match the authorization request"));
             }
             verify_pkce(&grant, params.get("code_verifier"), client)?;

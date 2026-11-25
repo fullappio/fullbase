@@ -462,6 +462,17 @@ try {
   assert.equal(wrongRedirect.json.error, "invalid_grant");
   ok("redirect-uri-mismatch");
 
+  const redirectAuthorizationAgain = authorize(main, { verifier: verifier() });
+  const redirectCodeAgain = codeFrom(redirectAuthorizationAgain).code;
+  const missingRedirect = await exchange(main, {
+    code: redirectCodeAgain,
+    verifier: verifier(),
+    redirect: "",
+  });
+  assert.equal(missingRedirect.status, 400);
+  assert.equal(missingRedirect.json.error, "invalid_grant");
+  ok("redirect-uri-required");
+
   const openRedirect = await call(
     main,
     `${prefix}/oidc/authorize?${query({

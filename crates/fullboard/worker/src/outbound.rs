@@ -207,10 +207,12 @@ pub(crate) async fn pin(url: &Url) -> std::result::Result<Pinned, Refusal> {
         None => host.to_owned(),
     };
     let address = resolve_address(host).await?;
+    let literal = match address {
+        IpAddr::V4(address) => address.to_string(),
+        IpAddr::V6(address) => format!("[{address}]"),
+    };
     let mut pinned = url.clone();
-    pinned
-        .set_host(Some(&address.to_string()))
-        .map_err(|_| Refusal::Unresolved(format!("Hostname {host} cannot be pinned.")))?;
+    pinned.set_host(Some(&literal)).map_err(|_| Refusal::Unresolved(format!("Hostname {host} cannot be pinned.")))?;
     Ok(Pinned { url: pinned, host: authority })
 }
 

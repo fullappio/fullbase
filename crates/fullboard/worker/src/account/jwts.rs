@@ -11,7 +11,6 @@
 //! account route, and `X-Appwrite-JWT` is refused on both minters before any
 //! credential is resolved.
 
-use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use worker::{Date, Env, Method, Request, Response, Result, d1::D1Type};
@@ -23,6 +22,7 @@ use super::{
 use crate::{
     access::{self, Access, Scope},
     collections::decode_id,
+    compat,
     databases::valid_id,
     http,
     jwt::Keys,
@@ -71,6 +71,15 @@ pub(super) async fn account_create(
         Ok(data) => data,
         Err(response) => return Ok(response),
     };
+    let mut body = body;
+    if let Err(error) = compat::shape_request(
+        &http::format_plan(request, env)?,
+        "account.createJWT",
+        &mut body,
+        &compat::Context::default(),
+    ) {
+        return http::request_error(error);
+    }
     let duration = match duration(&body) {
         Some(value) => value,
         None => return invalid_parameter("duration", "Value must be between 0 and 3600"),
@@ -136,6 +145,15 @@ pub(crate) async fn user_create(request: &mut Request, env: &Env, raw_user: &str
         Ok(data) => data,
         Err(response) => return Ok(response),
     };
+    let mut body = body;
+    if let Err(error) = compat::shape_request(
+        &http::format_plan(request, env)?,
+        "users.createJWT",
+        &mut body,
+        &compat::Context::default(),
+    ) {
+        return http::request_error(error);
+    }
     let duration = match duration(&body) {
         Some(value) => value,
         None => return invalid_parameter("duration", "Value must be between 0 and 3600"),
@@ -145,7 +163,7 @@ pub(crate) async fn user_create(request: &mut Request, env: &Env, raw_user: &str
         Some(Value::String(id)) if id == "recent()" || valid_id(id) => id,
         _ => return invalid_parameter("sessionId", "Value is not a valid identifier"),
     };
-    let newest = session_id == "recent()" || (session_id == "recent" && legacy_recent(request, env)?);
+    let newest = session_id == "recent()";
     let authority = key.as_deref().map_or(D1Type::Null, D1Type::Text);
     let result = env
         .d1("PLATFORM")?
@@ -209,18 +227,6 @@ fn duration(body: &Map<String, Value>) -> Option<u64> {
         None | Some(Value::Null) => Some(900),
         Some(value) => value.as_u64().filter(|seconds| *seconds <= 3600),
     }
-}
-
-fn legacy_recent(request: &Request, env: &Env) -> Result<bool> {
-    let version = request
-        .headers()
-        .get("x-appwrite-response-format")?
-        .unwrap_or_else(|| env.var("_APP_SYSTEM_RESPONSE_FORMAT").ok().map(|v| v.to_string()).unwrap_or_default());
-    let version = percent_decode_str(&version).decode_utf8().ok();
-    Ok(version
-        .as_deref()
-        .and_then(|version| version.split('.').next()?.parse::<u32>().ok())
-        .is_some_and(|major| major < 2))
 }
 
 fn has_jwt(request: &Request) -> Result<bool> {

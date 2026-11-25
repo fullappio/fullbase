@@ -1,6 +1,6 @@
 mod jwt;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use worker::{
@@ -64,10 +64,7 @@ impl<'a> Route<'a> {
         // project with authorization disabled, like a project key, so both
         // bypass bucket and file ACLs here. An organization key has no project
         // session and stays refused.
-        let admin = actor
-            .session
-            .as_ref()
-            .is_some_and(|session| session.has_session() && actor.key.is_none());
+        let admin = actor.session.as_ref().is_some_and(|session| session.has_session() && actor.key.is_none());
         if actor.key.is_none() && !admin {
             return Denial::Unauthorized.response();
         }
@@ -159,7 +156,7 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, args: [&str; 
         "resourceId": format!("{bucket}:{file}"),
         "resourceType": "files",
         "resourceInternalId": internal,
-        "expire": expiry.as_ref().map(|date| date.to_rfc3339_opts(SecondsFormat::Millis, true)),
+        "expire": expiry.as_ref().map(Expiry::text),
         "accessedAt": "",
     })
     .as_object()
@@ -173,13 +170,14 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, args: [&str; 
     attach_secret(&keys, project, &mut token, &internal)?;
     let now = clock.to_string();
     let issued_at = (clock / 1000).to_string();
-    let expiry_ms = expiry.map(|date| date.timestamp_millis().to_string());
+    let expiry_ms = expiry.as_ref().map(|expiry| expiry.at.timestamp_millis().to_string());
     let inserted = db
         .prepare(format!(
             "INSERT INTO platform_file_tokens
            (project_id, id, bucket_id, file_id, object_key, resource_internal_id, issued_at, expires_at_ms, response)
          SELECT ?1, ?6, ?2, ?3, object_key, ?8, CAST(?9 AS INTEGER), CAST(?10 AS INTEGER), ?11
-         FROM ({FILE_TARGET}) WHERE object_key = ?7 AND EXISTS ({CHECK_WRITE_KEY}) RETURNING id"
+         FROM ({FILE_TARGET}) WHERE object_key = ?7 AND {} RETURNING id",
+            write_gate(admin)
         ))
         .bind_refs(
             args.into_iter()
@@ -222,12 +220,13 @@ async fn change(
     project: &str,
     id: &str,
     key: &str,
+    admin: bool,
     delete: bool,
 ) -> Result<Response> {
     let (clock, timestamp) = clock();
     let now = clock.to_string();
     // Keep the write-key bind positions shared with creation.
-    let target = format!("project_id = ?1 AND id = ?2 AND EXISTS ({CHECK_WRITE_KEY}) AND ?3 = ''");
+    let target = format!("project_id = ?1 AND id = ?2 AND {} AND ?3 = ''", write_gate(admin));
     let args = [project, id, "", key, &now].map(D1Type::Text);
     if delete {
         let removed = db
@@ -242,8 +241,8 @@ async fn change(
         Err(response) => return Ok(response),
     };
     let keys = Keys::current(env)?;
-    let expiry_string = expiry.as_ref().map(|date| date.to_rfc3339_opts(SecondsFormat::Millis, true));
-    let expiry_ms = expiry.map(|date| date.timestamp_millis().to_string());
+    let expiry_string = expiry.as_ref().map(Expiry::text);
+    let expiry_ms = expiry.as_ref().map(|expiry| expiry.at.timestamp_millis().to_string());
     let row = db
         .prepare(format!(
             r#"UPDATE platform_file_tokens SET expires_at_ms = CAST(?6 AS INTEGER),
@@ -397,7 +396,20 @@ fn parse_date(value: &str) -> Option<DateTime<Utc>> {
         .or_else(|| NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0).map(|date| date.and_utc()))
 }
 
-async fn expiration(request: &mut Request, now: u64) -> Result<std::result::Result<Option<DateTime<Utc>>, Response>> {
+/// A validated expiration keeps both the parsed instant used for enforcement
+/// and the caller's own string, which the reference stores and returns as sent.
+struct Expiry {
+    at: DateTime<Utc>,
+    text: String,
+}
+
+impl Expiry {
+    fn text(&self) -> String {
+        self.text.clone()
+    }
+}
+
+async fn expiration(request: &mut Request, now: u64) -> Result<std::result::Result<Option<Expiry>, Response>> {
     if request.inner().body().is_none() || request.headers().get("content-length")?.as_deref() == Some("0") {
         return Ok(Ok(None));
     }
@@ -405,15 +417,24 @@ async fn expiration(request: &mut Request, now: u64) -> Result<std::result::Resu
         return Ok(Err(http::error(400, "general_argument_invalid", "Invalid JSON object")?));
     };
     let Some(value) = data.get("expire").filter(|value| !value.is_null()) else { return Ok(Ok(None)) };
-    let date = value.as_str().and_then(parse_date).filter(|date| date.timestamp_millis() > now as i64);
+    let date = value
+        .as_str()
+        .and_then(|text| parse_date(text).map(|date| (date, text)))
+        .filter(|(date, _)| date.timestamp_millis() > now as i64);
     match date {
-        Some(date) => Ok(Ok(Some(date))),
+        Some((at, text)) => Ok(Ok(Some(Expiry { at, text: text.to_owned() }))),
         None => Ok(Err(http::error(
             400,
             "general_argument_invalid",
             "Invalid `expire` param: Value must be valid date in the future",
         )?)),
     }
+}
+
+/// The reference accepts a project key with `tokens.write` or a console session
+/// in admin mode for every token mutation; an admin session has no key digest.
+fn write_gate(admin: bool) -> &'static str {
+    if admin { "1=1" } else { CHECK_WRITE_KEY }
 }
 
 async fn target(db: &D1Database, args: [&str; 3]) -> Result<Option<String>> {

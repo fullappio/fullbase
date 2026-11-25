@@ -331,10 +331,6 @@ try {
     'attachment; filename="download"; filename*=UTF-8\'\'%22%3B%5C',
   );
   await response.arrayBuffer();
-  if (false) {
-    // keep the `fallbackName` read for the reader of the fixture
-    void fallbackName;
-  }
   passed("content_disposition_fallback_and_rawurlencode");
 
   // Range and conditional status codes: open ranges are clamped, malformed or
@@ -416,7 +412,7 @@ try {
   response = await upload("no-transform", "logo.png", logo, "blocked-preview");
   assert.equal(response.status, 201);
   await expectError(
-    await raw("GET", "/storage/buckets/no-transform/files/blocked-preview/preview"),
+    await raw("GET", "/storage/buckets/no-transform/files/blocked-preview/preview", { auth: false }),
     403,
     "storage_bucket_transformations_disabled",
   );
@@ -518,9 +514,16 @@ try {
     assert.match(error.message, /zstd/);
   }
   assert.deepEqual(
-    await request("GET", "/storage/buckets/zstd-stored?" + query({ method: "equal", attribute: "compression", values: ["zstd"] })),
-    { total: 1, buckets: [await request("GET", "/storage/buckets/zstd-stored")] },
-    "the stored zstd file remains filterable",
+    await request(
+      "GET",
+      "/storage/buckets/zstd-stored/files?" +
+        query({ method: "equal", attribute: "compression", values: ["zstd"] }),
+    ),
+    {
+      total: 1,
+      files: [await request("GET", "/storage/buckets/zstd-stored/files/zstd-stored-file")],
+    },
+    "the stored zstd file remains filterable and readable as metadata",
   );
   passed("zstd_refused_on_upload_read_and_preview");
 
@@ -556,7 +559,7 @@ try {
 
   // File tokens: create, list, get, update expiry, use anonymously, then
   // revoke. The database expiry is enforced even with a live signed JWT.
-  await createBucket("token-bucket", { fileSecurity: true, permissions: [] });
+  await createBucket("token-bucket", { fileSecurity: false, permissions: [] });
   response = await upload("token-bucket", "token.txt", Buffer.from("token payload"), "token-file");
   assert.equal(response.status, 201);
   const expire = new Date(Date.now() + 3_600_000).toISOString();

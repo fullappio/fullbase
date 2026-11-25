@@ -123,6 +123,7 @@ function define(names, meta) {
 define(
   [
     "alerts-proof",
+    "backup-restore-proof",
     "cleanup-indexes-proof",
     "database-bulk-concurrency-proof",
     "migrations-replay-proof",
@@ -148,6 +149,7 @@ define(["config-coverage-proof"], {
 define(
   [
     "auth-secrets-proof",
+    "importers-proof",
     "media-objects-proof",
     "messaging-target-sequence-proof",
     "project-transfers-proof",
@@ -173,16 +175,19 @@ define(
     "console-key-proof",
     "cors-proof",
     "impersonation-proof",
+    "jwt-jwks-proof",
     "messaging-delivery-hardening-proof",
     "messaging-providers-proof",
     "mock-routes-proof",
     "origin-proof",
     "permissions-proof",
+    "project-list-query-proof",
     "project-platform-proof",
     "project-routes-proof",
     "presences-mqtt-proof",
     "users-admin-proof",
     "vcs-proof",
+    "worker-delivery-proof",
     "worker-scheduler-proof",
   ],
   { class: "bundle", state: "self", args: ["bundle", "state"] },
@@ -198,14 +203,36 @@ define(["compute-deployment-index-proof"], {
   args: ["worker", "bundle", "state"],
 });
 
+// These boot the Worker source tree (entry.mjs + build/) instead of a bundle
+// directory and replay the migrations themselves.
+define(["compute-models-proof", "compute-runtime-proof", "jobs-events-proof"], {
+  class: "bundle-free",
+  state: "self",
+  args: ["worker", "state"],
+  needs: ["worker-build"],
+});
+
 // Bundle proofs that import a generated project through the Rust binary and
 // then migrate their own state.
-define(["account-flow-proof", "passkey-device-proof", "realtime-edges-proof", "session-lifecycle-proof"], {
-  class: "bundle",
-  state: "self",
-  args: ["bundle", "state", "binary"],
-  timeoutSec: 600,
-});
+define(
+  [
+    "account-auth-proof",
+    "account-flow-proof",
+    "passkey-device-proof",
+    "realtime-edges-proof",
+    "session-lifecycle-proof",
+    "session-refresh-proof",
+  ],
+  {
+    class: "bundle",
+    state: "self",
+    args: ["bundle", "state", "binary"],
+    timeoutSec: 600,
+  },
+);
+
+// Bundle only, in-memory database.
+define(["account-router-proof"], { class: "bundle", state: "none", args: ["bundle"] });
 
 // Bundle proofs that read a state pre-migrated by the runner.
 define(
@@ -235,9 +262,11 @@ define(
     "storage-encryption-proof",
     "storage-pagination-proof",
     "storage-tokens-proof",
+    "storage-routes-proof",
     "storage-upload-policy-proof",
     "teams-lifecycle-proof",
     "videos-api-proof",
+    "webhooks-delivery-proof",
     "webhooks-proof",
   ],
   { class: "bundle", state: "wrangler", args: ["bundle", "stateV3"] },
@@ -529,6 +558,10 @@ function isDirectory(path) {
   } catch {
     return false;
   }
+}
+
+function hasWorkerBuild() {
+  return ["entry.mjs", "build/index.js", "build/worker/shim.mjs"].every((name) => isFile(join(WORKER, name)));
 }
 
 function resolveBuildOut() {
@@ -1145,6 +1178,9 @@ function planEntry(entry, options, prerequisites, runRoot) {
   }
   if ((entry.needs ?? []).includes("cargo-build") && !prerequisites.cargoBuild) {
     missing.push("cargo build output (cargo check -p fullboard-worker --offline)");
+  }
+  if ((entry.needs ?? []).includes("worker-build") && !hasWorkerBuild()) {
+    missing.push("Worker build tree (entry.mjs, build/index.js, build/worker/shim.mjs)");
   }
   return {
     entry,

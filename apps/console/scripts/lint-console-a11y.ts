@@ -593,6 +593,17 @@ function parseJsxDocument(source: string): JsxTag[] {
     }
 
     if (isFragment) tag.name = '#fragment'
+
+    // A visible prop can receive JSX (`title={<Header … />}`). Parse those
+    // elements as descendants so their own copy and labels are checked, and so
+    // the outer attribute analysis can skip their class names.
+    for (const attr of attributes) {
+      if (attr.value !== null || !attr.expression?.includes('<')) continue
+      const open = attr.raw.indexOf('{')
+      if (open === -1) continue
+      parseTagsInRange(attr.start + open + 1, attr.start + attr.raw.length - 1, tag)
+    }
+
     if (selfClosing) return { tag, end }
 
     let cursor = end
@@ -614,11 +625,19 @@ function parseJsxDocument(source: string): JsxTag[] {
             })()
           : -1
 
-        if (closing && closeEnd !== -1) {
+        if (closing) {
           flushText(cursor)
-          tag.closeStart = cursor
-          tag.closeEnd = closeEnd
-          return { tag, end: closeEnd }
+          if (closeEnd !== -1) {
+            tag.closeStart = cursor
+            tag.closeEnd = closeEnd
+            return { tag, end: closeEnd }
+          }
+          // A mismatched closing tag is never copy; skip the token instead of
+          // letting it leak into the parent's text nodes.
+          const bracket = source.indexOf('>', cursor + 2)
+          cursor = bracket === -1 ? source.length : bracket + 1
+          textStart = cursor
+          continue
         }
 
         flushText(cursor)
@@ -772,6 +791,55 @@ function stringLiterals(expression: string): StringLiteral[] {
 function isWrappedInTranslate(expression: string, literalStart: number): boolean {
   const before = expression.slice(0, literalStart)
   return /(?:^|[^\w$])(?:t|translate|tr|formatMessage|tn)\(\s*$/.test(before)
+}
+
+/** A literal compared, indexed or passed as an argument is not rendered. */
+function isNonRenderedLiteral(
+  expression: string,
+  literal: StringLiteral,
+): boolean {
+  const before = expression.slice(0, literal.start)
+  const after = expression.slice(literal.start + literal.raw.length)
+  if (/(?:===|!==|==|!=|<=|>=|\bin\b|\bcase\b)\s*$/.test(before)) return true
+  if (/^\s*(?:===|!==|==|!=|<=|>=|\bin\b)/.test(after)) return true
+  if (/[\w$)\]]\(\s*$/.test(before)) return true
+  if (/(?:\.|\[)\s*$/.test(before)) return true
+  if (/^\s*\]/.test(after)) return true
+  return false
+}
+
+/** Remove `${…}` interpolations; only the literal segments are copy. */
+function literalSegments(raw: string): string {
+  if (!raw.startsWith('`')) return raw
+  let result = ''
+  let i = 1
+  while (i < raw.length) {
+    if (raw[i] === '\\') {
+      i += 2
+      continue
+    }
+    if (raw[i] === '`') break
+    if (raw[i] === '$' && raw[i + 1] === '{') {
+      let depth = 1
+      i += 2
+      while (i < raw.length && depth > 0) {
+        if (raw[i] === '{') depth += 1
+        else if (raw[i] === '}') depth -= 1
+        else if (raw[i] === "'" || raw[i] === '"') {
+          i = skipString(raw, i)
+          continue
+        } else if (raw[i] === '`') {
+          i = skipTemplate(raw, i)
+          continue
+        }
+        i += 1
+      }
+      continue
+    }
+    result += raw[i]
+    i += 1
+  }
+  return result
 }
 
 // ---------------------------------------------------------------------------
@@ -975,6 +1043,8 @@ function isTechnicalCopy(text: string): boolean {
   if (value.startsWith('$') || value.includes('{{')) return true
   if (/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/.test(value)) return true
   if (/^\d+(\.\d+)?\s?(ms|s|m|h|d|kb|mb|gb|px|%|B|KB|MB|GB)$/i.test(value)) return true
+  if (/^(?:\d+\s*)?(?:mCPU|CPU|MB|GB)(?:\s*RAM)?[,.]?$/i.test(value)) return true
+  if (/^(?:CPU|RAM|MB RAM|GB RAM)$/i.test(value)) return true
   if (value.includes('=>') || value.includes('</') || /^[a-z]+\([^)]*\)$/.test(value)) return true
   return false
 }
@@ -1091,9 +1161,10 @@ function checkMissingTranslation(
     for (const expression of tag.expressions) {
       if (expression.raw.trim().startsWith('/*')) continue
       for (const literal of stringLiterals(expression.raw)) {
-        const value = literal.value.trim()
+        const value = literalSegments(literal.value).trim()
         if (!hasLetters(value) || isTechnicalCopy(value)) continue
         if (isWrappedInTranslate(expression.raw, literal.start)) continue
+        if (isNonRenderedLiteral(expression.raw, literal)) continue
         const absolute = expression.start + 1 + literal.start
         // Class names and other literals inside nested JSX are not copy.
         if (tag.children.some((child) => offsetInsideTag(child, absolute))) continue
@@ -1126,9 +1197,12 @@ function checkMissingTranslation(
       }
       if (attr.expression !== null) {
         for (const literal of stringLiterals(attr.expression)) {
-          const value = literal.value.trim()
+          const value = literalSegments(literal.value).trim()
           if (!hasLetters(value) || isTechnicalCopy(value)) continue
           if (isWrappedInTranslate(attr.expression, literal.start)) continue
+          if (isNonRenderedLiteral(attr.expression, literal)) continue
+          const absolute = attr.start + attr.raw.indexOf('{') + 1 + literal.start
+          if (tag.children.some((child) => offsetInsideTag(child, absolute))) continue
           addIssue(
             issues,
             document,
@@ -1348,9 +1422,11 @@ function checkAriaAndRoles(document: JsxDocument, file: string, issues: Issue[])
   ])
 
   for (const tag of tags) {
-    const role = attributeValue(tag, 'role')
+    const roleAttribute = attribute(tag, 'role')
+    const role =
+      roleAttribute && roleAttribute.expression === null ? roleAttribute.value : null
     const inheritsState = hasAncestor(tag, RADIX_STATE_OWNERS)
-    if (role && !role.startsWith('{')) {
+    if (role) {
       if (!VALID_ROLES.has(role)) {
         addIssue(issues, document, file, 'a11y-role', tag.start, `unknown role ${JSON.stringify(role)}`)
       }

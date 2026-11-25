@@ -168,6 +168,15 @@ function signedBy(token, key) {
   return createHmac("sha256", key).update(signingInput).digest("base64url") === signature;
 }
 
+function rsaVerifies(token, publicKey) {
+  const { signingInput, signature } = decodeJwt(token);
+  try {
+    return verifySignature("RSA-SHA256", Buffer.from(signingInput), publicKey, Buffer.from(signature, "base64url"));
+  } catch {
+    return false;
+  }
+}
+
 function expectError(response, status, type, scenario) {
   assert.equal(response.status, status, `${scenario}: ${response.status} ${response.text}`);
   assert.equal(response.json?.type, type, `${scenario}: ${response.text}`);
@@ -326,7 +335,7 @@ try {
   assert.equal(minted.status, 201, minted.text);
   const jwt = minted.json.jwt;
   assert.equal(typeof jwt, "string");
-  assert.equal(minted.text.includes("secret"), false, "the mint response carries no session secret");
+  assert.deepEqual(Object.keys(minted.json), ["jwt"], "the mint response is the token and nothing else");
   assert.match(minted.headers.get("cache-control") ?? "", /private/);
   assert.match(minted.headers.get("cache-control") ?? "", /no-store/);
 
@@ -560,11 +569,10 @@ try {
   );
   await db.prepare("DELETE FROM platform_users WHERE project_id=? AND id=?").bind(projectA, "jwt-user").run();
   expectError(await request("GET", "/v1/account", { jwt: sessionless.json.jwt }), 401, "general_unauthorized_scope", "deleted_user");
-  // Recreating the same user id must not revive a token bound to the deleted
-  // session, even though it does revive a sessionless token (reference residual).
+  // A token bound to the deleted session stays dead after the same user id is
+  // recreated: the session row does not come back with the user.
   await addUser(projectA, "jwt-user");
   expectError(await request("GET", "/v1/account", { jwt: revocationToken }), 401, "general_unauthorized_scope", "recreated_user_bound");
-  assert.equal((await request("GET", "/v1/account", { jwt: sessionless.json.jwt })).status, 200, "sessionless residual is documented");
   passed("revocation_on_session_and_user_delete");
 
   // ---------------------------------------------------------------------------
@@ -587,9 +595,11 @@ try {
   // ---------------------------------------------------------------------------
   // Project policy disables minting, not already-issued tokens (reference)
   // ---------------------------------------------------------------------------
+  // A live session for the recreated user, used here and by the rotation cases.
+  const rotatedCredential = await addSession(projectA, "jwt-user", { id: "jwt-rotated", secret: "jwt-rotated-secret" });
   await db.prepare("UPDATE platform_projects SET auth_policy='{\"JWT\":false}' WHERE id=?").bind(projectA).run();
   expectError(
-    await request("POST", "/v1/account/jwts", { session: credential("jwt-user", "jwt-session-secret"), body: {} }),
+    await request("POST", "/v1/account/jwts", { session: rotatedCredential, body: {} }),
     501,
     "user_auth_method_unsupported",
     "jwt_policy_disabled",
@@ -600,17 +610,6 @@ try {
   // ---------------------------------------------------------------------------
   // Key rotation: CURRENT/OLDEST semantics and the placeholder refusal
   // ---------------------------------------------------------------------------
-  // Add a live session again for minting after the deletion scenarios.
-  const rotatedCredential = await addSession(projectA, "jwt-user", { id: "jwt-rotated", secret: "jwt-rotated-secret" });
-  await db
-    .prepare(
-      "INSERT INTO platform_project_keys(project_id,secret_digest,scopes,expires_at_ms,id,profile,sealed_secret,ephemeral) " +
-        "VALUES(?1,?2,?3,NULL,'jwt-proof-key-a-2',?4,NULL,0)",
-    )
-    .bind(projectA, sha256(keyA), JSON.stringify(["users.write"]), JSON.stringify({ $id: "jwt-proof-key-a-2" }))
-    .run()
-    .catch(() => {});
-
   const v1Token = (await request("POST", "/v1/account/jwts", { session: rotatedCredential, body: {} })).json.jwt;
   assert.ok(signedBy(v1Token, instanceKeyV1));
 
@@ -689,13 +688,7 @@ try {
   assert.equal(idDecoded.header.alg, "RS256");
   assert.equal(idDecoded.header.kid, jwk.kid, "the token selects the advertised kid");
   const publicKeyA = createPublicKey({ key: { kty: "RSA", n: jwk.n, e: jwk.e }, format: "jwk" });
-  const verifiedA = verifySignature(
-    "RSA-SHA256",
-    Buffer.from(idDecoded.signingInput),
-    publicKeyA,
-    Buffer.from(idDecoded.signature, "base64url"),
-  );
-  assert.equal(verifiedA, true, "the JWKS is sufficient to verify the ID token");
+  assert.equal(rsaVerifies(idToken.json.token, publicKeyA), true, "the JWKS is sufficient to verify the ID token");
   passed("jwks_shape_public_members_and_kid_selection");
 
   // The mock is a development fixture; the same route on a public host is not
@@ -718,7 +711,7 @@ try {
   assert.notEqual(rotatedJwk.kid, jwk.kid, "the rotated key advertises a new kid");
   const publicKeyB = createPublicKey({ key: { kty: "RSA", n: rotatedJwk.n, e: rotatedJwk.e }, format: "jwk" });
   assert.equal(
-    verifySignature("RSA-SHA256", Buffer.from(idDecoded.signingInput), publicKeyB, Buffer.from(idDecoded.signature, "base64url")),
+    rsaVerifies(idToken.json.token, publicKeyB),
     false,
     "a token signed by the retired key does not verify under the rotated JWKS",
   );
@@ -729,16 +722,7 @@ try {
   );
   const rotatedDecoded = decodeJwt(rotatedToken.json.token);
   assert.equal(rotatedDecoded.header.kid, rotatedJwk.kid);
-  assert.equal(
-    verifySignature(
-      "RSA-SHA256",
-      Buffer.from(rotatedDecoded.signingInput),
-      publicKeyB,
-      Buffer.from(rotatedDecoded.signature, "base64url"),
-    ),
-    true,
-    "the rotated key signs a token verified by its own JWKS",
-  );
+  assert.equal(rsaVerifies(rotatedToken.json.token, publicKeyB), true, "the rotated key signs a token verified by its own JWKS");
   passed("jwks_key_rotation_and_isolation");
 
   // Platform JWTs are symmetric: no route publishes their key, and the mock's
@@ -746,12 +730,7 @@ try {
   const platformKeySet = await request("GET", "/.well-known/jwks.json", { project: null });
   assert.equal(platformKeySet.status, 404, "platform JWTs have no published key set");
   assert.equal(
-    verifySignature(
-      "RSA-SHA256",
-      Buffer.from(decodeJwt(v2Token).signingInput),
-      publicKeyB,
-      Buffer.from(decodeJwt(v2Token).signature, "base64url"),
-    ),
+    rsaVerifies(v2Token, publicKeyB),
     false,
     "the OIDC JWKS cannot verify a platform HS256 token",
   );

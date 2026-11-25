@@ -377,24 +377,16 @@ pub(crate) mod request {
     impl BodyError {
         pub(crate) fn response(self) -> Result<Response> {
             match self {
-                Self::TooLarge => {
-                    error(413, "general_payload_too_large", "The request body exceeds the allowed size")
-                }
+                Self::TooLarge => error(413, "general_payload_too_large", "The request body exceeds the allowed size"),
                 Self::InvalidLength => error(400, "general_argument_invalid", "Invalid `content-length` header"),
-                Self::UnsupportedFraming => {
-                    error(400, "general_argument_invalid", "Unsupported transfer encoding")
-                }
+                Self::UnsupportedFraming => error(400, "general_argument_invalid", "Unsupported transfer encoding"),
                 Self::ConflictingFraming => {
                     error(400, "general_argument_invalid", "Conflicting request framing headers")
                 }
-                Self::Mismatch => error(
-                    400,
-                    "general_argument_invalid",
-                    "The request body does not match the Content-Length header",
-                ),
-                Self::Unreadable => {
-                    error(400, "general_argument_invalid", "The request body could not be read")
+                Self::Mismatch => {
+                    error(400, "general_argument_invalid", "The request body does not match the Content-Length header")
                 }
+                Self::Unreadable => error(400, "general_argument_invalid", "The request body could not be read"),
             }
         }
     }
@@ -407,7 +399,7 @@ pub(crate) mod request {
     /// `identity` (no transfer coding) are understood.
     pub(crate) fn declared_length(headers: &Headers) -> Result<std::result::Result<Option<u64>, BodyError>> {
         let transfer = headers.get("transfer-encoding")?.unwrap_or_default();
-        frame(&headers.get_all("content-length")?, &transfer).map(Ok)
+        Ok(frame(&headers.get_all("content-length")?, &transfer))
     }
 
     /// The pure half of [`declared_length`], testable without a runtime.
@@ -415,15 +407,10 @@ pub(crate) mod request {
         content_length: &[String],
         transfer_encoding: &str,
     ) -> std::result::Result<Option<u64>, BodyError> {
-        let codings = transfer_encoding
-            .split(',')
-            .map(str::trim)
-            .filter(|coding| !coding.is_empty())
-            .collect::<Vec<_>>();
+        let codings =
+            transfer_encoding.split(',').map(str::trim).filter(|coding| !coding.is_empty()).collect::<Vec<_>>();
         let chunked = codings.iter().any(|coding| coding.eq_ignore_ascii_case("chunked"));
-        if !codings.is_empty()
-            && !(codings.len() == 1 && (chunked || codings[0].eq_ignore_ascii_case("identity")))
-        {
+        if !codings.is_empty() && !(codings.len() == 1 && (chunked || codings[0].eq_ignore_ascii_case("identity"))) {
             return Err(BodyError::UnsupportedFraming);
         }
         if content_length.is_empty() {
@@ -450,10 +437,7 @@ pub(crate) mod request {
     /// The declared length is checked before a byte is read, the stream is
     /// checked chunk by chunk (so `Transfer-Encoding: chunked` and a missing
     /// header are bounded too), and the final size must equal the declared one.
-    pub(crate) async fn read(
-        request: &mut Request,
-        limit: usize,
-    ) -> Result<std::result::Result<Vec<u8>, Response>> {
+    pub(crate) async fn read(request: &mut Request, limit: usize) -> Result<std::result::Result<Vec<u8>, Response>> {
         let declared = match declared_length(request.headers())? {
             Ok(length) => length,
             Err(error) => return Ok(Err(error.response()?)),
@@ -528,10 +512,7 @@ pub(crate) mod request {
     /// Field lookup through [`FormData`] follows the reference's last-value
     /// rule for `input_named_fields`; a handler that needs duplicate semantics
     /// asks for `get_all`.
-    pub(crate) async fn form(
-        request: &mut Request,
-        limit: usize,
-    ) -> Result<std::result::Result<FormData, Response>> {
+    pub(crate) async fn form(request: &mut Request, limit: usize) -> Result<std::result::Result<FormData, Response>> {
         let content_type = request.headers().get("content-type")?.unwrap_or_default();
         let media = MediaType::parse(&content_type);
         if !(media.is_form() || media.is_multipart()) {
@@ -560,12 +541,10 @@ pub(crate) mod request {
                 }));
             }
         }
-        let mut headers = Headers::new();
+        let headers = Headers::new();
         headers.set("Content-Type", &content_type)?;
         let mut init = RequestInit::new();
-        init.with_method(Method::Post)
-            .with_headers(headers)
-            .with_body(Some(Uint8Array::from(bytes.as_slice()).into()));
+        init.with_method(Method::Post).with_headers(headers).with_body(Some(Uint8Array::from(bytes.as_slice()).into()));
         let url = request.url()?;
         let mut parser = Request::new_with_init(url.as_str(), &init)?;
         Ok(match parser.form_data().await {
@@ -673,39 +652,42 @@ pub(crate) mod request {
     /// compressible type, a body over 1 KiB and a client that accepts `gzip`.
     /// `Vary: Accept-Encoding` and `X-Utopia-Compression` are added so a cache
     /// and a client see the same decision the reference makes.
-    pub(crate) async fn compress(response: Response, accept_encoding: &str) -> Result<Response> {
+    pub(crate) async fn compress(mut response: Response, accept_encoding: &str) -> Result<Response> {
         let media = MediaType::parse(&response.headers().get("content-type")?.unwrap_or_default());
         if !compressible(&media) || !gzip_acceptable(accept_encoding) {
             return Ok(response);
         }
-        let (mut builder, mut body) = response.into_parts();
-        if builder.headers().get("content-encoding")?.is_some() {
-            return Ok(builder.body(body));
+        if response.headers().get("content-encoding")?.is_some() {
+            return Ok(response);
         }
-        if let Some(length) = builder.headers().get("content-length")?.and_then(|value| value.parse::<usize>().ok())
+        if let Some(length) = response.headers().get("content-length")?.and_then(|value| value.parse::<usize>().ok())
             && length <= COMPRESSION_MIN_SIZE
         {
-            return Ok(builder.body(body));
+            return Ok(response);
         }
-        let bytes = body.bytes().await?;
-        if bytes.len() <= COMPRESSION_MIN_SIZE {
-            builder.headers_mut().set("Content-Length", &bytes.len().to_string())?;
-            return Ok(builder.fixed(bytes));
-        }
-        let compressed = gzip(&bytes)?;
-        {
-            let headers = builder.headers_mut();
+        let bytes = response.bytes().await?;
+        let mut headers = response.headers().clone();
+        let body = if bytes.len() <= COMPRESSION_MIN_SIZE {
+            bytes
+        } else {
+            let compressed = gzip(&bytes)?;
             headers.set("Content-Encoding", "gzip")?;
-            headers.set("Content-Length", &compressed.len().to_string())?;
             headers.set("X-Utopia-Compression", "true")?;
-            let vary = headers.get("Vary")?.unwrap_or_default();
-            if !vary.split(',').map(str::trim).any(|value| value.eq_ignore_ascii_case("accept-encoding")) {
-                let value =
-                    if vary.is_empty() { "Accept-Encoding".to_owned() } else { format!("{vary}, Accept-Encoding") };
-                headers.set("Vary", &value)?;
-            }
+            append_vary(&mut headers)?;
+            compressed
+        };
+        headers.set("Content-Length", &body.len().to_string())?;
+        let (builder, _) = response.into_parts();
+        Ok(builder.with_headers(headers).fixed(body))
+    }
+
+    fn append_vary(headers: &mut Headers) -> Result<()> {
+        let vary = headers.get("Vary")?.unwrap_or_default();
+        if !vary.split(',').map(str::trim).any(|value| value.eq_ignore_ascii_case("accept-encoding")) {
+            let value = if vary.is_empty() { "Accept-Encoding".to_owned() } else { format!("{vary}, Accept-Encoding") };
+            headers.set("Vary", &value)?;
         }
-        Ok(builder.fixed(compressed))
+        Ok(())
     }
 
     fn gzip(bytes: &[u8]) -> Result<Vec<u8>> {
@@ -929,9 +911,8 @@ pub(crate) mod multipart {
             }
         }
         let name = name.filter(|value| !value.is_empty()).ok_or(Error::Malformed)?;
-        let filename = filename
-            .filter(|value| !value.is_empty())
-            .or_else(|| extended.as_deref().and_then(extended_filename));
+        let filename =
+            filename.filter(|value| !value.is_empty()).or_else(|| extended.as_deref().and_then(extended_filename));
         Ok((name, filename))
     }
 
@@ -1119,28 +1100,19 @@ mod tests {
         assert_eq!(family("/v1/account/prefs", &json, false).limit(), 66_560);
         assert_eq!(family("/v1/project/labels", &json, false), request::Family::ProjectMetadata);
         assert_eq!(family("/v1/project/prefs", &json, false).limit(), 512 * 1024);
-        assert_eq!(
-            family("/v1/project/templates/email/verification/en", &json, false),
-            request::Family::EmailTemplate
-        );
+        assert_eq!(family("/v1/project/templates/email/verification/en", &json, false), request::Family::EmailTemplate);
         assert_eq!(family("/v1/embeddings/text", &json, false), request::Family::Embeddings);
         assert_eq!(family("/v1/embeddings/text", &json, false).limit(), 8 * 1024 * 1024);
         assert_eq!(family("/v1/graphql", &json, false), request::Family::Graphql);
         assert_eq!(family("/v1/graphql", &json, false).limit(), 512_000);
         assert_eq!(family("/v1/graphql", &multipart, false), request::Family::GraphqlUpload);
         assert_eq!(family("/v1/graphql", &multipart, false).limit(), 20_512_000);
-        assert_eq!(
-            family("/v1/storage/buckets/b/files", &multipart, false),
-            request::Family::StorageUpload
-        );
+        assert_eq!(family("/v1/storage/buckets/b/files", &multipart, false), request::Family::StorageUpload);
         assert_eq!(family("/v1/storage/buckets/b/files", &multipart, true), request::Family::StorageChunk);
         assert_eq!(family("/v1/storage/buckets/b/files", &multipart, true).limit(), 5_308_416);
         assert_eq!(family("/v1/avatars/photo", &multipart, false), request::Family::Avatar);
         assert_eq!(family("/v1/avatars/photo", &multipart, false).limit(), 5_065_536);
-        assert_eq!(
-            family("/v1/functions/f/deployments", &multipart, false),
-            request::Family::ComputeUpload
-        );
+        assert_eq!(family("/v1/functions/f/deployments", &multipart, false), request::Family::ComputeUpload);
         assert_eq!(family("/v1/sites/s/deployments", &multipart, false).limit(), 33_554_432);
         assert_eq!(family("/v1/s3/bucket/key", &json, false), request::Family::S3Object);
         assert_eq!(family("/v1/s3/bucket/key", &json, false).limit(), 33_554_432);
@@ -1243,10 +1215,7 @@ mod tests {
 
         #[test]
         fn parses_fields_and_files() {
-            let body = form(
-                "proof",
-                &[("fileId", None, "file-one"), ("file", Some("proof.txt"), "hello\r\nworld")],
-            );
+            let body = form("proof", &[("fileId", None, "file-one"), ("file", Some("proof.txt"), "hello\r\nworld")]);
             let parts = multipart::parse(&body, "proof", Limits::bounded(1024)).expect("valid form");
             assert_eq!(parts.len(), 2);
             assert_eq!(parts[0].name, "fileId");
@@ -1322,10 +1291,8 @@ mod tests {
         #[test]
         fn enforces_the_part_count() {
             let parts = (0..3).map(|index| (format!("field{index}"), None, "x")).collect::<Vec<_>>();
-            let borrowed = parts
-                .iter()
-                .map(|(name, filename, content)| (name.as_str(), *filename, *content))
-                .collect::<Vec<_>>();
+            let borrowed =
+                parts.iter().map(|(name, filename, content)| (name.as_str(), *filename, *content)).collect::<Vec<_>>();
             let body = form("proof", &borrowed);
             let limits = Limits { max_parts: 2, part_bytes: 1024, total_bytes: 1024 };
             assert_eq!(multipart::parse(&body, "proof", limits), Err(Error::TooManyParts));
@@ -1333,7 +1300,9 @@ mod tests {
 
         #[test]
         fn rejects_obsolete_header_folding() {
-            let body = b"--proof\r\nContent-Disposition: form-data; name=\"field\"\r\n folded\r\n\r\nvalue\r\n--proof--\r\n".to_vec();
+            let body =
+                b"--proof\r\nContent-Disposition: form-data; name=\"field\"\r\n folded\r\n\r\nvalue\r\n--proof--\r\n"
+                    .to_vec();
             assert_eq!(multipart::parse(&body, "proof", Limits::bounded(1024)), Err(Error::Malformed));
         }
 

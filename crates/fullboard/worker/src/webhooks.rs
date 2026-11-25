@@ -875,9 +875,7 @@ async fn retry(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
              WHERE project_id=?1 AND id=?2 AND revision=?4 RETURNING id",
         )
         .bind_refs(
-            [grant.project.as_str(), current.id.as_str(), stamp.as_str(), revision.as_str()]
-                .map(D1Type::Text)
-                .iter(),
+            [grant.project.as_str(), current.id.as_str(), stamp.as_str(), revision.as_str()].map(D1Type::Text).iter(),
         )?;
     let row = Row {
         id: current.id.clone(),
@@ -905,14 +903,13 @@ async fn retry(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
                  next_attempt_at_ms=CAST(?3 AS INTEGER), delivered_at_ms=NULL
              WHERE project_id=?1 AND webhook_id=?2 AND status='failed' AND changes()=1",
         )
-        .bind_refs(
-            [grant.project.as_str(), current.id.as_str(), now_text.as_str()].map(D1Type::Text).iter(),
-        )?;
+        .bind_refs([grant.project.as_str(), current.id.as_str(), now_text.as_str()].map(D1Type::Text).iter())?;
     let results = db.batch(vec![enable, event, queue]).await?;
     if results[0].results::<Value>()?.is_empty() {
         return conflict();
     }
-    let retried = results.get(2).and_then(|result| result.meta().ok().flatten()).and_then(|meta| meta.changes).unwrap_or(0);
+    let retried =
+        results.get(2).and_then(|result| result.meta().ok().flatten()).and_then(|meta| meta.changes).unwrap_or(0);
     let mut response = http::json_response(&row.model(""))?;
     response.headers_mut().set("X-Appwrite-Webhook-Retried", &retried.to_string())?;
     Ok(response)

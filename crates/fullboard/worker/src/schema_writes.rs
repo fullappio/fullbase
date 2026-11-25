@@ -10,7 +10,7 @@ use worker::{
 
 use crate::{
     access::{self, Access, Denial, Scope},
-    catalog_writes::{Input, schema},
+    catalog_writes::schema,
     collections::{collection_missing, database_missing, decode_id, invalid_id},
     databases::valid_id,
     events, http, identifiers,

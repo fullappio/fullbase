@@ -19,9 +19,9 @@ use crate::{
     access::Scope,
     account::{input_with_limit, invalid_parameter, iso},
     auth_secrets,
-    compat,
     catalog_page::{self, Page},
     collections::decode_id,
+    compat,
     database_queries::Catalog,
     databases::valid_id,
     http, identifiers,
@@ -120,7 +120,7 @@ fn may_grant(scopes: &str, expiry: &str) -> String {
 /// by its own scopes and deadline. An organization key holds organization
 /// scopes, so project scopes cannot bound it; its own lifetime still does, as
 /// the reference's `Key::mayCreate()` special case.
-fn boundary(grant: &Grant<'_>, scopes: &str, expiry: &str) -> String {
+fn grant_boundary(grant: &Grant<'_>, scopes: &str, expiry: &str) -> String {
     if grant.trusted {
         format!(
             r#"(EXISTS (
@@ -138,7 +138,7 @@ fn boundary(grant: &Grant<'_>, scopes: &str, expiry: &str) -> String {
 /// and a grant covering the key it reads; a session that reached an admin route
 /// may read it; an organization key follows
 /// `organization.projects.keys.write` like the reference organization routes.
-fn reveal(scopes: &str, expiry: &str) -> String {
+fn reveal_condition(scopes: &str, expiry: &str) -> String {
     let can_grant = may_grant(scopes, expiry);
     format!(
         r#"(CASE
@@ -157,7 +157,7 @@ fn reveal(scopes: &str, expiry: &str) -> String {
 }
 
 fn list_source(identified_only: bool, granted: &str) -> String {
-    let reveal = reveal("k.scopes", "k.expires_at_ms");
+    let reveal = reveal_condition("k.scopes", "k.expires_at_ms");
     let qualified =
         if identified_only { "AND k.id IS NOT NULL" } else { "AND json_type(k.profile,'$.\"$id\"')='text'" };
     format!(
@@ -324,7 +324,7 @@ async fn write(
     .to_string();
     let access = grant.scopes()?;
     let bindings = [grant.project, grant.proof, &access, &id, &update].map(D1Type::Text);
-    let boundary = boundary(grant, "json_extract(?5,'$.scopes')", "json_extract(?5,'$.expires')");
+    let boundary = grant_boundary(grant, "json_extract(?5,'$.scopes')", "json_extract(?5,'$.expires')");
     let granted = authorization(grant);
     let (action, statement) = if update_id.is_some() {
         let statement = db

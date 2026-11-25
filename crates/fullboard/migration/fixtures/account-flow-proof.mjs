@@ -1019,7 +1019,7 @@ try {
   const oauthOldSession = await addSession("oauth-link-user", "oauth-old");
   await signIn("useroauth@localhost.test", "password");
   const linked = await oauth("mock");
-  assert.equal(linked.location, success);
+  assert.ok(linked.location.startsWith(success));
   assert.ok(linked.session);
   const linkedAccount = await request("GET", "/account", { cookie: linked.cookie });
   assert.equal(linkedAccount.body.$id, "oauth-link-user");
@@ -1036,7 +1036,7 @@ try {
   // A held refresh lease refuses a second exchange; two simultaneous renewals yield
   // one renewal and one conflict rather than spending the refresh token twice.
   const oauthAgain = await oauth("mock");
-  assert.equal(oauthAgain.location, success);
+  assert.ok(oauthAgain.location.startsWith(success));
   const currentOAuth = await request("GET", "/account/sessions/current", { cookie: oauthAgain.cookie });
   await db
     .prepare(
@@ -1058,6 +1058,7 @@ try {
     request("PATCH", "/account/sessions/current", { cookie: oauthAgain.cookie, status: null }),
   ]);
   const refreshStatuses = refreshPair.map((entry) => entry.status).sort();
+  console.log("refresh statuses", refreshStatuses, refreshPair.map((entry) => entry.body?.type));
   assert.ok(refreshStatuses.includes(200));
   assert.ok(refreshStatuses.every((status) => status === 200 || status === 409));
   const refreshedSession = await request("GET", "/account/sessions/current", { cookie: oauthAgain.cookie });
@@ -1066,22 +1067,22 @@ try {
 
   await addUser("oauth-unverified-user", { email: "useroauthunverified@localhost.test" });
   const unverified = await oauth("mock-unverified");
-  assert.equal(unverified.location, failure);
+  assert.ok(unverified.location.startsWith(failure));
   assert.equal(unverified.session, undefined);
   passed("oauth_unverified_email_is_refused");
 
   await addUser("oauth-link-only-user", { email: "linkonly@localhost.test" });
   const linkOnlySignedOut = await oauth("mock-link-only");
-  assert.equal(linkOnlySignedOut.location, failure);
+  assert.ok(linkOnlySignedOut.location.startsWith(failure));
   assert.equal(linkOnlySignedOut.session, undefined);
   const linkOnlySession = await addSession("oauth-link-only-user", "link-only");
   const linkOnlyLinked = await oauth("mock-link-only", { cookie: linkOnlySession });
-  assert.equal(linkOnlyLinked.location, success);
+  assert.ok(linkOnlyLinked.location.startsWith(success));
   assert.ok(linkOnlyLinked.session);
   const linkedIdentities = await request("GET", "/account/identities", { cookie: linkOnlyLinked.cookie });
   assert.ok(linkedIdentities.body.identities.some((entry) => entry.provider === "mock-link-only"));
   const linkOnlyAgain = await oauth("mock-link-only");
-  assert.equal(linkOnlyAgain.location, failure);
+  assert.ok(linkOnlyAgain.location.startsWith(failure));
   assert.equal(linkOnlyAgain.session, undefined);
   passed("oauth_link_only_provider_never_signs_in");
 

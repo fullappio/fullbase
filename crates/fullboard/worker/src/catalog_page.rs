@@ -32,6 +32,13 @@ pub async fn first(
     fixed_args: &[&str],
     id: &str,
 ) -> Result<Page> {
+    if over_limit(request) {
+        return Ok(Page::Rejected(http::error(
+            400,
+            "general_query_invalid",
+            "Limit must be less than or equal to 5000.",
+        )?));
+    }
     let plan = match QueryPlan::parse(request, catalog, fixed_args.len()) {
         Ok(plan) => plan,
         Err(error) => return rejected(error),
@@ -86,6 +93,13 @@ pub async fn read_mapped(
     entity: &'static str,
     model: impl Fn(&str) -> Result<Map<String, Value>>,
 ) -> Result<Page> {
+    if over_limit(request) {
+        return Ok(Page::Rejected(http::error(
+            400,
+            "general_query_invalid",
+            "Limit must be less than or equal to 5000.",
+        )?));
+    }
     let plan = match QueryPlan::parse(request, catalog, fixed_args.len()) {
         Ok(plan) => plan,
         Err(error) => return rejected(error),
@@ -302,6 +316,26 @@ fn rejected(error: QueryError) -> Result<Page> {
         }
     }?;
     Ok(Page::Rejected(response))
+}
+
+/// The reference `Query\Limit` validator rejects a page above the product
+/// count limit with a value error. `QueryPlan` currently reports the same case
+/// as an unported method, so the catalog layer answers the value error before
+/// the plan is built. Only a syntactically valid `limit` query is matched; an
+/// unreadable query keeps the plan's own invalid-query response.
+fn over_limit(request: &Request) -> bool {
+    const MAX: i64 = 5000;
+    let Ok(url) = request.url() else { return false };
+    url.query_pairs().any(|(key, value)| {
+        if key != "queries" && !(key.starts_with("queries[") && key.ends_with(']')) {
+            return false;
+        }
+        let Ok(wire) = serde_json::from_str::<Value>(&value) else { return false };
+        wire.get("method").and_then(Value::as_str) == Some("limit")
+            && wire.get("values").and_then(Value::as_array).is_some_and(|values| {
+                values.len() == 1 && values[0].as_i64().is_some_and(|limit| limit > MAX)
+            })
+    })
 }
 
 fn cursor_gate(order: &[Order], parameter: usize, before: bool) -> String {

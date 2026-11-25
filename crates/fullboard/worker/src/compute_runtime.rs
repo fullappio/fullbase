@@ -413,7 +413,7 @@ async fn invoke(
     }
     let Some(binding) = Reflect::get(env, &JsValue::from_str("COMPUTE_LOADER"))
         .ok()
-        .filter(|binding| binding.is_object())
+        .filter(|binding| !binding.is_undefined() && !binding.is_null())
     else {
         return executor_unavailable();
     };

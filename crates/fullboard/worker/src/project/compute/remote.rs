@@ -388,12 +388,7 @@ pub(super) async fn vcs(
     .await
 }
 
-fn deployment_model(
-    kind: Kind,
-    resource: &str,
-    model: &Value,
-    source: &DeploymentSource,
-) -> Map<String, Value> {
+fn deployment_model(kind: Kind, resource: &str, model: &Value, source: &DeploymentSource) -> Map<String, Value> {
     let mut deployment = compute_models::defaults("deployment").clone();
     deployment.insert("type".to_owned(), "vcs".into());
     deployment.insert("resourceId".to_owned(), resource.into());
@@ -478,11 +473,8 @@ pub(super) async fn vcs_source(
     } else {
         repository_from_id(&repository_id)
     };
-    let repository_url = if provider.web(env).is_empty() {
-        String::new()
-    } else {
-        format!("{}/{}", provider.web(env), repository.path)
-    };
+    let repository_url =
+        if provider.web(env).is_empty() { String::new() } else { format!("{}/{}", provider.web(env), repository.path) };
     let branch = if reference_type == "commit" { String::new() } else { reference.to_owned() };
     let commit = commit_details(env, provider, &repository, reference, &token).await?;
     let branch_url = branch_url(provider, &repository_url, reference_type, reference);
@@ -557,9 +549,7 @@ fn has_worker_descriptor(source: &[u8]) -> bool {
     archive
         .entries()
         .map(|entries| {
-            entries.filter_map(|entry| entry.ok()).any(|entry| {
-                entry.path_bytes().as_ref() == b"worker.json"
-            })
+            entries.filter_map(|entry| entry.ok()).any(|entry| entry.path_bytes().as_ref() == b"worker.json")
         })
         .unwrap_or(false)
 }
@@ -603,11 +593,7 @@ async fn commit_details(
             format!("Bearer {token}"),
         ),
         Provider::GitLab => (
-            format!(
-                "{}/projects/{}/repository/commits/{encoded_ref}",
-                provider.api(env),
-                urlencode(&repository.path)
-            ),
+            format!("{}/projects/{}/repository/commits/{encoded_ref}", provider.api(env), urlencode(&repository.path)),
             format!("Bearer {token}"),
         ),
         Provider::Gitea => (
@@ -708,9 +694,8 @@ pub(super) fn preview_rules(
     let Some(sites_domain) = origin::variable(env, "_APP_DOMAIN_SITES").filter(|domain| !domain.is_empty()) else {
         return Ok(Vec::new());
     };
-    let mut rules = vec![
-        (identifiers::unique()?, format!("{}.{}", identifiers::unique()?, sites_domain), String::new()),
-    ];
+    let mut rules =
+        vec![(identifiers::unique()?, format!("{}.{}", identifiers::unique()?, sites_domain), String::new())];
     if !branch.is_empty() {
         if let Some(domain) = branch_domain(project, resource, branch, &sites_domain) {
             let id = md5_id(&domain);
@@ -1229,8 +1214,7 @@ async fn store(
     if kind == Kind::Site {
         // A public template has no installation; its deployment rule is enough.
         // Branch and commit previews belong to a connected repository.
-        let (preview_branch, preview_commit) =
-            if installation.is_empty() { ("", None) } else { (branch, commit) };
+        let (preview_branch, preview_commit) = if installation.is_empty() { ("", None) } else { (branch, commit) };
         statements.extend(preview_rules(
             env,
             db,

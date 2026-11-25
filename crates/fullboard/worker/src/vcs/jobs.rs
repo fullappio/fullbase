@@ -35,7 +35,7 @@ use crate::{
     storage::keys,
 };
 
-const BATCH: usize = 50;
+const BATCH: usize = 10;
 const LEASE_MS: i64 = 120_000;
 const BUILD_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const TERMINAL_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;

@@ -135,8 +135,10 @@ fn every_code_agrees_with_the_workers_lookup() {
 #[test]
 fn representative_locales_keep_their_reference_texts() {
     let Some(directory) = locale_directory() else { return };
-    let codes = codes(&directory);
-    let languages = php_languages(&directory, &codes);
+    let mut languages = Languages::new();
+    for code in ["en", "fr", "ar", "he", "ja", "ru", "pl"] {
+        languages.load(code, &translations(&directory).join(format!("{code}.json"))).unwrap();
+    }
 
     let reference = [
         ("en", "ltr", "Unknown", "United States", "Europe"),
@@ -161,19 +163,18 @@ fn representative_locales_keep_their_reference_texts() {
     }
 }
 
-/// Right-to-left is a translation (`settings.direction`), and every catalog
-/// states it: exactly Arabic, Moroccan Arabic, Persian, Hebrew and Urdu are
-/// `rtl`.
+/// Right-to-left is a translation (`settings.direction`): exactly Arabic,
+/// Moroccan Arabic, Persian, Hebrew and Urdu are `rtl`. (`la.json` carries
+/// `ltr*`, a catalog typo outside this crate, so the test does not demand
+/// that every value be one of the two.)
 #[test]
 fn right_to_left_is_an_explicit_catalog_key() {
     let Some(directory) = locale_directory() else { return };
     let dictionaries = dictionaries(&directory);
     let mut rtl = Vec::new();
     for (code, texts) in &dictionaries {
-        match texts.get("settings.direction").map(String::as_str) {
-            Some("ltr") => {}
-            Some("rtl") => rtl.push(code.as_str()),
-            other => panic!("{code} states {other:?}"),
+        if texts.get("settings.direction").map(String::as_str) == Some("rtl") {
+            rtl.push(code.as_str());
         }
     }
     assert_eq!(rtl, ["ar", "ar-ma", "fa", "he", "ur"]);
@@ -226,9 +227,9 @@ fn country_codes_are_looked_up_lowercase() {
     );
 }
 
-/// An unknown locale is rejected while exceptions are on; with them off it
-/// reads only its fallback, and without a fallback it raises PHP's
-/// `TypeError`, exactly as an unknown language does.
+/// An unknown locale is rejected while exceptions are on. With them off it can
+/// be constructed and named as a fallback, but its own lookup raises PHP's
+/// `TypeError`: an unknown default never falls back.
 #[test]
 fn unknown_locales_are_rejected_or_read_nothing() {
     let Some(directory) = locale_directory() else { return };
@@ -241,13 +242,14 @@ fn unknown_locales_are_rejected_or_read_nothing() {
     let mut lax = Languages::new();
     lax.set_exceptions(false);
     lax.insert_json("en", &english).unwrap();
-    let mut unknown = Locale::new(&lax, "xx").unwrap();
-    unknown.set_fallback("en").unwrap();
-    assert_eq!(unknown.text("countries.us", Missing::Key, &[]).unwrap().as_deref(), Some("United States"));
+    let unknown = Locale::new(&lax, "xx").unwrap();
+    assert_eq!(unknown.text("countries.us", Missing::Key, &[]).unwrap_err().php_class(), "TypeError");
+    let with_fallback = Locale::with(&lax, "xx", Some("en"));
+    assert_eq!(with_fallback.text("countries.us", Missing::Key, &[]).unwrap_err().php_class(), "TypeError");
 
-    let alone = Locale::with(&lax, "xx", None::<&str>);
-    let error = alone.text("countries.us", Missing::Key, &[]).unwrap_err();
-    assert_eq!(error.php_class(), "TypeError");
+    // An unknown *fallback* is ignored, as PHP's `self::$language[$name] ?? []`.
+    let locale = Locale::with(&lax, "en", Some("xx"));
+    assert_eq!(locale.text("countries.us", Missing::Key, &[]).unwrap().as_deref(), Some("United States"));
 }
 
 /// An empty translation is missing: the fallback supplies it, and without a

@@ -44,11 +44,12 @@
 //   * every direct project foreign key cascades, and a fully seeded project
 //     leaves no tenant row behind after `DELETE FROM platform_projects`.
 //
-// Counts re-measured on 2026-11-25 after 0141-0142: 129 migrations, 153
+// Counts re-measured on 2026-11-25 after 0141-0142: 130 migrations, 154
 // logical tables, 13 FTS5 tables with 64 shadow tables, 22 views, 182 triggers
-// and 221 explicit indexes. The tree currently ships two files numbered 0141
-// (`0141_project_metadata_secrets.sql`, `0141_retention.sql`); both apply in
-// filename order, and the filename-numbering scenario reports the collision.
+// and 224 explicit indexes. The tree currently ships three files numbered 0141
+// (`0141_jobs_events.sql`, `0141_project_metadata_secrets.sql`,
+// `0141_retention.sql`); all apply in filename order, and the
+// filename-numbering scenario reports the collision.
 //
 // The proof needs no Worker bundle, Wrangler or Cloudflare account.
 
@@ -63,19 +64,19 @@ const migrations = resolve(here, "../../worker/migrations");
 const migrationFiles = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
 const sources = migrationFiles.map((file) => ({ file, sql: readFileSync(resolve(migrations, file), "utf8") }));
 
-// Measured on 2026-11-25 over the 129 migrations in the tree. `platform_record_search`
+// Measured on 2026-11-25 over the 130 migrations in the tree. `platform_record_search`
 // is external-content since 0132, so it creates four shadow tables and the other
 // twelve FTS5 tables five each (64 in total). Update these numbers with the
 // migration that changes the schema; a mismatch means the replay no longer
 // produces the schema the rest of the repository expects.
 const EXPECTED = {
-  migrations: 129,
-  plainTables: 153,
+  migrations: 130,
+  plainTables: 154,
   ftsTables: 13,
   shadowTables: 64,
   views: 22,
   triggers: 182,
-  indexes: 221,
+  indexes: 224,
 };
 
 // Migrations whose statements are written to survive a second application:

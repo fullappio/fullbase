@@ -466,9 +466,6 @@ pub struct Join {
     pub alias: String,
     pub main_attribute: String,
     pub joined_attribute: String,
-    /// A `leftJoin` keeps main rows without a matching joined row, so it adds
-    /// no existence predicate on a read that returns main documents only.
-    pub outer: bool,
 }
 
 /// One `regex` filter. D1 has no `REGEXP` function, so the read fetches the
@@ -739,16 +736,21 @@ impl<'a> QueryPlan<'a> {
                                     Some(Cursor { id: id.to_owned(), before: wire.method == "cursorBefore" });
                             }
                         }
-                        "join" | "innerJoin" | "leftJoin" => {
+                        "join" | "innerJoin" => {
                             if !matches!(catalog, Catalog::RecordList(..)) {
                                 return Err(QueryError::Invalid);
                             }
-                            let mut join = parse_join(&wire)?;
-                            join.outer = wire.method == "leftJoin";
+                            let join = parse_join(&wire)?;
                             if query.joins.iter().any(|existing| existing.alias == join.alias) {
                                 return Err(QueryError::Invalid);
                             }
                             query.joins.push(join);
+                        }
+                        "leftJoin" => {
+                            // A left join keeps unmatched main rows, so it is not an
+                            // existence filter; the joined row would have to be
+                            // projected. The reference accepts it.
+                            return Err(QueryError::Unsupported);
                         }
                         "count" | "countDistinct" | "sum" | "avg" | "min" | "max" => {
                             if !matches!(catalog, Catalog::RecordList(..)) {
@@ -987,9 +989,6 @@ impl<'a> QueryPlan<'a> {
         }
         let joins = std::mem::take(&mut query.joins);
         for join in &joins {
-            if join.outer {
-                continue;
-            }
             let predicate = query.join_predicate(join)?;
             query.predicates.push(predicate);
         }
@@ -1896,7 +1895,6 @@ fn parse_join(wire: &Wire) -> Result<Join, QueryError> {
         alias: alias.clone(),
         main_attribute,
         joined_attribute,
-        outer: false,
     })
 }
 
@@ -2787,17 +2785,14 @@ fn unsupported_reason(request: &Request) -> Option<String> {
                         .to_owned(),
                 );
             }
-            "rightJoin" | "fullOuterJoin" | "crossJoin" | "naturalJoin" => {
+            "leftJoin" | "rightJoin" | "fullOuterJoin" | "crossJoin" | "naturalJoin" => {
                 return Some(
-                    "Only inner equality joins (join, innerJoin) and leftJoin are evaluated by the D1 record read plan; this join type needs joined-row projection."
+                    "Only inner equality joins (join, innerJoin) are evaluated by the D1 record read plan. Every other join type keeps or duplicates main rows and needs joined-row projection, which this runtime does not implement."
                         .to_owned(),
                 );
             }
             "orderRandom" => {
                 return Some("orderRandom cannot be combined with this query shape.".to_owned());
-            }
-            method if method.starts_with("groupByTimeBucket") => {
-                return Some("groupByTimeBucket is not supported by the D1 query compiler.".to_owned());
             }
             "select" if wire.values.iter().any(|value| value.as_str().is_some_and(|name| name.contains('.'))) => {
                 return Some(

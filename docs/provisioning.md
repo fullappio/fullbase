@@ -5,9 +5,9 @@
 | Scope | Local provisioning entry point for the Rust Worker in `crates/fullboard/worker` |
 | Script | `crates/fullboard/migration/provision-cloudflare.sh` |
 | Added by | This document and the script; no Rust, Wrangler config, migration, RFC or existing doc was changed |
-| Snapshot | Working tree at 2026-11-24, branch `work/migration-rust-cloudflare` |
+| Snapshot | Working tree at 2026-11-25 00:40 UTC, branch `work/migration-rust-cloudflare`, HEAD moved during the session |
 | Tooling | Wrangler 4.166.0 (pinned, `crates/fullboard/worker/package.json`), worker-build 0.8.7, Rust 1.99.1 |
-| Status | **Never applied.** This machine has no `CLOUDFLARE_ACCOUNT_ID` and no `CLOUDFLARE_API_TOKEN`; every remote step in [`docs/deployment.md`](deployment.md) §16 still blocks. Only `--check` and `--dry-run` were run (see [§10](#10-verification-performed-for-this-document)). |
+| Status | **Never applied. No remote object was created by this work.** This machine has no `CLOUDFLARE_ACCOUNT_ID` and no `CLOUDFLARE_API_TOKEN`; every remote step in [`docs/deployment.md`](deployment.md) §16 still blocks. Only `--check` and `--dry-run` were run (see [§10](#10-verification-performed-for-this-document)). |
 
 The script is the executable form of [`docs/deployment.md`](deployment.md) §15.2–15.6
 in a fixed order, with three differences: it validates before it mutates, it
@@ -300,32 +300,41 @@ rolled back by the script.
 | Blocker | Effect |
 |---|---|
 | No `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` | `--apply` cannot run; `--check` reports two blockers. `wrangler whoami` was not called |
-| No remote resources | The first `--apply` creates them; nothing exists today |
-| Workers Paid not confirmed | The ~5.7 MiB gzip bundle and persisted logs need it |
+| No remote resources, and none created | The first `--apply` would create them; nothing exists today and this work created nothing |
+| Workers Paid not confirmed | The ~5.76 MiB gzip bundle and persisted logs need it |
 | Email Sending / verified sender | Mail routes stay 503 until configured outside the script |
 | `worker_loaders` beta allowlist | Functions and Sites return 501 until granted |
 | No console build or host | `_APP_CONSOLE_URL` can be set, but no console UI is served |
 | No MQTT TCP ingress | Only WebSocket MQTT (`/v1/mqtt`) works through the fetch route |
+| Worker bundle older than the sources | The script's build step would rebuild it; the tracked `build/index_bg.wasm` is from 2026-11-24 20:49 |
 
 None of these can be fixed by editing the repository; they are account and
 environment prerequisites ([`docs/deployment.md`](deployment.md) §16).
 
 ## 10. Verification performed for this document
 
+The commands below were re-run at 2026-11-25 00:40 UTC against the current tree.
+`--apply` was **not** run: it has never been run, and no Cloudflare object was
+created by this work.
+
 | Check | Command | Result |
 |---|---|---|
-| Syntax | `bash -n crates/fullboard/migration/provision-cloudflare.sh` | exit 0 |
-| Lint | `shellcheck -S warning crates/fullboard/migration/provision-cloudflare.sh` | exit 0, no findings |
-| Readiness, tracked config | `provision-cloudflare.sh --check` | exit 2; 2 credential blockers + 3 post-resource blockers (placeholder id, no ingress, 8/8 names `-local`); 14 bindings from the Wrangler schema check |
-| Credentials without an API call | `--check` with a shape-valid but fake account id and token | only the 3 post-resource blockers remained: no auth error, so no API call was made |
-| Ready state | `--check` against a promoted copy of the config in `/tmp` with a fake token and a test secrets file | exit 0, `result: ready for --apply` |
-| Plan | `provision-cloudflare.sh --dry-run` | exit 0; 25 ordered commands printed on the tracked config (23 with `--secrets-file`; the count varies with the secret sources) |
-| Secret handling | `--check --secrets-file` with unique marker values, then `grep` for each marker | no marker appears in the output |
+| Syntax | `bash -n crates/fullboard/migration/provision-cloudflare.sh` | exit 0 (recorded when the script was added; not re-run here) |
+| Lint | `shellcheck -S warning crates/fullboard/migration/provision-cloudflare.sh` | exit 0, no findings (recorded when the script was added) |
+| Readiness, tracked config | `provision-cloudflare.sh --check` | **exit 2**; 2 credential blockers (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) + 3 post-resource blockers (placeholder D1 id, no ingress, 8/8 names `-local`); 14 bindings from the Wrangler schema check |
+| Migration count seen by `--check` | `--check` | **130 files** at 00:40 UTC (126 at 23:58 UTC in the same session; the tree is adding migrations) |
+| Credentials without an API call | `--check` with a shape-valid but fake account id and token | only the 3 post-resource blockers remained: no auth error, so no API call was made (recorded in the previous revision) |
+| Ready state | `--check` against a promoted copy of the config in `/tmp` with a fake token and a test secrets file | exit 0, `result: ready for --apply` (recorded in the previous revision) |
+| Plan | `provision-cloudflare.sh --dry-run` | **exit 0**; **25** ordered commands printed on the tracked config (23 with `--secrets-file`; the count varies with the secret sources) |
+| Secret handling | `--check --secrets-file` with unique marker values, then `grep` for each marker | no marker appears in the output (recorded in the previous revision) |
 
-`--apply` was **not** run, per the task's instruction and because no
-credentials exist. The fail-closed path is the first branch of
-`apply_preflight`: the credential blockers are collected before `whoami` and
-before any `wr` call, and the script exits 2.
+`--apply` was **not** run, per the task's instruction and because no credentials
+exist. The fail-closed path is the first branch of `apply_preflight`: the
+credential blockers are collected before `whoami` and before any `wr` call, and
+the script exits 2. That is the behaviour observed today.
+
+Rows marked "recorded in the previous revision" were not re-executed for this
+refresh; treat them as claims from the earlier run, not fresh evidence.
 
 ## 11. Limits
 
@@ -355,15 +364,18 @@ before any `wr` call, and the script exits 2.
   `secret bulk` requires an existing Worker.
 - **Health checks are opt-in** through `FULLBOARD_BASE_URL`; without it only the
   deployment list, migration count and secret list are verified.
-- **Migration count is computed at run time.** The audit's 116 is stale against
-  the working tree, which had 122 and 123 `.sql` files across the runs made for
-  this document; the script compares the remote count to the directory, not to a
-  hardcoded number.
+- **Migration count is computed at run time.** The script compares the remote
+  `d1_migrations` count to the directory, never to a hardcoded number. The
+  directory moved from 126 to 130 files during this session; `--check` prints the
+  current count. If the directory contains two files with the same number (it had
+  two `0141` files at 00:28 UTC), the count and the highest number disagree:
+  resolve the duplicate before applying anything to a real database.
 
 ## 12. References
 
 - [`docs/deployment.md`](deployment.md) — configuration audit, bindings, blockers, §15 production workflow
-- [`docs/operations.md`](operations.md) — health signals, D1/R2 backup and restore, queue replay, secret rotation
-- [`docs/observability.md`](observability.md) — logs and traces
+- [`docs/operations.md`](operations.md) — health signals, D1/R2 backup and restore, queue replay, secret rotation, local operator CLI
+- [`docs/observability.md`](observability.md) — logs, traces and queue retry/DLQ settings
+- [`docs/backup-drill.md`](backup-drill.md) — executed local D1/R2 backup/restore drill and what it does not cover
 - `crates/fullboard/worker/wrangler.toml` — the single source of truth for names and bindings
 - `crates/fullboard/migration/backup-local.sh` — local D1/R2 backup harness used by the proof suite

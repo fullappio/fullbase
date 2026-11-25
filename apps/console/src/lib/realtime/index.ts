@@ -14,6 +14,25 @@ export {
   REALTIME_EVENTS,
 } from './constants'
 export {
+  CONSOLE_TAIL_MAX_EVENTS,
+  consoleTailChannel,
+  createConsoleTailSession,
+  getConsoleTailWebSocketUrl,
+  matchesConsoleTailFilter,
+  parseConsoleTailEvent,
+  parseConsoleTailStats,
+  tailSeverity,
+} from './console-tail'
+export type {
+  ConsoleTailError,
+  ConsoleTailEvent,
+  ConsoleTailFilter,
+  ConsoleTailSession,
+  ConsoleTailSessionCallbacks,
+  ConsoleTailSeverity,
+  ConsoleTailStats,
+} from './console-tail'
+export {
   handleDedicatedDatabaseRealtimeEvents,
   isDedicatedDatabaseRealtimeSignal,
   normalizeDedicatedRealtimeEngine,

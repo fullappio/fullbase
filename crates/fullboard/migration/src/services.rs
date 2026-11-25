@@ -73,9 +73,10 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Result, write_record,
+    Result,
     projects::{literal, timestamp},
     users::secrets::{decoded_text, seal},
+    write_record,
 };
 
 /// Stored when an exported credential is known to be unavailable. It is not a
@@ -4331,8 +4332,8 @@ impl D1 {
             )
             .into());
         };
-        let config =
-            fs::canonicalize(config).map_err(|_| "the Wrangler config is not readable; pass the path to wrangler.toml")?;
+        let config = fs::canonicalize(config)
+            .map_err(|_| "the Wrangler config is not readable; pass the path to wrangler.toml")?;
         fs::create_dir_all(state)?;
         let state = fs::canonicalize(state)?;
         Ok(Self { binary: binary.clone(), config, state })
@@ -4448,10 +4449,7 @@ fn observe(d1: &D1, table: &str, project: Option<&str>, checksum: bool) -> Resul
         primary.iter().map(|(name, _)| quote(name)).collect::<Vec<_>>().join(",")
     };
     let projection = columns.iter().map(|(name, _)| quote(name)).collect::<Vec<_>>().join(",");
-    let rows = d1.query(&format!(
-        "SELECT {projection} FROM {}{filter} ORDER BY {order}",
-        quote(table)
-    ))?;
+    let rows = d1.query(&format!("SELECT {projection} FROM {}{filter} ORDER BY {order}", quote(table)))?;
     if i64::try_from(rows.len()).unwrap_or(i64::MAX) != count {
         return Err(format!("{table} changed while it was read; close the database to writes").into());
     }
@@ -4502,8 +4500,7 @@ fn freeze_manifest(args: &[String], output: &mut impl Write) -> Result<()> {
     }
     for filter in entries {
         let observation = observe(&d1, &filter.table, filter.project_id.as_deref(), true)?;
-        let checksum =
-            observation.checksum.ok_or("import-manifest did not compute a checksum")?;
+        let checksum = observation.checksum.ok_or("import-manifest did not compute a checksum")?;
         write_record(
             output,
             &ManifestRecord {

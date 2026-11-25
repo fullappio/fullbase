@@ -7,7 +7,7 @@ cited to a source file, a command run during this pass, or a recorded run.
 **The tree is still moving.** At the measurement HEAD was `2bef6fc8cd`, 44 dirty
 entries, 286 commits since the reference. Another commit (`afde8ac100`, 287)
 landed while this paragraph was written. Migration files moved from 126 to
-129 during the pass, and a fourth E2E manifest batch appeared. §11 lists every
+129 during the pass, and a further E2E manifest batch appeared. §11 lists every
 count that changed and every contradiction left in documents this report does
 not own.
 
@@ -27,7 +27,7 @@ not own.
 | GraphQL | 786 operations (551 mutations, 235 queries), 69 without a Rust target, `unresolved` report empty | [`migration-status.md`](migration-status.md) 00:00Z — **snapshot, re-derive** |
 | SDK | **789 / 789** locked methods routed; 745 normal-build, 731 fully served, 14 partial, 0 missing; 44 preview-only all routed | [`sdk-api-coverage.md`](sdk-api-coverage.md) refreshed 23:34Z — **verified from source at that date** |
 | Console API | **1,011 / 1,011** in-scope call sites served; 0 missing; 554 Cloud-only; 1,565 call sites / 706 pairs | [`console-api-coverage.md`](console-api-coverage.md) refreshed 23:34Z — **verified from source at that date** |
-| E2E | Audit: 158 manifests / 3,118 scenarios, 149 registered (124 HTTP / 25 realtime) / 3,063, 9 candidate / 55. Tree at 00:26Z: **163 / 3,197**, 149 registered / 3,063, **14 candidate / 134** | [`e2e-coverage.md`](e2e-coverage.md) 23:34Z versus direct count of `scenarios/` + registries — **snapshot, re-derive** |
+| E2E | **163 manifests / 3,197 scenarios** (excluding `campaign.json`); **149 registered** (124 HTTP / 25 realtime) / 3,063 scenarios; **14 candidate / 134**; 29 services covered, 7 proof-only, 0 uncovered | [`e2e-coverage.md`](e2e-coverage.md) refreshed 00:44Z, cross-checked against the registries — **verified from source at that date** |
 | Proof artifacts | Runner inventory **152** (81 `.mjs`, 71 `.sql`), **79 indexed** (75 automated, 3 manual, 1 library) with **974** labelled checks; `e2e-coverage` counts 176 proof-named artifacts including docs/scripts | `run-local-campaign.sh --list`, [`e2e-coverage.md`](e2e-coverage.md) at 00:46Z — **verified from source, moving** |
 | Recorded proof batches | **22** rows in the RFC "lots" table, up from 17; counts are last-run values, not re-executions | RFC §2 table at 00:00Z — **snapshot** |
 | Local campaign | Last recorded run: **39 passed, 0 failed**, 68 manual not run, 3 seeds skipped (inventory then 110/39/68/3) | [`local-campaign.md`](local-campaign.md) — **snapshot, re-derive** (runner now indexes 75 automated proofs) |
@@ -234,7 +234,7 @@ Local work cannot close these.
 | [`upload-security.md`](upload-security.md) | 18 entry points, 20 findings: 3 High, 7 Medium | Open: S3 body before auth, S3 MIME/SVG bypass, multipart plaintext-before-encryption; `Content-Length` trust; no upload rate limit. S3 multipart is now implemented, which makes the multipart findings more relevant, not less. |
 | [`http-security.md`](http-security.md) | 46 response paths: 8 Medium, 2 Low/Medium, 5 Low | Open: custom domains/upgrades bypass the header hook; `SameSite=None`; universal preflight; MQTT origin unchecked; no default `no-store`. |
 | [`retention.md`](retention.md) / [`privacy.md`](privacy.md) | 44 Cron entries, 31 not in the ledger, 15 risks; 52 PII tables, 25 credential tables, 24 findings (6 High) | `retention.rs` now sweeps outbox/audit windows, delivery plans, VCS jobs, transfers, deployments and orphaned objects; `0141` seals project SMTP/LDAP secrets and `project-secrets-sql` backfills. Remaining: video R2 GC, DLQ replay, admin reads of hashes/OAuth tokens, plaintext execution copies, incomplete deletion. |
-| [`realtime-protocol.md`](realtime-protocol.md) | 5 divergence areas | Revocation ordering, cursor reset on re-subscribe, MQTT push-only, limits/close codes differ. `realtime/tail.rs` now exists; the proof and registry still describe a refusal. Candidate-only. |
+| [`realtime-protocol.md`](realtime-protocol.md) | 5 divergence areas | Revocation ordering, cursor reset on re-subscribe, MQTT push-only, limits/close codes differ. `realtime/tail.rs` exists and `console.tail` is now registered as implemented after its proof update; no A/B run. Candidate-only for the rest. |
 
 ## 6. Done and proven locally
 
@@ -244,12 +244,14 @@ Local work cannot close these.
   executed successfully in the harness validation; config coverage now passes
   29/29.
 - 149 manifests / 3,063 scenarios registered for test-ID attribution; the
-  candidate-only set is explicitly separated (14 / 134 at 00:26Z).
-- Registry regenerated at 00:08Z: 1,510 contracts with the split in §3.
+  candidate-only set is explicitly separated (14 / 134 at 00:44Z).
+- Registry regenerated at 00:08Z and refreshed at 00:44Z: 1,510 contracts with
+  the split in §3.
 - The three critical security defects (VCS admin bypass, storage placeholder,
   S3 SigV4) are fixed in source; placeholder rejection has a recorded proof.
 - Local backup/restore round-trip passed on its pinned schema; migration replay
-  passes on 126 files after updating the fixture constants.
+  passed on 126 files with the fixture constants corrected. The committed
+  fixture still pins 123, and the 129-file tree is blocked by duplicate `0141`.
 
 ## 7. Implemented but proof pending
 
@@ -260,7 +262,7 @@ Local work cannot close these.
 | Notifications producer (`notifications/producer.rs`), monitors evaluation (`alerts/evaluate.rs`), review engine (`reviews/engine.rs`), retention sweeps (`retention.rs`), static sites | Handler and proof artifacts exist; most lack a registered scenario or a recorded run |
 | 14 candidate manifests / 134 scenarios | Not registered for attribution (spatial, storage compression, health, mock routes, storage buckets, webhooks, embeddings, realtime limit/tail/peer families) |
 | Newly wired routes: SMTP/LDAP tests, video profiles, users MFA/passkeys, templates, template/VCS deployments, schedules, stages, transfers, organization keys | Handler exists; no A/B run |
-| Realtime admin/impersonation and console tail | 3/3 candidate-only; tail handler exists but its proof still asserts refusal |
+| Realtime admin/impersonation | 3/3 candidate-only; the console tail handler is now registered as implemented after its proof update, but neither has an A/B run |
 | Security fixes (VCS, SigV4, avatars, webhooks, migrations, query-string credentials) | Source only; no committed run log; SigV4/VCS need a disposable runtime |
 | Full campaign | Last run was on a moving candidate; no frozen candidate |
 
@@ -310,8 +312,8 @@ manager (12), activities (3), `/account/zero` (2), growth (1).
 **8.4 Known-limitation register.** [`known-limitations.md`](known-limitations.md)
 totals **103 rows**: 88 product/runtime (45 scope, 14 runtime, 16 external, 13
 parity debt) plus 15 Cloud-only. Closing a row needs a source and a proof, not
-prose. LIM-85 and §13 are themselves behind the 00:08Z registry and the
-`vcs/jobs.rs`/config-proof changes.
+prose. LIM-85 and §13 are themselves behind the 00:44Z registry, the
+`vcs/jobs.rs` consumer and the config-proof run.
 
 ## 9. External blockers
 
@@ -454,53 +456,52 @@ These were **not** executed here; Bun and `node_modules` are absent.
 
 | Item | Previous | Current |
 |---|---:|---:|
-| Contracts implemented / partial / discovered | 504 / 336 / 91 | **550 / 343 / 38** |
-| Registry regeneration | 23:15Z (`a53272a8f3`) | **00:08Z (`f898f6fc8b`)** |
-| Migrations | 126 | **129** (`0141`×2, `0142`), replay still describes 126 |
-| E2E manifests / scenarios | 149 / 3,025 (140 registered) | audit 158 / 3,118 (149 registered); tree **163 / 3,197** |
+| Contracts implemented / partial / discovered | 504 / 336 / 91 | **551 / 343 / 37** |
+| Registry regeneration | 23:15Z (`a53272a8f3`) | **00:08Z (`f898f6fc8b`), refreshed 00:44Z** |
+| Migrations | 126 | **129**, replay blocked by duplicate `0141`; last replay 126 |
+| E2E manifests / scenarios | 149 / 3,025 (140 registered) | **163 / 3,197** (149 registered) |
 | Candidate manifests / scenarios | 9 / 55 | **14 / 134** |
-| Proof artifacts | 110 | **153** `*-proof.*`; runner 148 |
+| Proof artifacts | 110 | runner **152** proofs, **79 indexed**, 974 checks; 176 proof-named artifacts per E2E |
 | Recorded batches | 17 | **22** |
 | Harness validation | absent | **11 pass / 3 fail / 118 pending** |
-| Security | 16 / 2 / 2 (same) | 16 / 2 / 2, plus unreviewed #18 source fix |
+| Security | 16 / 2 / 2 | **16 / 4 / 0** |
 | Worker modules / root `.rs` / total `.rs` | not stated | **32 / 57 / 296** |
-| Commits since reference | 265 | **285** |
+| Commits since reference | 265 | **286** at 00:30Z (287 at 00:40Z) |
 
 ### 11.2 Contradictions left in documents this report does not edit
 
-- **`rfc/migration-rust-cloudflare.md` (00:00Z)** still shows 504/336/570/91,
-  158 manifests / 9 candidates, 126 migrations, 23 modules / 56 root files.
-  All are superseded by `registry-final.md` 00:08Z, the 23:34Z E2E audit and
-  the tree counts above.
-- **`docs/e2e-coverage.md` (23:34Z)** says 158 manifests / 3,118 scenarios and
-  9 candidate / 55. The tree has 163 / 3,197 and 14 / 134. Its own arithmetic
-  is also short: 149 registered + 9 candidates = 158, but `health.json` (18
-  scenarios) is in neither list, and four manifests added since are unregistered.
+- **`rfc/migration-rust-cloudflare.md`** now has 129 migrations, the duplicate
+  `0141`, 163 manifests and the blocked replay, but its summary table and
+  registry paragraph still show **504 / 336 / 570 / 91**. The 00:44Z
+  `registry-final.md` shows 551 / 343 / 570 / 37 (37 discovered).
 - **`docs/final-gaps.md` (23:04Z)** still reports A3 schedules as inert (closed
   by `workers/schedules.rs`), B10 as a blanket "aggregates/geo 501" (they are
   implemented; only regex/random/outer joins/groupByTimeBucket remain), B12 S3
   multipart 501 (implemented), D1 as 10 suites without a registered manifest
-  (nine were registered at 23:34Z: alerts, avatars, migrations-jobs,
-  notifications, reviews-reports, file tokens, usage, VCS installations,
-  videos) and D5 config proof not rerun (ran 29 checks, 0 failed).
+  (nine were registered: alerts, avatars, migrations-jobs, notifications,
+  reviews-reports, file tokens, usage, VCS installations, videos) and D5 config
+  proof not rerun (ran 29 checks, 0 failed).
 - **`docs/known-limitations.md`** totals 103 rows correctly, but LIM-85 still
   cites the 504/336/570/91 registry and calls Console/SDK counts stale (they
-  now read 1,011/1,011 and 789/789); §13 says the VCS queue has no build
-  consumer (`vcs/jobs.rs` exists), the config proof was not rerun (it ran) and
-  finding 18 remains open (the source now rejects query-string credentials).
-- **`docs/deployment.md`** Appendix A still says 99 migrations applied locally /
-  27 pending, while `migration-status` says `.wrangler/state` is absent and only
-  an out-of-repo stale state exists. Its 126-file count predates `0141`/`0142`.
+  read 1,011/1,011 and 789/789); §13 says the VCS queue has no build consumer
+  (`vcs/jobs.rs` exists), the config proof was not rerun (it ran) and finding 18
+  remains open (fixed and proofed at 00:44Z).
+- **`docs/security-verification.md` (00:44Z)** is now **16 / 4 / 0**;
+  `docs/migration-status.md` and `docs/release-notes.md` still print
+  **16 / 2 / 2**. `release-notes.md` is explicitly flagged as stale by the
+  verification document.
+- **`docs/deployment.md` (00:28Z)** now counts 129 migrations and 296 sources,
+  but reports a local D1 at 99/129 applied; `.wrangler/state` is absent from the
+  tree at this read, and `migration-status` says only an out-of-repo stale state
+  survives. Re-check before quoting "99 applied".
 - **`docs/test-run.md`** records 399/4 at 22:32Z. The failing `roles.rs` and
   `conformance.rs` were edited at 23:42/23:46; no rerun is recorded either way.
 - **`docs/local-campaign.md`** inventory (110 artifacts, 39 automated, 140
-  registered) predates the current runner (148 artifacts, 68 automated, 149
-  unique registered; 150 printed).
-- **`docs/security-verification.md`** records finding 18 open at 23:08Z; the
-  current `migrations/providers.rs` rejects credentials in the query string.
-  The verification document is the authority until it is refreshed.
+  registered) predates the current runner (152 proofs, 79 indexed / 75
+  automated, 149 unique registered; 150 printed because `storage-acl.json` is
+  included twice).
 - **`docs/sbom.md`** describes 123 migrations and a 20:49Z bundle; the tree has
-  129 files and the bundle is stale.
+  129 files, a blocked replay and a stale bundle.
 - **`docs/migration-lint.md`** is a 116-file snapshot; neither 126 nor 129 files
   have been linted, and the `0130` rebuild finding is confirmed by
   `harness-validation`.
@@ -511,12 +512,15 @@ These were **not** executed here; Bun and `node_modules` are absent.
   `1cfa019f8f` to `2bef6fc8cd` during the audit window and again while this
   report was written; migration files moved from 126 to 129 and E2E manifests
   from 158 to 163.
-- Counts come from different snapshots: registry 00:08Z, migration-status
-  00:00Z, SDK/Console/E2E 23:34Z, security 23:08Z, deployment 00:00Z, harness
-  23:33Z, foundation tests 22:32Z.
+- Counts come from different snapshots: registry 00:44Z, migration-status
+  00:00Z, SDK/Console 23:34Z, E2E 00:44Z, security 00:44Z, deployment 00:28Z,
+  harness 23:33Z, foundation tests 22:32Z.
 - `final-gaps` "no remaining code gap" is route-level, not behavioural parity;
   the 3,063 registered scenarios have not run against PHP. Proofs marked passed
   are candidate-side, and a fixture describes what it will check.
+- `docs/proof-run.md` and `docs/load-results.md` do not exist; the execution
+  evidence is in `harness-validation.md`, `local-campaign.md`, `load-run.md` and
+  `backup-drill.md`. `docs/candidate-freeze.md` does not exist either.
 - This report writes no code, configuration, scenario, RFC or existing document;
   only this file changed.
 

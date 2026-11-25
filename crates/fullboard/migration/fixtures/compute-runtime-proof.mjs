@@ -196,7 +196,6 @@ function sqlStatements(sql) {
   const statements = [];
   let current = "";
   let depth = 0;
-  let cases = 0;
   let quote = null;
   for (let index = 0; index < sql.length; index += 1) {
     const character = sql[index];
@@ -877,6 +876,7 @@ try {
       bindings: {
         APP_LOCALE: "en",
         APP_STORAGE_ANTIVIRUS: "disabled",
+        _APP_OPENSSL_KEY_V1: "synthetic-compute-runtime-proof-key",
         _APP_DOMAIN: "127.0.0.1",
         _APP_OPTIONS_FORCE_HTTPS: "disabled",
       },

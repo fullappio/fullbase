@@ -808,9 +808,7 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Realtime/Event/Handler.php" | "src/Appwrite/Messaging/Adapter/Realtime.php" => {
             Some("crates/fullboard/worker/src/realtime/delivery.rs")
         }
-        "src/Appwrite/Realtime/EventTailRegistry.php" => {
-            Some("crates/fullboard/worker/src/realtime/tail.rs")
-        }
+        "src/Appwrite/Realtime/EventTailRegistry.php" => Some("crates/fullboard/worker/src/realtime/tail.rs"),
         "src/Appwrite/Auth/Passkey/Ceremony.php"
         | "packages/auth/src/Passkeys/Ceremony.php"
         | "packages/auth/src/Passkeys/Counter.php" => Some("crates/fullboard/worker/src/account/passkeys/webauthn.rs"),
@@ -1436,7 +1434,7 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "import-manifest" || mode == "verify-import") {
         return services::run_manifest(&args[0], &args[1..], BufWriter::new(io::stdout().lock()));
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|record-relations-sql|storage-sql|storage-objects|webhooks-sql|videos-sql|migrations-sql|migration-jobs-sql|reviews-sql|reports-sql|notifications-sql|usage-sql|alerts-sql|monitors-sql|schedules-sql|project-secrets-sql|project-transfers-sql|avatars-sql|avatars-objects|videos-objects|vcs-sql|import-manifest|verify-import|parity-http|parity-realtime|realtime-proof|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate|queue-count-failed|queue-count-processing|queue-count-success|queue-retry|maintenance|retention|stats-resources|usage-setup|usage-verify|r2-orphans|vars|doctor>";
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|record-relations-sql|storage-sql|storage-objects|webhooks-sql|videos-sql|migrations-sql|migration-jobs-sql|reviews-sql|reports-sql|notifications-sql|usage-sql|alerts-sql|monitors-sql|schedules-sql|project-secrets-sql|project-transfers-sql|avatars-sql|avatars-objects|videos-objects|vcs-sql|import-manifest|verify-import|parity-http|parity-realtime|realtime-proof|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate|check-candidate|lint|queue-count-failed|queue-count-processing|queue-count-success|queue-retry|maintenance|retention|stats-resources|usage-setup|usage-verify|r2-orphans|vars|doctor>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };

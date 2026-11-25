@@ -422,12 +422,18 @@ negative control must prove the comparator detects a known difference.
 
 ### 7.3 Commands
 
-Freeze and verify the candidate first:
+Freeze and verify the candidate first. `freeze-candidate` writes the manifest to
+stdout, so redirect it to a file. The release freeze requires a clean committed
+tree; `--allow-dirty` exists for a rehearsal and must not produce the release
+manifest.
 
 ```sh
-target/debug/fullboard-migration freeze-candidate /tmp/fullboard-candidate
+# Release freeze: clean, committed tree.
+target/debug/fullboard-migration freeze-candidate /tmp/fullboard-candidate \
+  > /tmp/fullboard-candidate-manifest.json
+
 target/debug/fullboard-migration verify-candidate \
-  /tmp/fullboard-candidate /tmp/fullboard-candidate/manifest.json
+  /tmp/fullboard-candidate /tmp/fullboard-candidate-manifest.json
 ```
 
 Run one HTTP manifest:

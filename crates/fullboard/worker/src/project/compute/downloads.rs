@@ -47,8 +47,14 @@ pub(super) async fn respond(
     scopes: &str,
 ) -> Result<Response> {
     let url = request.url()?;
-    let artifact_type =
-        url.query_pairs().filter(|(name, _)| name == "type").last().map(|(_, value)| value).unwrap_or("source".into());
+    // V19 forces the merged endpoint to the build output for pre-1.7.0 clients, including the
+    // legacy `/build/download` alias.
+    let requested = if http::format_plan(request, env)?.has_request(crate::compat::RequestFilter::V19) {
+        "output".into()
+    } else {
+        url.query_pairs().filter(|(name, _)| name == "type").last().map(|(_, value)| value).unwrap_or("source".into())
+    };
+    let artifact_type = requested;
     if !matches!(artifact_type.as_ref(), "source" | "output") {
         return invalid_parameter("type", "Value must be one of (source, output)");
     }

@@ -36,7 +36,7 @@ pub(crate) mod project;
 
 use worker::{Env, Result};
 
-pub(crate) use envelope::{SEALED_UNAVAILABLE, current_version, is_sealed, is_unavailable, reseal};
+pub(crate) use envelope::SEALED_UNAVAILABLE;
 
 pub fn seal(env: &Env, project: &str, user: &str, purpose: &str, record: &str, value: &str) -> Result<String> {
     envelope::seal(env, project, user, purpose, record, value)
@@ -44,6 +44,21 @@ pub fn seal(env: &Env, project: &str, user: &str, purpose: &str, record: &str, v
 
 pub fn open(env: &Env, project: &str, user: &str, purpose: &str, record: &str, value: &str) -> Result<String> {
     envelope::open(env, project, user, purpose, record, value)
+}
+
+/// Move a stored value to `_APP_OPENSSL_KEY_CURRENT`.
+///
+/// `None` means it already uses the current version. A caller can reseal a row
+/// as it reads it, so rotation does not need a table-wide rewrite.
+pub fn reseal(
+    env: &Env,
+    project: &str,
+    user: &str,
+    purpose: &str,
+    record: &str,
+    value: &str,
+) -> Result<Option<String>> {
+    envelope::reseal(env, project, user, purpose, record, value)
 }
 
 pub(crate) fn instance_key(env: &Env, version: u32) -> Result<String> {

@@ -7,6 +7,12 @@
 //!
 //! Reference: `src/Appwrite/Platform/Modules/Avatars/Http` and
 //! `src/Appwrite/AvatarPhotos`.
+//!
+//! HEIC/HEIF decoding and HEIC encoding need libheif and an HEVC decoder, which
+//! are C dependencies rather than pure Rust. No such codec is in the dependency
+//! tree, so a HEIC/HEIF picture or a `heic` screenshot output answers a typed
+//! `501 general_service_unsupported` (`HEIC input is not available` /
+//! `HEIC output is not available`) instead of a fabricated placeholder.
 
 mod assets;
 mod generated;

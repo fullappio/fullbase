@@ -253,7 +253,16 @@ now_iso() {
 }
 
 now_ms() {
-  date '+%s%3N'
+  local value
+  value=$(date '+%s%3N' 2>/dev/null || true)
+  case "$value" in
+    *N*|'')
+      printf '%s000' "$(date +%s)"
+      ;;
+    *)
+      printf '%s' "$value"
+      ;;
+  esac
 }
 
 parse_reference_commit() {
@@ -1201,7 +1210,7 @@ record_manifest() {
       def primary($ds):
         if ($ds | length) == 0 then "none"
         else first(["status", "header", "timing", "body", "capture", "other"][] as $c
-                   | select(classes($ds) | index($c))) // "other"
+                   | select(classes($ds) | index($c)) | $c) // "other"
         end;
       . as $rows
       | {
@@ -1975,6 +1984,9 @@ if ! run_campaign; then
   CAMPAIGN_RESULT="failed"
 else
   CAMPAIGN_RESULT="passed"
+fi
+if ! jq -s -e 'length > 0 and all(.[]; .fatal == false and .states.failed == 0 and .states.blocked == 0 and .scenarios > 0)' "$OUT_DIR_ABS/manifests.jsonl" >/dev/null 2>&1; then
+  CAMPAIGN_RESULT="failed"
 fi
 
 if [ "$CAMPAIGN_RESULT" = "passed" ]; then

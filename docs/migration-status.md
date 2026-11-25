@@ -13,12 +13,12 @@ hors index). Les compteurs et numéros de ligne bougent avec l'arbre : les preuv
 le code cités priment sur la prose.
 
 **Corrections apportées par ce rafraîchissement.** Les compteurs 116/123/126
-migrations et les états de registre antérieurs (99/720/570/112) sont retirés : le
-registre est relu à 1 510 contrats et 551/343/570/37/8/1, et le répertoire de
-migrations à 126 fichiers. La base D1 locale « 99 appliquées » n'existe plus dans
+migrations et les états de registre antérieurs (99/720/570/112, puis 504/336/570/91)
+sont retirés : le registre est relu à 1 510 contrats et 551/343/570/37/8/1, et le
+répertoire de migrations à 129 fichiers, dont le doublon `0141`. La base D1 locale « 99 appliquées » n'existe plus dans
 l'arbre (`.wrangler/state` est absent) ; le fait est remplacé par l'état réel des
-répertoires de preuve. Les constats de sécurité passent de 15/2/3 à **16 corrigés,
-2 partiels, 2 ouverts**, conformément à [`security-verification.md`](security-verification.md).
+répertoires de preuve. Les constats de sécurité passent à **17 corrigés,
+3 partiels, 0 ouvert**, conformément à [`security-verification.md`](security-verification.md).
 Les schedules de projet ne sont plus « non consommés » : `workers/schedules.rs` les
 traite. La recherche et les filtres géographiques ne sont plus décrits comme « en
 cours » : le compilateur D1 les traduit, sans preuve de lot ni comparaison.
@@ -133,7 +133,7 @@ antérieurs.
 | Temps réel : bords | 33/33 (dernier run enregistré) |
 | Tâches planifiées D1/R2 | 11/11 Miniflare |
 | Runtimes et spécifications | 15/15 Miniflare |
-| Sécurité des modules portés | 20 constats vérifiés : **16 corrigés, 2 partiels, 2 ouverts** ([`security-verification.md`](security-verification.md)) |
+| Sécurité des modules portés | 20 constats vérifiés : **17 corrigés, 3 partiels, 0 ouvert** ([`security-verification.md`](security-verification.md)) |
 
 Les comptes de scénarios sont ceux imprimés lors du dernier run enregistré de chaque
 preuve ; ce rafraîchissement ne les a pas rejoués. Les preuves de service (avatars,
@@ -141,13 +141,16 @@ webhooks, vidéos, migrations, revues, notifications/usage, VCS, alertes, mock, 
 santé, opérations) existent sous `crates/fullboard/migration/fixtures/*-proof.*` et
 motivent les bascules du registre, sans comparaison A/B.
 
-Derniers commits depuis l'instantané précédent (`1cfa019f8f`), tous du 24 novembre :
-`124ce5c508` (compatibilité de format de réponse et correctifs de service), `2c71ca4376`
-(migration `0113_s3`, compute, stockage, S3, routes projet), `bf8833c015` (requêtes de
-bases, API migrations, sauvegardes), `876d5ed381` (CLI opérationnelle, plans de couverture
-et Console), `dba2464479` (derniers correctifs Worker et documents), `533b2fd54e`
-(scénarios de parité et durcissement des sessions). Les lots correspondants sont dans le
-code ; seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
+Derniers commits depuis l'instantané précédent (`1cfa019f8f`) : `124ce5c508`
+(compatibilité de format de réponse et correctifs de service), `2c71ca4376` (migration
+`0113_s3`, compute, stockage, S3, routes projet), `bf8833c015` (requêtes de bases, API
+migrations, sauvegardes), `876d5ed381` (CLI opérationnelle, plans de couverture et
+Console), `dba2464479` (derniers correctifs Worker et documents), `533b2fd54e` (scénarios
+de parité et durcissement des sessions), puis la série du 25 novembre : `7c6af4da80` et
+`2c30e55b20` (proxy, connexion OAuth, envois compute), `504688b100` (parité realtime et
+contrôles), `30448652ac` (imports d'identité, parité realtime), `2bef6fc8cd` (reprise de
+compte, jetons Storage, progrès d'audit). Les lots correspondants sont dans le code ;
+seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
 
 ## Vérification
 
@@ -163,10 +166,10 @@ code ; seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
 - Le dernier run enregistré de [`local-campaign.md`](local-campaign.md) donne 39 preuves
   automatisées passées, 0 échec, 68 preuves manuelles non lancées et 3 seeds ignorés. Il
   porte sur un candidat en mouvement, pas sur un candidat gelé.
-- Le replay des 126 migrations passe localement (voir « Schéma D1 »), mais la fixture
-  committée doit être mise à jour avant de pouvoir le revendiquer comme preuve.
+- Le replay des 129 migrations est **bloqué** par le doublon `0141` (voir « Schéma D1 ») ;
+  le dernier replay réussi portait sur 126 fichiers.
 - [`sbom.md`](sbom.md) recense 569 composants (436 crates Cargo, 133 paquets npm) et
-  **123 migrations** ; la fixture de replay et le répertoire en comptent 126. Le bundle
+  **123 migrations** ; la fixture de replay et le répertoire en comptent 129. Le bundle
   qu'il décrit a été construit à 20:49 UTC et les fichiers sur disque n'ont pas changé
   depuis : il est marqué **STALE** et ses hashs ne sont pas une preuve de release.
 - La construction finale (`worker-build`) et la campagne sur candidat gelé ne sont pas
@@ -186,11 +189,12 @@ code ; seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
 
 ## État du portage par domaine
 
-Le Worker compte 23 modules sous `crates/fullboard/worker/src` (`account`, `avatars`,
-`catalog_writes`, `compute_builds`, `compute_runtime`, `console`, `graphql`, `messaging`,
-`migrations`, `mqtt`, `project`, `realtime`, `records`, `reviews`, `s3`, `schema_writes`,
-`static_sites`, `storage`, `teams`, `transactions`, `videos`, `webhooks`, `workers`) et
-56 fichiers `.rs` à la racine de `src`.
+Le Worker compte 32 modules sous `crates/fullboard/worker/src` (`account`, `alerts`,
+`auth_secrets`, `avatars`, `catalog_writes`, `compute_builds`, `compute_runtime`, `console`,
+`graphql`, `messaging`, `migrations`, `mqtt`, `notifications`, `oauth2_mock`,
+`observability`, `oidc_mock`, `permissions`, `project`, `realtime`, `records`, `reviews`,
+`s3`, `schema_writes`, `session`, `static_sites`, `storage`, `teams`, `transactions`,
+`vcs`, `videos`, `webhooks`, `workers`) et 57 fichiers `.rs` à la racine de `src`.
 
 - santé complète (`health.rs`) et sondes locales ;
 - enregistrements : recherche plein texte indexée, filtres géographiques et distances
@@ -217,7 +221,7 @@ preuves.
 | [api-compatibility](api-compatibility.md) | 20 risques R1–R20 | les filtres `X-Appwrite-Response-Format` ne sont appliqués que sur 6 sites : 32 des 44 modèles versionnés gardent la forme 2.7.2 ; le générateur SDK épingle encore `1.8.0` ; 2 alias de relations manquent | risque client majeur ; à traiter avant de régénérer les SDK |
 | [pagination](pagination.md) | 21 constats, 4 High, 10 Medium, 6 Low, 1 Low à vérifier, sur 82 routes à requêtes | documents de curseur du SDK PHP rejetés ; curseur absent en 404 au lieu de 400 ; schedules/transfers perdent filtres et ordre ; liste de profils vidéo sans recherche ni curseur | contrat de liste divergent ; corriger avant la campagne A/B |
 | [concurrency](concurrency.md) | 20 constats : 0 High, 9 Medium, 11 Low | `platform_identity_emails` sans unicité au schéma ; refresh OAuth qui consomme le jeton avant le CAS D1 ; bail de build natif fixe à 120 s ; S3 met à jour ligne, total et GC dans des transactions séparées | correct sous l'hypothèse D1 mono-écrivain ; risque de portabilité |
-| [migration-lint](migration-lint.md) | 10 risques principaux, dont 2 Critical ; 818 instructions rejouées sans erreur | écritures FTS qui balaient toute la table ; suppression de projet par cascade non bornée ; reconstruction `0130` de l'outbox ; édits de migrations déjà appliquées ; index de nettoyage manquants ; secret de transfert en clair | instantané à 116 fichiers ; rejouer sur les 126 fichiers avant de geler |
+| [migration-lint](migration-lint.md) | 10 risques principaux, dont 2 Critical ; 818 instructions rejouées sans erreur | écritures FTS qui balaient toute la table ; suppression de projet par cascade non bornée ; reconstruction `0130` de l'outbox ; édits de migrations déjà appliquées ; index de nettoyage manquants ; secret de transfert en clair | instantané à 116 fichiers ; rejouer sur les 129 fichiers avant de geler |
 | [retention](retention.md) | 44 entrées Cron, 15 risques principaux, tables sans borne | outbox à capacité nominale, `platform_vcs_jobs` et messages jamais purgés, artefacts vidéo R2 sans GC, données personnelles recopiées dans le journal, pas de table d'audit | risque de croissance D1 et de conformité |
 | [privacy](privacy.md) | 52 tables à données personnelles, 25 à credentials, 9 canaux d'exposition, 24 constats dont 6 High | lectures admin renvoyant hashes de mot de passe et tokens OAuth d'autres utilisateurs ; entrées d'exécution en clair dans R2 ; SMTP/LDAP en clair ; journal d'événements recopiant le document complet ; suppression laissant device metadata et avatar | risque de conformité et de fuite ; à traiter avant exposition |
 | [http-security](http-security.md) | 46 chemins de réponse, 8 Medium, 2 Low/Medium et 5 Low | HTTP non forcé en HTTPS ; domaines personnalisés et upgrades contournent le hook d'en-têtes ; cookies `SameSite=None` et `Domain=.<host>` ; pas de `no-store` par défaut ; origine MQTT non vérifiée ; préflight CORS permissif | durcissement à planifier avant déploiement |
@@ -245,14 +249,15 @@ trois défauts sont corrigés dans l'arbre :
   (`crates/fullboard/worker/src/s3/auth.rs:132,168-169,557`).
 
 [`security-verification.md`](security-verification.md) a revu 20 constats :
-**16 corrigés, 2 partiels, 2 ouverts**.
+**17 corrigés, 3 partiels, 0 ouvert**.
 
 - **Partiels** : capture avatar et SSRF de sous-ressources, redirects et plafond de débit
-  (constat 4, High conditionnel) ; quota et budget de décodage avatar sans plafond de
+  (constat 4, High conditionnel) ; résolution DNS et épinglage des destinations sortantes
+  (constat 10, Medium conditionnel — `outbound.rs` est branché pour migrations, webhooks et
+  avatars restant à raccorder) ; quota et budget de décodage avatar sans plafond de
   concurrence ni cache (constat 17, Low).
-- **Ouverts** : résolution DNS et épinglage des destinations sortantes (constat 10,
-  Medium conditionnel) ; identifiants de fournisseur de migration lus dans les query strings
-  GET (constat 18, Low).
+- **Corrigés avec réserve d'exécution** : SigV4 (constat 3, « runtime pending ») et
+  redirections VCS / `exp` du receipt (constat 9, receipt non testé).
 - **Résiduels bas** : export de migration en clair si la clé a été retirée après création du
   bucket ; prédicat de session VCS inline plus faible que `project::GRANTED` ; verrou de
   receipt limité au projet ; livraison webhook dépendante du Cron et budget dépassable d'un
@@ -324,7 +329,8 @@ RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true worker-build --profile worker --o
 ```
 
 La preuve de replay échoue tant que ses constantes de comptage n'ont pas été portées à
-126 migrations / 152 tables / 198 index. Les preuves D1 utilisent le module Python
+129 migrations / 152 tables / 198 index, et 129 fichiers qui ne rejouent pas tant que
+le doublon `0141` subsiste. Les preuves D1 utilisent le module Python
 `sqlite3` sur `v3/d1/miniflare-D1DatabaseObject/*.sqlite`. Les preuves Storage, Messaging,
 Webhooks, Avatars, Vidéos et Realtime utilisent Miniflare v5 avec `modules` et
 `modulesRoot`. Ne lancer qu'un seul `worker-build` à la fois. La campagne candidate complète
@@ -351,7 +357,7 @@ se lance avec `crates/fullboard/migration/run-local-campaign.sh` ; voir
 - Configuration : chaque catalogue `app/config` consommé est couvert par une preuve ; les trois
   écarts suivis (`rows.read`, `documents.read`, extension `.war`) ont été corrigés dans l'arbre.
   Détail dans [`config-coverage.md`](config-coverage.md).
-- E2E : 158 manifestes, 149 enregistrés (3 017 scénarios HTTP, 46 realtime), 9 candidate-only ;
+- E2E : 163 manifestes hors `campaign.json`, 149 enregistrés (3 017 scénarios HTTP, 46 realtime), 14 non enregistrés ;
   29 services avec au moins un scénario enregistré. Détail dans [`e2e-coverage.md`](e2e-coverage.md).
 - GraphQL : 786 opérations (551 mutations, 235 requêtes) ; 69 sans cible Rust, relevé
   `unresolved` vide. Les 46 champs des notes antérieures ne sont pas reproductibles tels quels.

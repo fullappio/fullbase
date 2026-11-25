@@ -647,8 +647,13 @@ assert.equal(lines.at(-1).status, "mismatch");
 apply("webhooks-sql", "services-webhooks.jsonl");
 
 // A changed row in another tenant is outside a project-filtered entry.
+const scopedFile = join(workspace, "scoped.jsonl");
+writeFileSync(
+  scopedFile,
+  `${JSON.stringify(manifest.find((entry) => entry.table === "platform_webhooks" && entry.projectId === "parity-services"))}\n`,
+);
 db.prepare("UPDATE platform_webhooks SET name='other-tampered' WHERE project_id='parity-services-other'").run();
-verification = verify(manifestFile);
+verification = verify(scopedFile);
 assert.equal(verification.status, 0, "a project-filtered entry ignores another tenant");
 apply("webhooks-sql", "services-webhooks.jsonl");
 

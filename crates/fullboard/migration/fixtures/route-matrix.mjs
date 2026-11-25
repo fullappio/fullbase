@@ -67,7 +67,7 @@ function referenceRoutes() {
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line))
-    .filter((c) => ROUTE_KINDS.has(c.kind) && c.method && c.path_or_name)
+    .filter((c) => ROUTE_KINDS.has(c.kind) && c.method && c.path_or_name?.startsWith("/"))
     .map((c) => ({
       id: c.id,
       method: c.method,

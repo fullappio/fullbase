@@ -177,7 +177,16 @@ pub(super) async fn respond(
             return compute_runtime::deployment_missing();
         }
         let resolved = match remote::vcs_source(
-            env, db, grant.project, kind, &previous, id, reference_type, reference, root, true,
+            env,
+            db,
+            grant.project,
+            kind,
+            &previous,
+            id,
+            reference_type,
+            reference,
+            root,
+            true,
         )
         .await?
         {
@@ -241,14 +250,12 @@ pub(super) async fn respond(
     }
     model["$id"] = deployment.as_str().into();
     model["entrypoint"] = options["entrypoint"].clone();
-    model["sourceSize"] = if provider
-        .as_ref()
-        .is_some_and(|source| matches!(&source.payload, remote::SourcePayload::External(_)))
-    {
-        0.into()
-    } else {
-        source_size.into()
-    };
+    model["sourceSize"] =
+        if provider.as_ref().is_some_and(|source| matches!(&source.payload, remote::SourcePayload::External(_))) {
+            0.into()
+        } else {
+            source_size.into()
+        };
     model["totalSize"] = model["sourceSize"].clone();
     model["buildId"] = "".into();
     model["buildSize"] = 0.into();

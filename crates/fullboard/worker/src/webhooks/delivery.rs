@@ -594,13 +594,8 @@ async fn failure(
          WHERE project_id=?1 AND id=?2",
     )
     .bind_refs(
-        [
-            D1Type::Text(&delivery.project_id),
-            D1Type::Text(&webhook.id),
-            D1Type::Text(&log),
-            D1Type::Text(&stamp),
-        ]
-        .iter(),
+        [D1Type::Text(&delivery.project_id), D1Type::Text(&webhook.id), D1Type::Text(&log), D1Type::Text(&stamp)]
+            .iter(),
     )?
     .run()
     .await?;

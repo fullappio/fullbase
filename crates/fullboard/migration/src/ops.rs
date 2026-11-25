@@ -532,7 +532,9 @@ fn retry_target(name: &'static str, now: i64, limit: i64) -> Result<RetryTarget>
 
 fn retry_targets(queue: &str, requested: Option<&str>, now: i64, limit: i64) -> Result<Vec<RetryTarget>> {
     let requested = match requested {
-        Some(name) => Some(retry_kind(name).ok_or_else(|| format!("--type {name} is not retryable: use webhooks or vcs"))?),
+        Some(name) => {
+            Some(retry_kind(name).ok_or_else(|| format!("--type {name} is not retryable: use webhooks or vcs"))?)
+        }
         None => None,
     };
     let queue_kind = if queue == "all" {
@@ -560,11 +562,9 @@ fn retry_targets(queue: &str, requested: Option<&str>, now: i64, limit: i64) -> 
 fn queue_retry(args: &[String]) -> Result<()> {
     let (binary, config, state, rest) = location(args, "queue-retry")?;
     let Some((queue, options)) = rest.split_first() else {
-        return Err(
-            "usage: fullboard-migration queue-retry <wrangler-binary> <wrangler-config> <local-state-dir> \
+        return Err("usage: fullboard-migration queue-retry <wrangler-binary> <wrangler-config> <local-state-dir> \
              <queue|all> [--limit N] [--type webhooks|vcs] [--dry-run]"
-                .into(),
-        );
+            .into());
     };
     let values = flags(options, &["limit", "type"], &["dry-run"])?;
     let limit = number(&values, "limit", DEFAULT_RETRY, 1, MAX_RETRY)?;
@@ -847,7 +847,8 @@ fn retention(args: &[String]) -> Result<()> {
     let now = now_ms()?;
     let cutoff_ms = now.saturating_sub(retention_days.saturating_mul(DAY_MS));
     let cutoff = literal(&iso_ms(cutoff_ms)?);
-    let mut steps = retention_steps(now, cutoff_ms, &cutoff, batch, tables.contains("platform_function_event_payloads"));
+    let mut steps =
+        retention_steps(now, cutoff_ms, &cutoff, batch, tables.contains("platform_function_event_payloads"));
 
     if let Some(family) = values.get("family") {
         let known = steps.iter().map(|step| step.name).collect::<Vec<_>>();
@@ -857,10 +858,8 @@ fn retention(args: &[String]) -> Result<()> {
         steps.retain(|step| step.name == family);
     }
 
-    let present = steps
-        .iter()
-        .filter(|step| step.requires.iter().all(|table| tables.contains(*table)))
-        .collect::<Vec<_>>();
+    let present =
+        steps.iter().filter(|step| step.requires.iter().all(|table| tables.contains(*table))).collect::<Vec<_>>();
     let counts = eligible_counts(&engine, &present)?;
 
     let mut reports = Vec::new();
@@ -880,8 +879,7 @@ fn retention(args: &[String]) -> Result<()> {
             continue;
         }
         let eligible = counts.get(step.name).copied().unwrap_or(0);
-        let deleted =
-            if dry_run || eligible == 0 { 0 } else { engine.run(&step.delete_sql())?.len() as i64 };
+        let deleted = if dry_run || eligible == 0 { 0 } else { engine.run(&step.delete_sql())?.len() as i64 };
         total_eligible += eligible;
         total_deleted += deleted;
         reports.push(json!({
@@ -1033,10 +1031,8 @@ fn stats_resources(args: &[String]) -> Result<()> {
         if !to.is_empty() {
             conditions.push(format!("id<={}", literal(&to)));
         }
-        let filter =
-            if conditions.is_empty() { String::new() } else { format!(" WHERE {}", conditions.join(" AND ")) };
-        let rows =
-            engine.run(&format!("SELECT id FROM platform_projects{filter} ORDER BY id LIMIT {limit}"))?;
+        let filter = if conditions.is_empty() { String::new() } else { format!(" WHERE {}", conditions.join(" AND ")) };
+        let rows = engine.run(&format!("SELECT id FROM platform_projects{filter} ORDER BY id LIMIT {limit}"))?;
         projects = rows.iter().filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_owned)).collect();
     }
     let next =

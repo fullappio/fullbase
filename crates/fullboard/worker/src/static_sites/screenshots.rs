@@ -284,12 +284,8 @@ fn object_key(site: &DomainDeployment, capture: Capture) -> String {
 fn destination(url: &Url, host: &str) -> std::result::Result<Url, Response> {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     if !public_host(&host) {
-        return Err(http::error(
-            400,
-            "general_argument_invalid",
-            "Site screenshots require a public site hostname.",
-        )
-        .expect("a fixed error response always builds"));
+        return Err(http::error(400, "general_argument_invalid", "Site screenshots require a public site hostname.")
+            .expect("a fixed error response always builds"));
     }
     let scheme = url.scheme();
     if !matches!(scheme, "http" | "https") {
@@ -333,12 +329,7 @@ fn public_host(host: &str) -> bool {
     })
 }
 
-async fn cached(
-    request: &Request,
-    bucket: &Bucket,
-    key: &str,
-    capture: Capture,
-) -> Result<Option<Response>> {
+async fn cached(request: &Request, bucket: &Bucket, key: &str, capture: Capture) -> Result<Option<Response>> {
     let Some(object) = bucket.head(key).await? else {
         return Ok(None);
     };
@@ -368,19 +359,14 @@ async fn cached(
 }
 
 fn not_modified(request: &Request, etag: &str) -> Result<bool> {
-    Ok(request
-        .headers()
-        .get("If-None-Match")?
-        .is_some_and(|value| value.split(',').map(str::trim).any(|tag| tag == etag || tag.strip_prefix("W/") == Some(etag))))
+    Ok(request.headers().get("If-None-Match")?.is_some_and(|value| {
+        value.split(',').map(str::trim).any(|tag| tag == etag || tag.strip_prefix("W/") == Some(etag))
+    }))
 }
 
 fn image_response(request: &Request, bytes: Vec<u8>, capture: Capture, etag: &str) -> Result<Response> {
     let length = bytes.len();
-    let mut response = if request.method() == Method::Head {
-        Response::empty()?
-    } else {
-        Response::from_bytes(bytes)?
-    };
+    let mut response = if request.method() == Method::Head { Response::empty()? } else { Response::from_bytes(bytes)? };
     response.headers_mut().set("Content-Type", capture.format.media_type())?;
     response.headers_mut().set("Content-Length", &length.to_string())?;
     response.headers_mut().set("ETag", etag)?;
@@ -393,9 +379,10 @@ fn etag(bytes: &[u8]) -> String {
 }
 
 fn cache_headers(response: &mut Response) -> Result<()> {
-    response
-        .headers_mut()
-        .set("Cache-Control", &format!("public, max-age={CACHE_SECONDS}, stale-while-revalidate={EDGE_CACHE_SECONDS}"))?;
+    response.headers_mut().set(
+        "Cache-Control",
+        &format!("public, max-age={CACHE_SECONDS}, stale-while-revalidate={EDGE_CACHE_SECONDS}"),
+    )?;
     response.headers_mut().set("CDN-Cache-Control", &format!("public, max-age={EDGE_CACHE_SECONDS}"))?;
     response.headers_mut().set("X-Content-Type-Options", "nosniff")?;
     Ok(())
@@ -474,10 +461,7 @@ fn capture_headers(request: &Request) -> Result<Map<String, Value>> {
         let Some(value) = request.headers().get(name)? else {
             continue;
         };
-        if value.is_empty()
-            || value.len() > 4096
-            || !value.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
-        {
+        if value.is_empty() || value.len() > 4096 || !value.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
             continue;
         }
         headers.insert(name.to_owned(), Value::String(value));
@@ -541,10 +525,7 @@ async fn service_capture(
         json!({"width": capture.width, "height": capture.height, "deviceScaleFactor": DEVICE_SCALE_FACTOR}),
     );
     options.insert("screenshotOptions".to_owned(), screenshot_options(capture));
-    options.insert(
-        "gotoOptions".to_owned(),
-        json!({"waitUntil": "load", "timeout": CAPTURE_TIMEOUT_MS}),
-    );
+    options.insert("gotoOptions".to_owned(), json!({"waitUntil": "load", "timeout": CAPTURE_TIMEOUT_MS}));
     // A service that honours this cannot follow the page to a host this worker
     // never validated. A service that ignores it owns the same egress policy
     // documented for the avatar screenshot path.
@@ -567,8 +548,11 @@ async fn service_capture(
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(method, catch, js_name = quickAction)]
-    fn run_quick_action(this: &JsValue, action: &str, options: JsValue)
-    -> std::result::Result<js_sys::Promise, JsValue>;
+    fn run_quick_action(
+        this: &JsValue,
+        action: &str,
+        options: JsValue,
+    ) -> std::result::Result<js_sys::Promise, JsValue>;
 }
 
 async fn quick_action(
@@ -584,10 +568,7 @@ async fn quick_action(
         "viewport".to_owned(),
         json!({"width": capture.width, "height": capture.height, "deviceScaleFactor": DEVICE_SCALE_FACTOR}),
     );
-    options.insert(
-        "gotoOptions".to_owned(),
-        json!({"waitUntil": "load", "timeout": CAPTURE_TIMEOUT_MS}),
-    );
+    options.insert("gotoOptions".to_owned(), json!({"waitUntil": "load", "timeout": CAPTURE_TIMEOUT_MS}));
     if !headers.is_empty() {
         options.insert("setExtraHTTPHeaders".to_owned(), Value::Object(headers.clone()));
     }
@@ -595,12 +576,9 @@ async fn quick_action(
         .map_err(|_| unavailable("The screenshot service is unavailable."))?;
     let promise = run_quick_action(binding, "screenshot", options)
         .map_err(|_| unavailable("The screenshot service is unavailable."))?;
-    let value = JsFuture::from(promise)
-        .await
-        .map_err(|_| unavailable("The screenshot service is unavailable."))?;
-    let response: web_sys::Response = value
-        .dyn_into()
-        .map_err(|_| unavailable("The screenshot service returned no image."))?;
+    let value = JsFuture::from(promise).await.map_err(|_| unavailable("The screenshot service is unavailable."))?;
+    let response: web_sys::Response =
+        value.dyn_into().map_err(|_| unavailable("The screenshot service returned no image."))?;
     Ok(Response::from(response))
 }
 

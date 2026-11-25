@@ -67,11 +67,7 @@ pub fn read(stream: &mut TcpStream) -> Result<Option<Request<Vec<u8>>>> {
 }
 
 pub fn read_with(stream: &mut TcpStream, limits: Limits) -> Result<Incoming> {
-    if limits.max_head == 0
-        || limits.max_body == 0
-        || limits.read_timeout.is_zero()
-        || limits.write_timeout.is_zero()
-    {
+    if limits.max_head == 0 || limits.max_body == 0 || limits.read_timeout.is_zero() || limits.write_timeout.is_zero() {
         return Err("loopback limits must be non-zero".into());
     }
     stream.set_read_timeout(Some(limits.read_timeout))?;
@@ -225,7 +221,6 @@ fn header<'a>(request: &'a Request<Vec<u8>>, name: &str) -> Option<&'a str> {
 pub struct Server {
     address: SocketAddr,
     stop: Arc<AtomicBool>,
-    active: Arc<AtomicUsize>,
     peak: Arc<AtomicUsize>,
     failure: Arc<Mutex<Option<String>>>,
     connections: Arc<Mutex<Vec<JoinHandle<()>>>>,
@@ -330,7 +325,7 @@ impl Server {
                 }
             })
         };
-        Ok(Self { address, stop, active, peak, failure, connections, accept: Some(accept) })
+        Ok(Self { address, stop, peak, failure, connections, accept: Some(accept) })
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -371,7 +366,6 @@ impl Server {
         for handle in handles {
             handle.join().map_err(|_| "loopback fixture connection panicked")?;
         }
-        let _ = self.active.load(Ordering::SeqCst);
         if let Some(error) = self.failure() {
             return Err(error.into());
         }
@@ -390,13 +384,6 @@ struct Active(Arc<AtomicUsize>);
 impl Drop for Active {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-fn serve(stream: &mut TcpStream, limits: Limits, handler: &Handler) -> Result<()> {
-    match read_with(stream, limits)? {
-        Incoming::Request(request) => handler(request, stream),
-        Incoming::Closed | Incoming::TimedOut => Ok(()),
     }
 }
 

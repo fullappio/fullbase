@@ -119,6 +119,114 @@ pub fn verify(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Audits a frozen manifest on its own, without the candidate directory.
+///
+/// `verify-candidate` needs the built artifacts to re-hash them; this check
+/// reads only the manifest and answers the questions a release reviewer can ask
+/// before the bundle is on disk: is it a manifest this tool could have written,
+/// is the inventory complete, is every digest well formed, do the migration
+/// artifacts keep their numbering, and does the dirty-tree provenance describe a
+/// consistent tree? It is what makes a frozen manifest reviewable as a file.
+pub fn check(args: &[String], mut output: impl Write) -> Result<()> {
+    let [manifest] = args else {
+        return Err("usage: fullboard-migration check-candidate <frozen-manifest>".into());
+    };
+    let expected: Manifest = serde_json::from_reader(BufReader::new(File::open(manifest)?))?;
+    if expected.version != VERSION {
+        return Err(format!("unsupported frozen manifest version: {}", expected.version).into());
+    }
+    if expected.reference != REFERENCE {
+        return Err(format!(
+            "the frozen manifest records reference {}, but this tool verifies {REFERENCE}",
+            expected.reference
+        )
+        .into());
+    }
+    if !revision(&expected.candidate) {
+        return Err(format!("the frozen manifest records an invalid revision: {}", expected.candidate).into());
+    }
+    validate(&expected)?;
+    check_working_tree(expected.working_tree.as_ref())?;
+    check_artifacts(&expected.artifacts)?;
+    let bytes: u64 = expected.artifacts.values().map(|artifact| artifact.bytes).sum();
+    writeln!(
+        output,
+        "candidate manifest: {} artifacts, {bytes} bytes, revision {}",
+        expected.artifacts.len(),
+        expected.candidate
+    )?;
+    writeln!(
+        output,
+        "working tree: {}",
+        if expected.working_tree.is_some() { "dirty, tracked with status and diff digests" } else { "clean" }
+    )?;
+    output.flush()?;
+    Ok(())
+}
+
+fn revision(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn check_working_tree(tree: Option<&WorkingTree>) -> Result<()> {
+    let Some(tree) = tree else {
+        return Ok(());
+    };
+    for (name, value) in [("status_sha256", &tree.status_sha256), ("diff_sha256", &tree.diff_sha256)] {
+        if !digest(value) {
+            return Err(format!("the frozen working tree records an invalid {name}").into());
+        }
+    }
+    let mut sorted = tree.untracked.clone();
+    sorted.sort();
+    if sorted != tree.untracked {
+        return Err("the frozen untracked paths are not sorted".into());
+    }
+    if tree.untracked.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err("the frozen untracked paths contain a duplicate".into());
+    }
+    for path in &tree.untracked {
+        relative_path(path)?;
+    }
+    Ok(())
+}
+
+fn check_artifacts(artifacts: &BTreeMap<String, Artifact>) -> Result<()> {
+    for (name, artifact) in artifacts {
+        if !digest(&artifact.sha256) {
+            return Err(format!("artifact {name} records an invalid sha256")).into();
+        }
+    }
+    coverage(artifacts)?;
+    for name in artifacts.keys() {
+        if ["target/", "node_modules/", ".wrangler/", ".git/", "src/"].iter().any(|prefix| name.starts_with(prefix)) {
+            return Err(format!("artifact {name} is not part of the release inventory").into());
+        }
+    }
+    let mut numbers = BTreeMap::new();
+    for name in artifacts.keys().filter(|name| name.starts_with("migrations/")) {
+        let file = name.strip_prefix("migrations/").unwrap_or(name);
+        let Some(number) = crate::rules::migration_number(file) else {
+            return Err(format!("invalid migration artifact name: {name}").into());
+        };
+        if let Some(first) = numbers.insert(number, name) {
+            return Err(format!("migration artifacts {first} and {name} share number {number:04}").into());
+        }
+    }
+    Ok(())
+}
+
+fn relative_path(name: &str) -> Result<()> {
+    if name.is_empty() || name.starts_with('/') || name.contains('\\') || name.contains('\0') || name.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return Err(format!("invalid relative path in the frozen manifest: {name}").into());
+    }
+    Ok(())
+}
+
 /// Rejects a manifest that a freeze could not have produced, before any of it
 /// is trusted: artifact names must stay inside the candidate directory and the
 /// inventory must still cover the release artifacts.

@@ -347,14 +347,16 @@ history. There is no undelete after `platform_storage_gc` runs.
 
 `[remote]` — a lifecycle rule that expires a live prefix bypasses
 `platform_storage_gc` and leaves D1 rows pointing at missing objects. A bucket
-lock prevents GC and makes cron log failures every tick.
+lock prevents GC and makes cron log failures every tick. Examples below use the
+tracked `-local` names; substitute the promoted names from §0 for a production
+restore.
 
 ```sh
-for bucket in fullboard-files fullboard-functions fullboard-sites \
-              fullboard-builds fullboard-avatars; do
+for bucket in fullboard-files-local fullboard-functions-local fullboard-sites-local \
+              fullboard-builds-local fullboard-avatars-local; do
   npx wrangler r2 bucket lifecycle list "$bucket"
 done
-npx wrangler r2 bucket lock list fullboard-files
+npx wrangler r2 bucket lock list fullboard-files-local
 ```
 
 Pass criteria: no rule expires or transitions `fullboard/files/`,
@@ -442,14 +444,14 @@ surgery.
 `[remote]`/`[external]`:
 
 ```sh
-npx wrangler r2 bucket info fullboard-files --json
+npx wrangler r2 bucket info fullboard-files-local --json
 
 npx wrangler r2 object get \
-  fullboard-files/fullboard/files/<key> \
+  fullboard-files-local/fullboard/files/<key> \
   --remote --file /tmp/restored-object
 
 aws s3api head-object \
-  --bucket fullboard-files \
+  --bucket fullboard-files-local \
   --key "fullboard/files/<key>" \
   --endpoint-url "https://<ACCOUNT_ID>.r2.cloudflarestorage.com" --region auto
 
@@ -1088,10 +1090,10 @@ All paths assume the repository root unless stated.
 | Migration list | `npx wrangler d1 migrations list PLATFORM --remote` |
 | Migration apply | `npx wrangler d1 migrations apply PLATFORM --remote --force` |
 | D1 info | `npx wrangler d1 info fullboard-platform --json` |
-| R2 bucket info | `npx wrangler r2 bucket info fullboard-files --json` |
+| R2 bucket info | `npx wrangler r2 bucket info <bucket> --json` |
 | R2 lifecycle audit | `npx wrangler r2 bucket lifecycle list <bucket>` |
 | R2 lock audit | `npx wrangler r2 bucket lock list <bucket>` |
-| R2 object read | `npx wrangler r2 object get fullboard-files/<key> --remote --file=<file>` |
+| R2 object read | `npx wrangler r2 object get <bucket>/<key> --remote --file=<file>` |
 | R2 backup | `rclone copy r2:<bucket> backup:fullboard-backups/<plane>/$(date -u +%Y/%m/%d)/ --metadata --fast-list` |
 | R2 object restore | `rclone copyto backup:<path>/<key> r2:<bucket>/<key> --metadata` |
 | R2 metadata check | `aws s3api head-object --bucket <bucket> --key <key> --endpoint-url <r2-endpoint> --region auto` |

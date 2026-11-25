@@ -130,6 +130,13 @@ names would silently hide the optional integration secrets used by local proofs
 make a production deploy require optional credentials. The provisioning script
 already enforces the four mandatory values.
 
+Optional secrets are read through `env.secret` and are feature-off when absent:
+`APP_PROXY_API_TOKEN` (`src/project/proxy/edge.rs:77`), the `_APP_VCS_*`
+credentials (`src/vcs.rs:225-228`), `_APP_REVIEWS_SECRET`,
+`_APP_NOTIFICATIONS_TRACKING_SECRET` and `_APP_PWNED_PASSWORDS_DSN`. Keep
+`_APP_MOCK_OIDC_PRIVATE_JWK` and the three `*_FIXTURE_ORIGIN` variables unset in
+a deployed Worker; they exist only for local proof runs.
+
 ### 3.2 Variables that matter at deploy time
 
 | Name | Where | Present in config | Note |
@@ -158,6 +165,9 @@ not exist. The catalog actually read by the Worker is
 - `src/compute_runtime/catalog.rs:22` includes `../../../runtime_catalog.jsonl`
   from `src/compute_runtime/` → the same file.
 - `build/compute.rs:73` reads the same file to build the framework catalog.
+- `src/compute_catalog.rs` is the deployment-selection layer (resource →
+  deployment resolution) and does not read the runtime catalog; the two runtime
+  consumers are `src/runtimes.rs` and `src/compute_runtime/catalog.rs`.
 
 Checks:
 
@@ -234,7 +244,7 @@ would break the documented provisioning workflow.
 | # | Finding | Severity | Owner |
 |---|---|---|---|
 | 1 | Duplicate migration number `0141` (two files) | Hygiene / inventory | Migration owner |
-| 2 | Local D1 has 0 of 129 migrations applied | Local readiness | Whoever reset `.wrangler` |
+| 2 | Local D1 has 0 of 129 migrations applied | Local readiness | Local environment owner |
 | 3 | Child-worker compatibility date duplicated in `src/compute_runtime.rs` | Correctness maintenance | Rust owner |
 | 4 | No production ingress | Deploy blocker | Infrastructure |
 | 5 | Local resource names + placeholder D1 id | Deploy blocker | Provisioning operator |
@@ -298,13 +308,18 @@ name = "MQTT"
 class_name = "MqttBroker"
 
 [env.production.secrets]
+# Optional. Add only when `.dev.vars.production` is the only local source:
+# the property filters every unlisted key out of local dev for this environment.
 required = ["_APP_OPENSSL_KEY_V1", "AUTH_EMAIL_FROM", "_APP_DOMAIN", "_APP_CONSOLE_URL"]
 ```
 
 Before adopting this template, confirm that
 `provision-cloudflare.sh --check` is updated to resolve the selected environment
 (today it refuses any `[env.*]`). Otherwise keep the top-level promotion path
-printed by the script.
+printed by the script. The `[env.production.secrets]` block is shown because it
+is scoped to the production environment; it is not equivalent to adding
+top-level `[secrets]`, which would filter the local `.dev.vars` used by the
+proof suite (section 3.1).
 
 ## 8. Exact validation commands
 
@@ -349,6 +364,10 @@ A full-bundle dry-run was also run on a `[build]`-free copy using the existing
 # → same 14 bindings; bundle exports AppwriteApi, RuntimeGateway, MqttBroker,
 #   Realtime and the default entrypoint.
 ```
+
+This run proves the configuration and the current `build/` artifacts bundle
+together; it does **not** prove that the current Rust sources compile, because
+`build/` predates the latest source edits (see `docs/deployment.md` §13, F15).
 
 Local migration inventory:
 

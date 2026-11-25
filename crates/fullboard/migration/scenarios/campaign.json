@@ -66,6 +66,19 @@
       ]
     },
     {
+      "name": "account-auth-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 7,
+      "manifests": []
+    },
+    {
       "name": "account-flow-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -82,6 +95,19 @@
       ]
     },
     {
+      "name": "account-router-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 25,
+      "manifests": []
+    },
+    {
       "name": "alerts-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -91,7 +117,7 @@
         "wrangler": false,
         "worker_build": false
       },
-      "expected_checks": 24,
+      "expected_checks": 28,
       "manifests": [
         "alerts-monitors.json"
       ]
@@ -119,10 +145,23 @@
         "wrangler": true,
         "worker_build": false
       },
-      "expected_checks": 19,
+      "expected_checks": 21,
       "manifests": [
         "avatars.json"
       ]
+    },
+    {
+      "name": "backup-restore-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 25,
+      "manifests": []
     },
     {
       "name": "catalog-schema-proof.mjs",
@@ -157,7 +196,7 @@
       "mode": "auto",
       "prerequisites": {
         "bundle": true,
-        "d1": "self",
+        "d1": "wrangler",
         "binary": false,
         "wrangler": false,
         "worker_build": true
@@ -169,10 +208,10 @@
     },
     {
       "name": "compute-execution-proof.mjs",
-      "mode": "manual",
+      "mode": "auto",
       "prerequisites": {
         "bundle": false,
-        "d1": "manual",
+        "d1": "self",
         "binary": false,
         "wrangler": false,
         "worker_build": true
@@ -181,8 +220,33 @@
       "manifests": [
         "function-executions.json",
         "site-static.json"
-      ],
-      "reason": "Needs the Worker source/build tree"
+      ]
+    },
+    {
+      "name": "compute-models-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": true
+      },
+      "expected_checks": 24,
+      "manifests": []
+    },
+    {
+      "name": "compute-runtime-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": true
+      },
+      "expected_checks": 15,
+      "manifests": []
     },
     {
       "name": "config-coverage-proof.mjs",
@@ -223,7 +287,7 @@
         "wrangler": false,
         "worker_build": false
       },
-      "expected_checks": 7,
+      "expected_checks": 16,
       "manifests": [
         "console-bootstrap.json"
       ]
@@ -448,6 +512,45 @@
       ]
     },
     {
+      "name": "importers-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 9,
+      "manifests": []
+    },
+    {
+      "name": "jobs-events-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": true
+      },
+      "expected_checks": 9,
+      "manifests": []
+    },
+    {
+      "name": "jwt-jwks-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 17,
+      "manifests": []
+    },
+    {
       "name": "media-objects-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -470,7 +573,7 @@
         "wrangler": false,
         "worker_build": false
       },
-      "expected_checks": 6,
+      "expected_checks": 9,
       "manifests": [
         "messaging-providers.json"
       ]
@@ -718,11 +821,25 @@
         "wrangler": false,
         "worker_build": false
       },
-      "expected_checks": 12,
+      "expected_checks": 17,
       "manifests": [
         "presences.json",
         "realtime.json"
       ]
+    },
+    {
+      "name": "project-list-query-proof.mjs",
+      "mode": "manual",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "manual",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 10,
+      "manifests": [],
+      "reason": "Not yet mapped to an automated invocation; inspect the fixture header before running it."
     },
     {
       "name": "project-platform-proof.mjs",
@@ -956,6 +1073,19 @@
       ]
     },
     {
+      "name": "session-refresh-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 10,
+      "manifests": []
+    },
+    {
       "name": "sql-index-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -965,7 +1095,7 @@
         "wrangler": false,
         "worker_build": false
       },
-      "expected_checks": 11,
+      "expected_checks": 12,
       "manifests": []
     },
     {
@@ -978,7 +1108,7 @@
         "wrangler": true,
         "worker_build": false
       },
-      "expected_checks": 23,
+      "expected_checks": 28,
       "manifests": [
         "site-static.json",
         "site-preview.json"
@@ -1045,6 +1175,19 @@
       ]
     },
     {
+      "name": "storage-routes-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 11,
+      "manifests": []
+    },
+    {
       "name": "storage-tokens-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -1099,7 +1242,7 @@
         "wrangler": false,
         "worker_build": false
       },
-      "expected_checks": 12,
+      "expected_checks": 17,
       "manifests": [
         "users.json"
       ]
@@ -1129,7 +1272,7 @@
         "wrangler": false,
         "worker_build": false
       },
-      "expected_checks": 29,
+      "expected_checks": 37,
       "manifests": [
         "vcs-installations.json"
       ]
@@ -1150,6 +1293,19 @@
       ]
     },
     {
+      "name": "webhooks-delivery-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 11,
+      "manifests": []
+    },
+    {
       "name": "webhooks-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -1163,6 +1319,19 @@
       "manifests": [
         "webhooks.json"
       ]
+    },
+    {
+      "name": "worker-delivery-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 6,
+      "manifests": []
     },
     {
       "name": "worker-harness.mjs",

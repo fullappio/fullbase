@@ -161,6 +161,9 @@ impl Plan {
         match query.method.as_str() {
             "limit" => {
                 let limit = integer(query, 1)?;
+                if limit == 0 {
+                    return Err(());
+                }
                 if !*limit_set {
                     self.limit = limit.min(LIMIT_MAX);
                     *limit_set = true;
@@ -239,7 +242,7 @@ impl Plan {
             }
             "between" | "notBetween" => {
                 let Some(field) = find(query, fields) else { return Err(()) };
-                if field.array || query.values.len() != 2 || query.values.len() > VALUES_MAX {
+                if field.array || query.values.len() != 2 {
                     return Err(());
                 }
                 let values = query.values.iter().map(|value| coerce(field, value)).collect::<Vec<_>>();
@@ -352,7 +355,7 @@ impl Plan {
         let mut values = vec![value.clone(), value.clone(), Value::Number(sequence.into())];
         if integer {
             for value in values.iter_mut().take(2) {
-                coerce_integer(value);
+                *value = coerce_integer(value);
             }
         }
         let sql = format!("({field_sql} {operator} ? OR ({field_sql} = ? AND {tie} {operator} ?))");

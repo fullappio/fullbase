@@ -13,9 +13,12 @@ expectations, backward-compatible authentication, and GraphQL deprecations.
   audit. `crates/fullboard/worker/src/project/model.rs` was stable
   (`SHA-256 c734a35360ac8f03…`), but every line number in this document is a
   snapshot and should be re-checked before editing.
-- **Not run:** the Worker was not built or deployed and no request was sent to a
-  running instance. PHP is not installed, so the OpenAPI/SDK generator and the
-  PHP filter unit tests were not executed. This is static source analysis.
+- **Verified at:** `HEAD b836f9f5c6`, 2026-11-25T01:05Z, working tree dirty
+  (111 paths) and still moving. The `compat` module was re-read at that
+  snapshot; `compat-proof.sh` was **executed** and reported `51 passed; 0
+  failed`. The Worker was not built or deployed; PHP is not installed, so the
+  OpenAPI/SDK generator and the PHP filter unit tests were not run. Source
+  claims below without a proof citation are static reads, not parity results.
 - **No secrets:** no token, key, cookie value, or environment value is
   reproduced.
 - **No code, config, RFC, or existing document was modified.** This file is the
@@ -27,19 +30,20 @@ expectations, backward-compatible authentication, and GraphQL deprecations.
 
 | Surface | State | Location |
 |---|---|---|
-| Negotiation: `X-Appwrite-Response-Format`, `_APP_SYSTEM_RESPONSE_FORMAT` fallback, `X-Appwrite-Warning`, unknown values | Implemented | `crates/fullboard/worker/src/compat.rs` (`Plan::negotiate`) |
-| Response filters `V16`–`V30` (every model in the 44-model union, including lists) | Implemented over JSON | `crates/fullboard/worker/src/compat.rs` (`shape_response`) |
-| Request filters `V16`–`V27` (the 77 mappings, including the pre-1.5 query grammar) | Implemented over reference action ids | `crates/fullboard/worker/src/compat.rs` (`shape_request`) |
-| Runnable proof (V16/V27/V30, absent header, newer-header warning, unknown version) | 51 cases passing | `crates/fullboard/migration/fixtures/compat-proof.sh` |
+| Negotiation: `X-Appwrite-Response-Format`, `_APP_SYSTEM_RESPONSE_FORMAT` fallback, `X-Appwrite-Warning`, unknown values | Implemented and wired | `compat.rs` (`Plan::negotiate`), negotiated once in `lib.rs` per request; warning emitted in `lib.rs` |
+| Response filters `V16`–`V30` (every model in the 44-model union, including lists) | Implemented; wired for project responses only | `compat.rs` (`shape_response`); `project/model.rs`, `project/directory.rs` call `shape_response_selected` |
+| Request filters `V16`–`V27` (the 77 mappings, including the pre-1.5 query grammar) | Implemented; wired for `projects.create` only | `compat.rs` (`shape_request`); `project/directory/write.rs` |
+| Runnable proof (V16/V27/V30, absent header, newer-header warning, unknown version) | 51 cases passing (executed 2026-11-25) | `crates/fullboard/migration/fixtures/compat-proof.sh` |
 
-This closes R1, R4, R6, R7, R8, R9, R10, R16 and R18 at the module level. The
-remaining step is per-route wiring, which is owned elsewhere: the call sites
-are listed in the `compat` module documentation (`lib.rs` negotiation and
-warning header, `http.rs` JSON response shaping, and one `shape_request` call
-before validation per route). R3's `/v1/projects` expansion is already served by
-`project/model.rs::legacy_project` with `project/directory.rs::project_model`;
-`V26` in `compat.rs` is the replacement for that pair, not an addition — do not
-run both.
+This closes R1, R3, R4, R6, R7, R8, R9, R10, R16 and R18 at the module level,
+and R16/R3 at the route level: `lib.rs` negotiates the plan once and emits
+`X-Appwrite-Warning`, and the project model/list/create/update paths shape
+through `compat`. The remaining request-filter step is per-route wiring, still
+owned elsewhere: one `shape_request` call before validation per route. Today
+only `projects.create` calls it. R6/R7/R8/R9/R10/R18 remain unwired, so their
+current route behaviour is unchanged. `http.rs::json_response_shaped` exists
+but has no caller; the project paths call `compat::shape_response_selected`
+directly.
 
 Known gap: `V16`'s `schedulePrevious`/`scheduleNext` need the reference cron
 evaluator and are emitted as empty strings (identical to the reference only when
@@ -67,7 +71,7 @@ Related documents, intentionally not duplicated here:
 | Request-filter endpoint mappings | 77 (72 action ids + 5 in `V27`) | filter `case`/`match` arms |
 | `httpAlias` declarations | 77 (76 literals + S3 wildcard) | `src/Appwrite/Platform/Modules/**` |
 | Unique route-alias patterns | 57 (56 literals + S3 wildcard) | as above |
-| Alias patterns missing in the Worker | 2 | relationship-update aliases |
+| Alias patterns missing in the Worker | 0 (was 2 before the relationship-alias rewrite) | `catalog_writes/indexes.rs` `Route::Alias` |
 | Published project scopes | 117, of which 11 deprecated | `app/config/scopes/project.php` |
 | Organization scopes | 4, none in the Worker catalog | `app/config/scopes/organization.php` |
 | Account-key scopes | 3, none in the Worker catalog | `app/config/scopes/account.php` |
@@ -135,14 +139,17 @@ It does **not** mean the current response happens to look like the old model.
 | `< 2.4.0` | `V29` | project | **Present** via `Format::shape` |
 | `< 2.8.0` | `V30` | project | **Present** via `Format::shape` |
 
-The Worker has only **four** response-format-aware families: project
-(`project/model.rs`), project platforms (`project/platforms.rs`), compute
-variables (`project/compute/variables.rs`), and OAuth2 OIDC
-(`project/oauth2.rs`). It has **no** response shaping for the other 32 of the 44 model constants:
-executions, deployments, functions, sites, users/accounts, sessions,
+The Worker now has a central response shaper, `compat::shape_response`, that
+implements every one of these 44 models and their list variants, and the proof
+exercises V16–V30. It is wired only for project responses: `project/model.rs`
+and `project/directory.rs` call `compat::shape_response_selected`, covering
+`/v1/project`, `/v1/projects`, project create/update, and the project list.
+Executions, deployments, functions, sites, users/accounts, sessions,
 memberships, webhooks, migrations, ephemeral keys, documents/rows, email
-templates, mock numbers, proxy rules, provider repositories, runtimes, and
-tokens.
+templates, mock numbers, proxy rules, provider repositories, runtimes and
+tokens still keep the 2.7.2 shape on the wire. The project's own previous
+`legacy_project` branch has been removed in favour of `V26`; do not restore
+both.
 
 ### 2.2 Request filter matrix
 

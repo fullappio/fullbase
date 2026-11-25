@@ -133,11 +133,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            clients: vec![Client::confidential(
-                DEFAULT_CLIENT_ID,
-                DEFAULT_CLIENT_SECRET,
-                &[DEFAULT_REDIRECT_URI],
-            )],
+            clients: vec![Client::confidential(DEFAULT_CLIENT_ID, DEFAULT_CLIENT_SECRET, &[DEFAULT_REDIRECT_URI])],
             user: User::default(),
             code_ttl: 300,
             access_ttl: 3600,
@@ -149,10 +145,7 @@ impl Default for Config {
 impl Config {
     /// A single confidential client with one registered redirect URI.
     pub fn for_client(id: &str, secret: &str, redirect_uri: &str) -> Self {
-        Self {
-            clients: vec![Client::confidential(id, secret, &[redirect_uri])],
-            ..Self::default()
-        }
+        Self { clients: vec![Client::confidential(id, secret, &[redirect_uri])], ..Self::default() }
     }
 
     fn validate(&self) -> Result<()> {
@@ -468,7 +461,11 @@ fn authorize(state: &Mutex<State>, request: &http::Request<Vec<u8>>) -> Result<R
     }
     let nonce = params.text("nonce");
     if nonce.chars().count() > 2048 {
-        return redirect_error(&redirect, OAuthError::invalid_request("The `nonce` parameter is too long"), state_param);
+        return redirect_error(
+            &redirect,
+            OAuthError::invalid_request("The `nonce` parameter is too long"),
+            state_param,
+        );
     }
     let challenge = params.text("code_challenge");
     let method = params.text("code_challenge_method");
@@ -499,11 +496,7 @@ fn authorize(state: &Mutex<State>, request: &http::Request<Vec<u8>>) -> Result<R
         );
     }
     if challenge.is_empty() && client.secret.is_empty() {
-        return redirect_error(
-            &redirect,
-            OAuthError::invalid_request("A public client must use PKCE"),
-            state_param,
-        );
+        return redirect_error(&redirect, OAuthError::invalid_request("A public client must use PKCE"), state_param);
     }
     let issued = now();
     let code = {
@@ -676,9 +669,8 @@ fn authenticate(params: &Params, clients: &[Client]) -> OAuthResult<Client> {
                 .map_err(|_| OAuthError::invalid_client("Malformed client credentials"))?;
             let decoded =
                 String::from_utf8(raw).map_err(|_| OAuthError::invalid_client("Malformed client credentials"))?;
-            let (id, secret) = decoded
-                .split_once(':')
-                .ok_or_else(|| OAuthError::invalid_client("Malformed client credentials"))?;
+            let (id, secret) =
+                decoded.split_once(':').ok_or_else(|| OAuthError::invalid_client("Malformed client credentials"))?;
             (Some(percent_decode(id)), Some(percent_decode(secret)))
         }
         None => (None, None),
@@ -703,19 +695,13 @@ fn authenticate(params: &Params, clients: &[Client]) -> OAuthResult<Client> {
 
 fn verify_pkce(code: &Code, verifier: Option<&str>, public: bool) -> OAuthResult<()> {
     if code.challenge.is_empty() {
-        return if public {
-            Err(OAuthError::invalid_client("A public client must use PKCE"))
-        } else {
-            Ok(())
-        };
+        return if public { Err(OAuthError::invalid_client("A public client must use PKCE")) } else { Ok(()) };
     }
     let verifier = verifier.filter(|value| !value.is_empty()).ok_or_else(|| {
         OAuthError::invalid_grant("The `code_verifier` parameter is required for this authorization code")
     })?;
     if !(43..=128).contains(&verifier.chars().count())
-        || !verifier
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~'))
+        || !verifier.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~'))
     {
         return Err(OAuthError::invalid_grant("Invalid `code_verifier` value"));
     }
@@ -776,13 +762,7 @@ fn id_token_claims(
 /// This is the proof-side verifier: it checks the RS256 signature, the key ID,
 /// issuer, audience, expiry and (when supplied) nonce. It returns the claims so
 /// a proof can assert the synthetic profile.
-pub fn verify_id_token(
-    jwks: &Value,
-    token: &str,
-    issuer: &str,
-    audience: &str,
-    nonce: Option<&str>,
-) -> Result<Value> {
+pub fn verify_id_token(jwks: &Value, token: &str, issuer: &str, audience: &str, nonce: Option<&str>) -> Result<Value> {
     let mut parts = token.split('.');
     let (Some(encoded_header), Some(encoded_payload), Some(encoded_signature), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -1073,7 +1053,8 @@ fn not_found() -> Reply {
 }
 
 fn method_not_allowed() -> Reply {
-    let payload = json!({"error":"invalid_request","error_description":"Method not allowed on this mock OIDC endpoint"});
+    let payload =
+        json!({"error":"invalid_request","error_description":"Method not allowed on this mock OIDC endpoint"});
     Reply::json(405, &payload).unwrap_or_else(|_| Reply {
         status: 405,
         headers: Vec::new(),
@@ -1113,9 +1094,9 @@ fn valid_redirect(value: &str) -> bool {
     if value.contains('\r') || value.contains('\n') {
         return false;
     }
-    value.parse::<http::Uri>().is_ok_and(|uri| {
-        matches!(uri.scheme_str(), Some("http" | "https")) && uri.authority().is_some()
-    })
+    value
+        .parse::<http::Uri>()
+        .is_ok_and(|uri| matches!(uri.scheme_str(), Some("http" | "https")) && uri.authority().is_some())
 }
 
 fn percent_decode(value: &str) -> String {
@@ -1229,9 +1210,7 @@ mod tests {
     }
 
     fn location_pairs(headers: &http::HeaderMap) -> BTreeMap<String, String> {
-        form_urlencoded::parse(location(headers).query().unwrap_or_default().as_bytes())
-            .into_owned()
-            .collect()
+        form_urlencoded::parse(location(headers).query().unwrap_or_default().as_bytes()).into_owned().collect()
     }
 
     fn authorize_url(server: &Server, query: &[(&str, &str)]) -> String {
@@ -1242,7 +1221,13 @@ mod tests {
         format!("{}{AUTHORIZE_PATH}?{}", server.origin(), serializer.finish())
     }
 
-    fn authorize(agent: &Agent, server: &Server, state: &str, nonce: &str, challenge: Option<&str>) -> (String, String) {
+    fn authorize(
+        agent: &Agent,
+        server: &Server,
+        state: &str,
+        nonce: &str,
+        challenge: Option<&str>,
+    ) -> (String, String) {
         let mut query = vec![
             ("response_type", "code"),
             ("client_id", DEFAULT_CLIENT_ID),
@@ -1290,19 +1275,13 @@ mod tests {
         verifier: Option<&str>,
         basic: bool,
     ) -> (u16, http::HeaderMap, Value) {
-        let mut form = vec![
-            ("grant_type", "authorization_code"),
-            ("code", code),
-            ("redirect_uri", DEFAULT_REDIRECT_URI),
-        ];
+        let mut form =
+            vec![("grant_type", "authorization_code"), ("code", code), ("redirect_uri", DEFAULT_REDIRECT_URI)];
         if let Some(verifier) = verifier {
             form.push(("code_verifier", verifier));
         }
         let authorization = if basic {
-            Some(format!(
-                "Basic {}",
-                STANDARD.encode(format!("{DEFAULT_CLIENT_ID}:{DEFAULT_CLIENT_SECRET}"))
-            ))
+            Some(format!("Basic {}", STANDARD.encode(format!("{DEFAULT_CLIENT_ID}:{DEFAULT_CLIENT_SECRET}"))))
         } else {
             form.push(("client_id", DEFAULT_CLIENT_ID));
             form.push(("client_secret", DEFAULT_CLIENT_SECRET));
@@ -1363,12 +1342,7 @@ mod tests {
             assert_eq!(metadata["id_token_signing_alg_values_supported"], json!(["RS256"]));
             assert_eq!(metadata["response_types_supported"], json!(["code"]));
             assert_eq!(metadata["grant_types_supported"], json!(["authorization_code", "refresh_token"]));
-            assert!(
-                metadata["code_challenge_methods_supported"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!("S256"))
-            );
+            assert!(metadata["code_challenge_methods_supported"].as_array().unwrap().contains(&json!("S256")));
         }
         let (status, _, body) = send(&agent, "GET", &server.url(OAUTH_DISCOVERY_PATH), &[], None);
         assert_eq!(status, 200);
@@ -1452,7 +1426,7 @@ mod tests {
     fn oidc_refresh_rotates_tokens_without_replaying_the_nonce() {
         let server = spawn().unwrap();
         let agent = agent();
-        let verifier = verifier("refresh", 'c');
+        let verifier = pkce_verifier("refresh", 'c');
         let challenge = s256(&verifier);
         let (code, _) = authorize(&agent, &server, "state-refresh", "nonce-refresh", Some(&challenge));
         let (status, _, first) = exchange(&agent, &server, &code, Some(&verifier), false);
@@ -1464,14 +1438,9 @@ mod tests {
         assert_ne!(second["access_token"].as_str().unwrap(), first_access);
         assert_ne!(second["refresh_token"].as_str().unwrap(), first_refresh);
         let jwks = jwks(&agent, &server);
-        let claims = verify_id_token(
-            &jwks,
-            second["id_token"].as_str().unwrap(),
-            server.origin(),
-            DEFAULT_CLIENT_ID,
-            None,
-        )
-        .unwrap();
+        let claims =
+            verify_id_token(&jwks, second["id_token"].as_str().unwrap(), server.origin(), DEFAULT_CLIENT_ID, None)
+                .unwrap();
         assert_eq!(claims["sub"], DEFAULT_SUBJECT);
         assert!(claims.get("nonce").is_none());
 
@@ -1490,20 +1459,18 @@ mod tests {
     fn oidc_state_and_nonce_mismatches_are_detectable() {
         let server = spawn().unwrap();
         let agent = agent();
-        let verifier = verifier("state-nonce", 'd');
+        let verifier = pkce_verifier("state-nonce", 'd');
         let challenge = s256(&verifier);
         let (code, returned_state) = authorize(&agent, &server, "state&expected", "nonce&expected", Some(&challenge));
         assert_eq!(returned_state, "state&expected");
-        assert_eq!(state_matches("state&expected", &returned_state).unwrap(), ());
+        state_matches("state&expected", &returned_state).unwrap();
         assert!(state_matches("state&expected", "state&tampered").is_err());
 
         let (status, _, tokens) = exchange(&agent, &server, &code, Some(&verifier), true);
         assert_eq!(status, 200, "token response: {tokens}");
         let jwks = jwks(&agent, &server);
         let id_token = tokens["id_token"].as_str().unwrap();
-        assert!(
-            verify_id_token(&jwks, id_token, server.origin(), DEFAULT_CLIENT_ID, Some("nonce&tampered")).is_err()
-        );
+        assert!(verify_id_token(&jwks, id_token, server.origin(), DEFAULT_CLIENT_ID, Some("nonce&tampered")).is_err());
         let claims =
             verify_id_token(&jwks, id_token, server.origin(), DEFAULT_CLIENT_ID, Some("nonce&expected")).unwrap();
         assert_eq!(claims["nonce"], "nonce&expected");
@@ -1556,21 +1523,14 @@ mod tests {
         let (status, _, error) = token_request(
             &agent,
             &server,
-            &[
-                ("grant_type", "password"),
-                ("client_id", DEFAULT_CLIENT_ID),
-                ("client_secret", DEFAULT_CLIENT_SECRET),
-            ],
+            &[("grant_type", "password"), ("client_id", DEFAULT_CLIENT_ID), ("client_secret", DEFAULT_CLIENT_SECRET)],
             None,
         );
         assert_eq!(status, 400);
         assert_eq!(error["error"], "unsupported_grant_type");
 
-        let query = vec![
-            ("response_type", "code"),
-            ("client_id", "unknown-client"),
-            ("redirect_uri", DEFAULT_REDIRECT_URI),
-        ];
+        let query =
+            vec![("response_type", "code"), ("client_id", "unknown-client"), ("redirect_uri", DEFAULT_REDIRECT_URI)];
         let (status, headers, body) = send(&agent, "GET", &authorize_url(&server, &query), &[], None);
         assert_eq!(status, 400);
         assert!(!headers.contains_key("location"));
@@ -1625,7 +1585,7 @@ mod tests {
         assert!(params["error_description"].contains("PKCE"));
         assert_eq!(params["state"], "state-public");
 
-        let verifier = verifier("plain-pkce", 'e');
+        let verifier = pkce_verifier("plain-pkce", 'e');
         let query = vec![
             ("response_type", "code"),
             ("client_id", "public-client"),

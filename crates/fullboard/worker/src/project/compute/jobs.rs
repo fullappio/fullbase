@@ -268,13 +268,7 @@ async fn complete(db: &D1Database, project: &str, deployment: &Deployment) -> Re
     ready(db, project, deployment).await
 }
 
-async fn artifact(
-    env: &Env,
-    db: &D1Database,
-    project: &str,
-    deployment: &Deployment,
-    data: &Value,
-) -> Result<()> {
+async fn artifact(env: &Env, db: &D1Database, project: &str, deployment: &Deployment, data: &Value) -> Result<()> {
     if terminal(&deployment.status) {
         return Ok(());
     }
@@ -383,10 +377,11 @@ async fn manifest(db: &D1Database, project: &str, deployment: &Deployment, conte
         return Ok(());
     }
     let configured = deployment.adapter.as_str();
-    let detected = content["adapter"]
-        .as_str()
-        .filter(|value| !value.is_empty())
-        .unwrap_or(if configured.is_empty() { "static" } else { configured });
+    let detected = content["adapter"].as_str().filter(|value| !value.is_empty()).unwrap_or(if configured.is_empty() {
+        "static"
+    } else {
+        configured
+    });
     if configured == "ssr" && detected == "static" {
         return fail(
             db,
@@ -404,13 +399,7 @@ async fn manifest(db: &D1Database, project: &str, deployment: &Deployment, conte
          WHERE (project_id,id)=(?1,?2) AND status NOT IN ('ready','failed','canceled')",
     )
     .bind_refs(
-        [
-            D1Type::Text(project),
-            D1Type::Text(&deployment.id),
-            D1Type::Text(detected),
-            D1Type::Text(fallback),
-        ]
-        .iter(),
+        [D1Type::Text(project), D1Type::Text(&deployment.id), D1Type::Text(detected), D1Type::Text(fallback)].iter(),
     )?
     .run()
     .await?;
@@ -478,13 +467,8 @@ async fn publish_output(
              ON CONFLICT(project_id,deployment_id,kind) DO NOTHING",
         )
         .bind_refs(
-            [
-                D1Type::Text(project),
-                D1Type::Text(&deployment.id),
-                D1Type::Real(size as f64),
-                D1Type::Text(&sha256),
-            ]
-            .iter(),
+            [D1Type::Text(project), D1Type::Text(&deployment.id), D1Type::Real(size as f64), D1Type::Text(&sha256)]
+                .iter(),
         )?
         .run()
         .await?;
@@ -521,13 +505,8 @@ async fn record_duration(db: &D1Database, project: &str, deployment: &str, durat
          WHERE (project_id,id)=(?1,?2) AND status NOT IN ('canceled','ready')",
     )
     .bind_refs(
-        [
-            D1Type::Text(project),
-            D1Type::Text(deployment),
-            D1Type::Real(duration.max(0) as f64),
-            D1Type::Text(&stamp),
-        ]
-        .iter(),
+        [D1Type::Text(project), D1Type::Text(deployment), D1Type::Real(duration.max(0) as f64), D1Type::Text(&stamp)]
+            .iter(),
     )?
     .run()
     .await?;
@@ -605,9 +584,8 @@ async fn ready(db: &D1Database, project: &str, deployment: &Deployment) -> Resul
     }
     let now = Date::now().as_millis() as i64;
     let stamp = iso(now)?;
-    let clock = DateTime::from_timestamp_millis(now)
-        .map(|time| time.format("%H:%M:%S").to_string())
-        .unwrap_or_default();
+    let clock =
+        DateTime::from_timestamp_millis(now).map(|time| time.format("%H:%M:%S").to_string()).unwrap_or_default();
     let trailer = format!(
         "\u{001b}[90m[{clock}] \u{001b}[90m[\u{001b}[0mappwrite\u{001b}[90m]\u{001b}[32m Deployment finished. \u{001b}[0m\n"
     );
@@ -694,10 +672,8 @@ async fn publish(
     let status = if success { "ready" } else { "failed" };
     let document: Value = serde_json::from_str(payload)?;
     let activate = success && document["activate"].as_bool() == Some(true);
-    let event = format!(
-        "{}s.{}.deployments.{}.update",
-        deployment.resource_kind, deployment.resource_id, deployment.id
-    );
+    let event =
+        format!("{}s.{}.deployments.{}.update", deployment.resource_kind, deployment.resource_id, deployment.id);
     let audit_resource = format!("{}/{}", deployment.resource_kind, deployment.resource_id);
     let mut statements: Vec<D1PreparedStatement> = Vec::new();
     if activate {

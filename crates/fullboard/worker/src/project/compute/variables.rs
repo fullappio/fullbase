@@ -13,6 +13,7 @@ use crate::{
     auth_secrets,
     catalog_page::{self, Page},
     collections::decode_id,
+    compat,
     compute_catalog::Kind,
     compute_runtime::Deployment,
     database_queries::Catalog,
@@ -145,6 +146,23 @@ impl<'a> Route<'a> {
         } else {
             Map::new()
         };
+        let mut input = input;
+        if updating || creating {
+            // V19 unsets `secret` below 1.7.0; V21/V25 fill `variableId`.
+            let action = match (owner.kind, creating) {
+                (None, true) => "project.createVariable",
+                (None, false) => "project.updateVariable",
+                (Some(Kind::Function), true) => "functions.createVariable",
+                (Some(Kind::Function), false) => "functions.updateVariable",
+                (Some(Kind::Site), true) => "sites.createVariable",
+                (Some(Kind::Site), false) => "sites.updateVariable",
+            };
+            if let Err(error) =
+                compat::shape_request_selected(format.selection(), action, &mut input, &compat::Context::default())
+            {
+                return http::request_error(error);
+            }
+        }
         let id = match self {
             Self::List => unreachable!(),
             Self::Get(raw) | Self::Update(raw) | Self::Delete(raw) => decode_id(raw).map(|id| id.into_owned()),

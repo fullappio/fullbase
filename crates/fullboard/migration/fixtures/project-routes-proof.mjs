@@ -80,6 +80,8 @@ const FULL = [
   "project.write",
   "project.videos.profiles.read",
   "project.videos.profiles.write",
+  "project.oauth2.read",
+  "project.oauth2.write",
 ];
 
 const matrix = new Map();
@@ -210,14 +212,27 @@ try {
     ).bind("proj-a", "full", digest(FULL_KEY), JSON.stringify(FULL), "{}"),
     db.prepare(
       "INSERT INTO platform_project_keys(project_id,id,secret_digest,scopes,profile) VALUES(?,?,?,?,?)",
-    ).bind("proj-a", "read", digest(READ_KEY), JSON.stringify(["mocks.read", "templates.read", "project.videos.profiles.read"]), "{}"),
+    ).bind(
+      "proj-a",
+      "read",
+      digest(READ_KEY),
+      JSON.stringify(["mocks.read", "templates.read", "project.videos.profiles.read", "project.oauth2.read"]),
+      "{}",
+    ),
     db.prepare(
       "INSERT INTO platform_project_keys(project_id,id,secret_digest,scopes,profile) VALUES(?,?,?,?,?)",
     ).bind(
       "proj-a",
       "write",
       digest(WRITE_KEY),
-      JSON.stringify(["mocks.write", "templates.write", "project.ldap.write", "project.write", "project.videos.profiles.write"]),
+      JSON.stringify([
+        "mocks.write",
+        "templates.write",
+        "project.ldap.write",
+        "project.write",
+        "project.videos.profiles.write",
+        "project.oauth2.write",
+      ]),
       "{}",
     ),
     db.prepare(
@@ -579,6 +594,34 @@ try {
     declaration: "PATCH /v1/project/templates/email",
   }).then((body) => assert.match(body.message, /SMTP must be enabled/));
   passed("email_templates_storage_validation_alias_scope");
+
+  // Project OAuth2 settings: the provider catalogue and a stored provider
+  // without dialling a provider (enable is false, so no verification runs).
+  const providers = await request("GET", "/project/oauth2", { ...fullKey() });
+  assert.equal(providers.total >= 50, true);
+  assert.equal(providers.providers.some((provider) => provider.$id === "github"), true);
+  const provider = await request("GET", "/project/oauth2/github", { ...fullKey() });
+  assert.equal(provider.$id, "github");
+  assert.equal(provider.clientSecret, "");
+  const configured = await request("PATCH", "/project/oauth2/github", {
+    ...fullKey(),
+    json: { clientId: "gh-client", clientSecret: "gh-secret", enabled: false },
+  });
+  assert.equal(configured.$id, "github");
+  assert.equal(configured.clientId, "gh-client");
+  assert.equal(configured.clientSecret, "");
+  await request("PATCH", "/project/oauth2/github", {
+    project: "proj-a",
+    key: READ_KEY,
+    json: { clientId: "nope" },
+    status: 401,
+  }).then((body) => assert.match(body.message, /project\.oauth2\.write/));
+  await request("GET", "/project/oauth2", {
+    project: "proj-a",
+    key: WRITE_KEY,
+    status: 401,
+  }).then((body) => assert.match(body.message, /project\.oauth2\.read/));
+  passed("project_oauth2_catalogue_storage_scope");
 
   // LDAP: required fields, merge/defaults, guards, aliases and the 501 test.
   await request("PATCH", "/project/ldap", {

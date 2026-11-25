@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, BufRead, BufReader, BufWriter, Read, Write},
     path::Path,
@@ -18,6 +18,7 @@ use crate::{
 
 const MAX_R2_KEY_BYTES: usize = 1024;
 const MAX_HTTP_TIME: u64 = 253_402_300_799;
+const MAX_ASSET_SIZE: u64 = 9_007_199_254_740_991;
 const BUNDLE_FILES: &[&str] = &["objects.jsonl", "stage.sql", "publish.sql"];
 
 #[derive(Serialize)]
@@ -30,6 +31,7 @@ struct Asset {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Object {
     object_key: String,
     sha256: String,
@@ -129,6 +131,8 @@ fn scan_archive(input: &Path, objects: &Path, assets: &mut BTreeMap<String, Asse
         Box::new(zstd::stream::read::Decoder::new(file)?)
     } else if header.starts_with(b"hsqs") || header.starts_with(b"sqsh") {
         return Err("export this SquashFS build as a directory before preparing its site assets".into());
+    } else if header.starts_with(b"PK\x03\x04") || header.starts_with(b"PK\x05\x06") {
+        return Err("export this ZIP build as a directory before preparing its site assets".into());
     } else {
         Box::new(file)
     };
@@ -266,27 +270,50 @@ pub fn load_local(args: &[String]) -> Result<()> {
         return Err("usage: fullboard-migration site-assets-local <bundle-dir> <wrangler-binary> <wrangler-config> <local-state-dir>".into());
     };
     let bundle = fs::canonicalize(bundle)?;
-    let hashes: BTreeMap<String, String> = serde_json::from_reader(File::open(bundle.join("bundle.json"))?)?;
-    if hashes != bundle_hashes(&bundle)? {
+    check_bundle_entries(&bundle)?;
+    let hashes: BTreeMap<String, String> = serde_json::from_reader(bundle_file(&bundle, "bundle.json")?)?;
+    if !hashes.values().all(|digest| is_sha256(digest)) || hashes != bundle_hashes(&bundle)? {
         return Err("static site bundle index or SQL digest mismatch".into());
     }
-    let wrangler = LocalWrangler::new(wrangler, config, state)?;
-    let manifest = BufReader::new(File::open(bundle.join("objects.jsonl"))?);
+    let objects = bundle.join("objects");
+    if !objects.is_dir() {
+        return Err("static site bundle is missing its objects directory".into());
+    }
+    let mut keys = BTreeSet::new();
     let mut entries = Vec::new();
-    for line in manifest.lines() {
-        let object: Object = serde_json::from_str(&line?)?;
-        if !object.object_key.starts_with("site-deployments/")
-            || object.object_key.len() > MAX_R2_KEY_BYTES
-            || !object.object_key.split('/').all(site_paths::valid_component)
-            || object.sha256.len() != 64
-            || !object.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err("invalid static site asset manifest entry".into());
+    for line in BufReader::new(bundle_file(&bundle, "objects.jsonl")?).lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
         }
-        let path = bundle.join("objects").join(&object.sha256);
+        let object: Object = serde_json::from_str(&line)
+            .map_err(|error| format!("invalid static site asset manifest entry: {error}"))?;
+        let parts = object.object_key.split('/').collect::<Vec<_>>();
+        if parts.len() < 6
+            || parts[0] != "site-deployments"
+            || !parts.iter().all(|part| site_paths::valid_component(part))
+            || !is_sha256(parts[4])
+            || object.object_key.len() > MAX_R2_KEY_BYTES
+            || !keys.insert(object.object_key.clone())
+            || !is_sha256(&object.sha256)
+            || object.size > MAX_ASSET_SIZE
+            || !valid_mime(&object.mime_type)
+        {
+            return Err(format!("invalid static site asset manifest entry: {}", object.object_key).into());
+        }
+        let path = objects.join(&object.sha256);
         verify_file(&path, &object)?;
         entries.push((object, path));
     }
+    for entry in fs::read_dir(&objects)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_str().ok_or("static site bundle object name is not UTF-8")?;
+        if !entry.file_type()?.is_file() || !is_sha256(name) {
+            return Err(format!("static site bundle contains an unsupported object: {name}").into());
+        }
+    }
+    let wrangler = LocalWrangler::new(wrangler, config, state)?;
     let fetched = tempfile::tempdir()?;
     let check = fetched.path().join("object");
     for (object, path) in &entries {
@@ -319,11 +346,44 @@ fn verify_file(path: &Path, expected: &Object) -> Result<()> {
     Ok(())
 }
 
+fn bundle_file(dir: &Path, name: &str) -> Result<File> {
+    File::open(dir.join(name)).map_err(|error| format!("static site bundle is missing {name}: {error}").into())
+}
+
+fn check_bundle_entries(dir: &Path) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_str().ok_or("static site bundle entry name is not UTF-8")?;
+        let file = entry.file_type()?;
+        let expected = match name {
+            "bundle.json" | "objects.jsonl" | "stage.sql" | "publish.sql" => file.is_file(),
+            "objects" => file.is_dir(),
+            _ => false,
+        };
+        if !expected {
+            return Err(format!("static site bundle contains an unsupported entry: {name}").into());
+        }
+    }
+    Ok(())
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+fn valid_mime(value: &str) -> bool {
+    value.len() <= 255
+        && !value.chars().any(char::is_control)
+        && value.split_once('/').is_some_and(|(kind, subtype)| !kind.is_empty() && !subtype.is_empty())
+}
+
 fn bundle_hashes(dir: &Path) -> Result<BTreeMap<String, String>> {
     BUNDLE_FILES
         .iter()
         .map(|name| {
-            let (digest, _) = copy_digest(&mut BufReader::new(File::open(dir.join(name))?), &mut io::sink())?;
+            let file = bundle_file(dir, name)?;
+            let (digest, _) = copy_digest(&mut BufReader::new(file), &mut io::sink())?;
             Ok(((*name).to_owned(), digest))
         })
         .collect()

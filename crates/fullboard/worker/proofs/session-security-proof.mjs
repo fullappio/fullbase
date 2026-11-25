@@ -532,19 +532,38 @@ try {
 
   // ----------------------------------------------------------- MFA invalidation
   await register("mfa-user", "mfa@proof.test");
-  const mfaLogin = await login("mfa@proof.test");
-  const mfaCookie = sessionCookie(mfaLogin);
-  const mfaSession = mfaLogin.body.$id;
-  await db.prepare("UPDATE platform_users SET minimum_factors=2 WHERE project_id=? AND id=?").bind(project, "mfa-user").run();
-  const mfaDenied = await call("GET", "/account", { session: mfaCookie, status: 401 });
-  assert.equal(mfaDenied.body.type, "user_more_factors_required");
+  const mfaFirst = await login("mfa@proof.test");
+  const mfaSecond = await login("mfa@proof.test");
+  const mfaCookie = sessionCookie(mfaFirst);
+  const mfaOtherCookie = sessionCookie(mfaSecond);
+  const mfaSession = mfaFirst.body.$id;
   await db
-    .prepare("UPDATE platform_sessions SET factors=2 WHERE project_id=? AND user_id=? AND id=?")
-    .bind(project, "mfa-user", mfaSession)
+    .prepare(
+      "UPDATE platform_users SET account_profile=json_set(account_profile,'$.emailVerification',json('true')), " +
+        "minimum_factors=1 WHERE project_id=? AND id=?",
+    )
+    .bind(project, "mfa-user")
     .run();
+  const enabledMfa = await call("PATCH", "/account/mfa", {
+    session: mfaCookie,
+    json: { mfa: true },
+    status: 200,
+  });
+  assert.equal(enabledMfa.body.mfa, true);
+  const mfaMinimum = await db
+    .prepare("SELECT minimum_factors FROM platform_users WHERE project_id=? AND id=?")
+    .bind(project, "mfa-user")
+    .first();
+  assert.equal(mfaMinimum.minimum_factors, 2, "enabling MFA raises the required factor count");
+  const elevated = await db
+    .prepare("SELECT factors FROM platform_sessions WHERE project_id=? AND user_id=? AND id=?")
+    .bind(project, "mfa-user", mfaSession)
+    .first();
+  assert.equal(elevated.factors, 2, "the session that enabled MFA keeps its elevated factors");
+  const mfaDenied = await call("GET", "/account", { session: mfaOtherCookie, status: 401 });
+  assert.equal(mfaDenied.body.type, "user_more_factors_required");
   await call("GET", "/account", { session: mfaCookie, status: 200 });
-  await db.prepare("UPDATE platform_users SET minimum_factors=1 WHERE project_id=? AND id=?").bind(project, "mfa-user").run();
-  passed("mfa_requirement_invalidates_a_session_below_the_factor_count");
+  passed("mfa_enablement_invalidates_sessions_below_the_factor_count");
   console.log("checkpoint: MFA invalidation");
 
   // ------------------------------------------------------------ session limits

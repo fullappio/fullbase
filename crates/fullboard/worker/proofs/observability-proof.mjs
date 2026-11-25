@@ -51,7 +51,7 @@ const origin = "http://127.0.0.1";
 const project = "console";
 const key = "standard_synthetic_observability_proof";
 const geo = "/v1/health/geo";
-const fields = ["duration_ms", "error_category", "event", "method", "request_id", "route", "status"];
+const fields = ["event", "route", "method", "status", "request_id", "duration_ms", "error_category"];
 const stripAnsi = (value) => value.replace(/\u001b\[[0-9;]*m/g, "");
 const scenarios = [];
 const passed = (scenario) => scenarios.push(`observability-proof:${scenario}`);
@@ -128,6 +128,7 @@ const secrets = [
   ["query email", "proof%40example.test"],
   ["authorization", "synthetic-authorization-secret"],
   ["cookie", "synthetic-cookie-secret"],
+  ["set-cookie", "synthetic-set-cookie-secret"],
   ["fallback cookie", "synthetic-fallback-secret"],
   ["api key", key],
   ["client error authorization", "synthetic-404-authorization-secret"],
@@ -204,6 +205,7 @@ try {
       "x-appwrite-project": project,
       "x-appwrite-key": key,
       cookie: "a_session_console=synthetic-cookie-secret",
+      "set-cookie": "a_session_console=synthetic-set-cookie-secret",
       "x-fallback-cookies": '{"a_session_console":"synthetic-fallback-secret"}',
       "user-agent": "proof-agent/1.0",
     },
@@ -213,7 +215,7 @@ try {
   const failureEvents = eventsFor("proof-error-0001");
   assert.equal(failureEvents.length, 1, "one 5xx response, one line");
   const event = failureEvents[0].value;
-  assert.deepEqual(Object.keys(event).sort(), [...fields].sort());
+  assert.deepEqual(Object.keys(event), fields);
   assert.equal(event.event, "http_error");
   assert.equal(event.route, geo);
   assert.equal(event.method, "GET");
@@ -245,7 +247,7 @@ try {
   for (const { line, json, value } of eventLines()) {
     assert.ok(json.startsWith('{"event":"http_error"'), line);
     assert.ok(!json.includes("\n"), "a structured line is one line");
-    assert.deepEqual(Object.keys(value).sort(), [...fields].sort());
+    assert.deepEqual(Object.keys(value), fields);
     assert.equal(value.method, "GET");
     assert.equal(value.route, geo);
     assert.equal(value.status, 500);
@@ -268,7 +270,7 @@ try {
   }
   passed("no-secret-reaches-any-captured-log-line");
 
-  for (const secret of ["synthetic-cookie-secret", "synthetic-fallback-secret", "synthetic-authorization-secret"]) {
+  for (const secret of ["synthetic-cookie-secret", "synthetic-set-cookie-secret", "synthetic-fallback-secret", "synthetic-authorization-secret"]) {
     assert.ok(!failure.body.includes(secret), "the error body does not echo request credentials");
   }
   passed("fallback-cookie-and-authorization-headers-never-reach-a-line-or-a-response");

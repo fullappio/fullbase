@@ -653,19 +653,35 @@ try {
   );
   assert.equal(createdBucket._id, bucket);
 
-  const form = new FormData();
-  form.append(
-    "operations",
-    JSON.stringify({
-      query: `mutation Upload($bucketId: String!, $fileId: String!, $file: InputFile!) {
-        storageCreateFile(bucketId: $bucketId, fileId: $fileId, file: $file) { _id name mimeType sizeOriginal }
-      }`,
-      variables: { bucketId: bucket, fileId, file: null },
-    }),
+  const upload = {
+    query: `mutation Upload($bucketId: String!, $fileId: String!, $file: InputFile!) {
+      storageCreateFile(bucketId: $bucketId, fileId: $fileId, file: $file) { _id name mimeType sizeOriginal }
+    }`,
+    variables: { bucketId: bucket, fileId, file: null },
+  };
+  const boundary = "----graphql-schema-proof";
+  const multipartBody = [
+    `--${boundary}`,
+    'Content-Disposition: form-data; name="operations"',
+    "",
+    JSON.stringify(upload),
+    `--${boundary}`,
+    'Content-Disposition: form-data; name="map"',
+    "",
+    JSON.stringify({ 0: ["variables.file"] }),
+    `--${boundary}`,
+    'Content-Disposition: form-data; name="0"; filename="proof.txt"',
+    "Content-Type: text/plain",
+    "",
+    fileBody,
+    `--${boundary}--`,
+    "",
+  ].join("\r\n");
+  const uploaded = field(
+    await graphql(null, { body: multipartBody, contentType: `multipart/form-data; boundary=${boundary}` }),
+    "storageCreateFile",
+    "file_upload",
   );
-  form.append("map", JSON.stringify({ 0: ["variables.file"] }));
-  form.append("0", new Blob([fileBody], { type: "text/plain" }), "proof.txt");
-  const uploaded = field(await graphql(null, { body: form }), "storageCreateFile", "file_upload");
   assert.equal(uploaded._id, fileId);
   assert.equal(uploaded.sizeOriginal, fileBody.length);
 

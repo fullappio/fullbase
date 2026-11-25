@@ -138,12 +138,20 @@ pub fn prepare(args: &[String]) -> Result<()> {
     else {
         return Err("usage: fullboard-migration compute-archive PROJECT RESOURCE-KIND RESOURCE RESOURCE-SEQUENCE DEPLOYMENT DEPLOYMENT-SEQUENCE SOURCE-OR-OUTPUT INPUT OUTPUT-DIR".into());
     };
+    validate_owner(project, resource_kind, resource, resource_sequence, deployment, deployment_sequence, kind)?;
     let input = Path::new(input);
     let filename = input.file_name().and_then(|name| name.to_str()).ok_or("Archive filename is not UTF-8.")?;
-    let mut source = File::open(input)?;
-    if !source.metadata()?.is_file() || source.metadata()?.len() > MAX_PARTS as u64 * PART_SIZE {
+    let metadata = fs::metadata(input)?;
+    if !metadata.is_file() {
         return Err("Deployment archive is not a supported file.".into());
     }
+    if metadata.len() == 0 {
+        return Err("Deployment archive is empty.".into());
+    }
+    if metadata.len() > MAX_PARTS as u64 * PART_SIZE {
+        return Err("Deployment archive is not a supported file.".into());
+    }
+    let mut source = File::open(input)?;
     let output = Path::new(output);
     if output.try_exists()? {
         return Err("Deployment archive output directory already exists.".into());

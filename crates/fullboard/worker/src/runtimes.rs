@@ -57,9 +57,7 @@ pub(crate) fn list(request: &Request, env: &Env) -> Result<Response> {
     let allowed = catalog::allowlist(env, "_APP_FUNCTIONS_RUNTIMES");
     let runtimes: Vec<_> = CATALOG
         .iter()
-        .filter(|runtime| {
-            runtime.supports.contains(&profile) && (allowed.is_empty() || allowed.contains(&runtime.id))
-        })
+        .filter(|runtime| runtime.supports.contains(&profile) && (allowed.is_empty() || allowed.contains(&runtime.id)))
         .collect();
     let total = if include_total { runtimes.len() } else { 0 };
     http::json_response(&json!({"total":total,"runtimes":runtimes}))

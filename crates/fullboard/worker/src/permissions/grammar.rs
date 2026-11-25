@@ -296,6 +296,23 @@ pub fn aggregate(values: &[&str], allowed: &[&str]) -> Result<Vec<String>, Strin
     Ok(aggregated)
 }
 
+/// Whether a stored record ACL grants `action` to one of `roles`.
+///
+/// `privileged` is the project-key case: the reference disables authorization for
+/// a standard key, so it reads and writes every record whatever the ACL says. A
+/// `write` permission grants the record's `update` and `delete`, matching
+/// `Permission::aggregate()`'s record list; it never grants `read`.
+pub fn permits(values: &[&str], roles: &[&str], action: &str, privileged: bool) -> bool {
+    if privileged {
+        return true;
+    }
+    values.iter().filter_map(|value| parse_permission(value).ok()).any(|permission| {
+        let granted =
+            permission.action == action || (permission.action == "write" && matches!(action, "update" | "delete"));
+        granted && roles.iter().any(|role| *role == role_string(&permission.role()))
+    })
+}
+
 fn push_unique(values: &mut Vec<String>, value: String) {
     if !values.contains(&value) {
         values.push(value);
@@ -613,5 +630,47 @@ mod tests {
             aggregate(&["read(\"users:0/verified\")"], &["read"]).unwrap(),
             ["read(\"users/verified\")".to_owned()]
         );
+    }
+
+    #[test]
+    fn evaluates_the_record_acl_matrix() {
+        let guest: &[&str] = &["any", "guests"];
+        let verified: &[&str] =
+            ["any", "user:perm-verified", "users", "user:perm-verified/verified", "users/verified", "label:admin"];
+        let member: &[&str] = &[
+            "any",
+            "user:perm-member",
+            "users",
+            "user:perm-member/verified",
+            "users/verified",
+            "team:perm-team",
+            "member:perm-membership",
+            "team:perm-team/editor",
+        ];
+        let cases = [
+            ("read(\"any\")", guest, true),
+            ("read(\"guests\")", guest, true),
+            ("read(\"users\")", guest, false),
+            ("read(\"users\")", verified, true),
+            ("read(\"users/verified\")", verified, true),
+            ("read(\"users/unverified\")", verified, false),
+            ("read(\"user:perm-verified\")", verified, true),
+            ("read(\"label:admin\")", verified, true),
+            ("read(\"team:perm-team\")", verified, false),
+            ("read(\"team:perm-team\")", member, true),
+            ("read(\"team:perm-team/editor\")", member, true),
+            ("read(\"member:perm-membership\")", member, true),
+            ("read(\"user:nobody\")", guest, false),
+        ];
+        for (permission, roles, expected) in cases {
+            assert_eq!(permits(&[permission], roles, "read", false), expected, "{permission} for {roles:?}");
+        }
+        // A `write` grant is update/delete, never read.
+        assert!(!permits(&["write(\"users\")"], &verified, "read", false));
+        assert!(permits(&["write(\"users\")"], &verified, "update", false));
+        assert!(permits(&["write(\"users\")"], &verified, "delete", false));
+        // A project key is privileged: the ACL is skipped.
+        assert!(permits(&["read(\"user:nobody\")"], &guest, "read", true));
+        assert!(permits(&[], &guest, "read", true));
     }
 }

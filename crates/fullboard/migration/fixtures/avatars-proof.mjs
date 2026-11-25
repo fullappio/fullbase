@@ -442,9 +442,11 @@ try {
   const resized = await request("GET", "/avatars/flags/us?width=180&height=90");
   assert.deepEqual(pngSize(resized.bytes), { width: 180, height: 90 });
   {
-    const missing = await request("GET", "/avatars/flags/unknown");
-    assert.equal(missing.status, 400, "an unknown code is a WhiteList parameter error");
-    assert.equal(JSON.parse(missing.bytes).type, "general_argument_invalid");
+    for (const path of ["/avatars/browsers/unknown", "/avatars/credit-cards/unknown", "/avatars/flags/unknown"]) {
+      const missing = await request("GET", path);
+      assert.equal(missing.status, 400, `${path} rejects an unknown code like the reference WhiteList`);
+      assert.equal(JSON.parse(missing.bytes).type, "general_argument_invalid");
+    }
     const invalid = await request("GET", "/avatars/flags/us?width=2001");
     assert.equal(invalid.status, 400);
     assert.equal(JSON.parse(invalid.bytes).type, "general_argument_invalid");
@@ -779,6 +781,11 @@ try {
     assert.deepEqual(pngSize(noName.bytes), { width: 16, height: 16 });
     const webp = await request("GET", "/avatars/photo?output=webp", { session });
     assert.equal(webp.headers.get("content-type"), "image/webp");
+    const jpeg = await request("GET", "/avatars/photo?output=jpg&quality=50", { session });
+    assert.equal(jpeg.headers.get("content-type"), "image/jpeg");
+    assert.deepEqual([...jpeg.bytes.subarray(0, 3)], [0xff, 0xd8, 0xff]);
+    assert.equal((await request("GET", "/avatars/photo?rating=z", { session })).status, 400);
+    assert.equal((await request("GET", "/avatars/photo?rating=pg", { session })).status, 200);
     const byId = await request("GET", "/avatars/photo?userId=photo-user&width=32&height=32", { session });
     assert.deepEqual(pngSize(byId.bytes), { width: 32, height: 32 });
     const byHash = await request("GET", "/avatars/photo?emailHash=" + "a".repeat(64), { session });

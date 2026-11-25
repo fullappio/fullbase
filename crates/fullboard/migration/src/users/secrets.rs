@@ -22,6 +22,21 @@ pub(crate) fn decoded_text(value: &Value) -> Result<String> {
     String::from_utf8(secret.to_vec()).map_err(|_| "invalid historical credential encoding".into())
 }
 
+pub(crate) fn is_sha256_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Historical session, token, invitation and device secrets are stored as a
+/// SHA-256 digest. A clear value in one of those slots is refused rather than
+/// silently written back as if it were already hashed.
+pub(crate) fn decoded_digest(value: &Value) -> Result<String> {
+    let text = decoded_text(value)?;
+    if !is_sha256_digest(&text) {
+        return Err("expected the stored SHA-256 digest, not a plaintext secret".into());
+    }
+    Ok(text.to_ascii_lowercase())
+}
+
 pub(crate) fn seal(project: &str, user: &str, purpose: &str, id: &str, value: &str) -> Result<String> {
     let version: u32 = env::var("_APP_OPENSSL_KEY_CURRENT")
         .unwrap_or_else(|_| "1".to_owned())

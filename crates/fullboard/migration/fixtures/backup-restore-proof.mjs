@@ -821,6 +821,7 @@ function main() {
     assert.equal(existsSync(join(restored, "v3/cache")), false);
     assert.deepEqual(d1Facts(join(restored, D1_RELATIVE)), sourceFacts);
     assert.deepEqual(r2FactsAt(join(restored, "v3/r2")), sourceR2Facts);
+    const restoredDigest = treeDigest(restored);
     pass("restore --force replaces the non-empty target and reproduces the exact D1/R2 state");
 
     // -----------------------------------------------------------------------
@@ -946,15 +947,12 @@ function main() {
     // -----------------------------------------------------------------------
     category("no data loss");
     assert.equal(treeDigest(state), sourceDigest, "backup/verify/restore must not modify the source state");
-    assert.equal(
-      treeDigest(backup),
-      treeDigest(portable),
-      "the original backup must stay identical to its portable copy",
-    );
+    assert.equal(treeDigest(backup), backupDigest, "the original backup must not change");
+    assert.equal(treeDigest(portable), backupDigest, "the portable copy must verify as an identical backup");
     assert.deepEqual(d1Facts(d1Path), sourceFacts);
     assert.deepEqual(d1Facts(join(restored, D1_RELATIVE)), sourceFacts);
     assert.deepEqual(r2FactsAt(join(restored, "v3/r2")), sourceR2Facts);
-    assert.equal(treeDigest(restored), treeDigest(portable).length ? treeDigest(restored) : "");
+    assert.equal(treeDigest(restored), restoredDigest, "the restored state must not change");
     assert.deepEqual(walkFiles(restored), expectedRestoredFiles);
     pass("source state, backup and restored state are unchanged after all positive and negative steps");
 

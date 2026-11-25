@@ -479,4 +479,35 @@ mod tests {
         assert!(names.contains(&"databases.db.collections.col".to_owned()));
         assert!(names.contains(&"databases.*".to_owned()));
     }
+
+    #[test]
+    fn variants_cover_every_project_event_family() {
+        for (event, expected) in [
+            ("users.user-1.create", "users.*.create"),
+            ("teams.team-1.create", "teams.*.create"),
+            ("teams.team-1.memberships.member-1.update.status", "teams.*.memberships.*.update.status"),
+            ("buckets.bucket-1.files.file-1.create", "buckets.*.files.*.create"),
+            ("projects.project-1.profiles.profile-1.create", "projects.*.profiles.*.create"),
+            (
+                "databases.database-1.collections.collection-1.documents.document-1.create",
+                "databases.*.collections.*.documents.*.create",
+            ),
+            ("databases.database-1.tables.table-1.rows.row-1.create", "databases.*.tables.*.rows.*.create"),
+            ("tablesdb.database-1.tables.table-1.rows.row-1.create", "tablesdb.*.tables.*.rows.*.create"),
+        ] {
+            let parsed = parse(event).unwrap();
+            let names = variants_for(&parsed.levels, parsed.action.as_deref(), parsed.attribute.as_deref());
+            assert!(names.contains(&event.to_owned()), "{event} is missing from its own variants");
+            assert!(matches(&[expected.to_owned()], &names), "{expected} does not match {event}");
+        }
+    }
+
+    #[test]
+    fn a_subscription_does_not_match_an_unrelated_family() {
+        let parsed = parse("users.user-1.create").unwrap();
+        let names = variants_for(&parsed.levels, parsed.action.as_deref(), parsed.attribute.as_deref());
+        assert!(!matches(&["buckets.*.files.*.create".to_owned()], &names));
+        assert!(!matches(&["users.*.delete".to_owned()], &names));
+        assert!(matches(&["users.user-1.create".to_owned()], &names));
+    }
 }

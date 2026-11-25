@@ -348,12 +348,29 @@ const GLOBAL_UNIQUE_EXCEPTIONS: &[(&str, &str)] = &[(
 
 /// Columns every retention or claim sweep filters on. A table that stores one
 /// without a leading index makes the sweep scan the whole table.
-const SWEEP_COLUMNS: &[&str] =
-    &["expires_at_ms", "lease_until_ms", "dispatch_after_ms", "next_due_ms", "touched_at_ms", "claim_until_ms", "retry_at_ms", "time_ms"];
+const SWEEP_COLUMNS: &[&str] = &[
+    "expires_at_ms",
+    "lease_until_ms",
+    "dispatch_after_ms",
+    "next_due_ms",
+    "touched_at_ms",
+    "claim_until_ms",
+    "retry_at_ms",
+    "time_ms",
+];
 
 /// Column names that hold a bearer credential when they are not sealed.
-const CREDENTIAL_COLUMNS: &[&str] =
-    &["password", "passwd", "secret", "api_key", "private_key", "access_token", "refresh_token", "client_secret", "http_pass"];
+const CREDENTIAL_COLUMNS: &[&str] = &[
+    "password",
+    "passwd",
+    "secret",
+    "api_key",
+    "private_key",
+    "access_token",
+    "refresh_token",
+    "client_secret",
+    "http_pass",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -435,9 +452,8 @@ fn default_directory() -> PathBuf {
 }
 
 fn lint_directory(directory: &Path) -> Result<Report> {
-    let mut files: Vec<PathBuf> = fs::read_dir(directory)?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<std::io::Result<Vec<_>>>()?;
+    let mut files: Vec<PathBuf> =
+        fs::read_dir(directory)?.map(|entry| entry.map(|entry| entry.path())).collect::<std::io::Result<Vec<_>>>()?;
     files.retain(|path| path.extension().is_some_and(|extension| extension == "sql"));
     files.sort();
     if files.is_empty() {
@@ -446,7 +462,8 @@ fn lint_directory(directory: &Path) -> Result<Report> {
     let mut lint = Lint::default();
     let mut numbers: BTreeMap<u32, String> = BTreeMap::new();
     for path in &files {
-        let name = path.file_name().and_then(|name| name.to_str()).ok_or("migration file names must be UTF-8")?.to_owned();
+        let name =
+            path.file_name().and_then(|name| name.to_str()).ok_or("migration file names must be UTF-8")?.to_owned();
         match migration_number(&name) {
             Some(number) => {
                 if let Some(first) = numbers.get(&number) {
@@ -455,7 +472,9 @@ fn lint_directory(directory: &Path) -> Result<Report> {
                         1,
                         "numbering",
                         Severity::Error,
-                        format!("migration number {number:04} is already used by {first}; two files cannot share a number"),
+                        format!(
+                            "migration number {number:04} is already used by {first}; two files cannot share a number"
+                        ),
                     );
                 } else {
                     numbers.insert(number, name.clone());
@@ -475,7 +494,9 @@ fn lint_directory(directory: &Path) -> Result<Report> {
     Ok(lint.finish(files.len()))
 }
 
-fn migration_number(name: &str) -> Option<u32> {
+/// Whether `name` is `NNNN_lower_snake_case.sql`. Shared with the candidate
+/// self-check, which audits the migration artifacts a frozen manifest carries.
+pub(crate) fn migration_number(name: &str) -> Option<u32> {
     let stem = name.strip_suffix(".sql")?;
     let (number, slug) = stem.split_once('_')?;
     if number.len() != 4 || !number.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -626,9 +647,7 @@ fn lex(sql: &str) -> Vec<Item> {
             continue;
         }
         if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$') {
-            while index < bytes.len()
-                && (bytes[index].is_ascii_alphanumeric() || matches!(bytes[index], b'_' | b'$'))
-            {
+            while index < bytes.len() && (bytes[index].is_ascii_alphanumeric() || matches!(bytes[index], b'_' | b'$')) {
                 index += 1;
             }
             let kind = if byte.is_ascii_digit() { Kind::Number } else { Kind::Word };
@@ -935,7 +954,8 @@ impl Lint {
                 self.warning(
                     line,
                     "destructive",
-                    "INSERT OR REPLACE deletes the conflicting row before inserting; use ON CONFLICT DO UPDATE".to_owned(),
+                    "INSERT OR REPLACE deletes the conflicting row before inserting; use ON CONFLICT DO UPDATE"
+                        .to_owned(),
                 );
             }
             return;
@@ -960,9 +980,9 @@ impl Lint {
     }
 
     fn create(&mut self, tokens: &[Token], line: usize) {
-        let Some(kind) = (1..tokens.len().min(5)).find(|&index| {
-            ["TABLE", "INDEX", "TRIGGER", "VIEW"].iter().any(|word| tokens[index].is(word))
-        }) else {
+        let Some(kind) = (1..tokens.len().min(5))
+            .find(|&index| ["TABLE", "INDEX", "TRIGGER", "VIEW"].iter().any(|word| tokens[index].is(word)))
+        else {
             return;
         };
         let virtual_table = tokens[1..kind].iter().any(|token| token.is("VIRTUAL"));
@@ -1073,7 +1093,11 @@ impl Lint {
         let body = &tokens[open + 1..close];
         let strict = tokens[close + 1..].iter().any(|token| token.is("STRICT"));
         if !strict {
-            self.error(line, "strict", format!("table {name} is not STRICT; every application table must end with STRICT"));
+            self.error(
+                line,
+                "strict",
+                format!("table {name} is not STRICT; every application table must end with STRICT"),
+            );
         }
         let (columns, pk, uniques, fks) = self.columns(body, line, &name);
         if columns.len() > 100 {
@@ -1081,11 +1105,23 @@ impl Lint {
         }
         self.tables.insert(
             name.clone(),
-            Table { name: name.clone(), file: self.file.clone(), line, virtual_table: false, strict, columns, pk, uniques, fks },
+            Table {
+                name: name.clone(),
+                file: self.file.clone(),
+                line,
+                virtual_table: false,
+                strict,
+                columns,
+                pk,
+                uniques,
+                fks,
+            },
         );
         self.staged.insert(name.clone());
-        if let Some(rebuild) =
-            self.rebuilds.iter_mut().find(|rebuild| rebuild.table == name && rebuild.file == self.file && !rebuild.recreated)
+        if let Some(rebuild) = self
+            .rebuilds
+            .iter_mut()
+            .find(|rebuild| rebuild.table == name && rebuild.file == self.file && !rebuild.recreated)
         {
             rebuild.recreated = true;
         }
@@ -1184,7 +1220,9 @@ impl Lint {
                 self.error(
                     line,
                     "secret",
-                    format!("{table}.{name} has a non-empty literal default; a credential must never be committed in DDL"),
+                    format!(
+                        "{table}.{name} has a non-empty literal default; a credential must never be committed in DDL"
+                    ),
                 );
             }
         }
@@ -1218,7 +1256,8 @@ impl Lint {
             }
             return;
         }
-        let Some(on) = tokens.iter().enumerate().skip(name_index).find(|(_, token)| token.is("ON")).map(|(index, _)| index)
+        let Some(on) =
+            tokens.iter().enumerate().skip(name_index).find(|(_, token)| token.is("ON")).map(|(index, _)| index)
         else {
             self.error(line, "syntax", format!("cannot find the table of index {name}"));
             return;
@@ -1227,7 +1266,11 @@ impl Lint {
             return;
         };
         if !self.tables.contains_key(&table) {
-            self.error(line, "schema", format!("index {name} targets table {table}, which no earlier migration creates"));
+            self.error(
+                line,
+                "schema",
+                format!("index {name} targets table {table}, which no earlier migration creates"),
+            );
             return;
         }
         let Some(open) =
@@ -1242,10 +1285,8 @@ impl Lint {
         };
         let columns = groups(&tokens[open + 1..close]).into_iter().map(index_column).collect();
         let partial = tokens[close + 1..].iter().any(|token| token.is("WHERE"));
-        self.indexes.insert(
-            name.clone(),
-            Index { name, table, columns, unique, partial, file: self.file.clone(), line },
-        );
+        self.indexes
+            .insert(name.clone(), Index { name, table, columns, unique, partial, file: self.file.clone(), line });
     }
 
     fn create_trigger(&mut self, tokens: &[Token], name_index: usize, name: String, line: usize) {
@@ -1258,7 +1299,11 @@ impl Lint {
             .map(|token| token.text.clone());
         if let Some(table) = &table {
             if !self.tables.contains_key(table) {
-                self.error(line, "schema", format!("trigger {name} runs on table {table}, which no earlier migration creates"));
+                self.error(
+                    line,
+                    "schema",
+                    format!("trigger {name} runs on table {table}, which no earlier migration creates"),
+                );
             }
         }
         if self.triggers.contains_key(&name) {
@@ -1272,7 +1317,8 @@ impl Lint {
         let Some(kind) = tokens.get(1).map(|token| token.text.to_ascii_uppercase()) else {
             return;
         };
-        let (name_index, if_exists) = if tokens.get(2).is_some_and(|token| token.is("IF")) { (4, true) } else { (2, false) };
+        let (name_index, if_exists) =
+            if tokens.get(2).is_some_and(|token| token.is("IF")) { (4, true) } else { (2, false) };
         let Some(name) = tokens.get(name_index).map(|token| token.text.clone()) else {
             return;
         };
@@ -1350,10 +1396,15 @@ impl Lint {
                 return;
             };
             if !self.tables.contains_key(&name) {
-                self.error(line, "schema", format!("ALTER TABLE {name} targets a table that no earlier migration creates"));
+                self.error(
+                    line,
+                    "schema",
+                    format!("ALTER TABLE {name} targets a table that no earlier migration creates"),
+                );
                 return;
             }
-            if self.tables.get(&name).is_some_and(|table| table.columns.iter().any(|existing| existing.name == column)) {
+            if self.tables.get(&name).is_some_and(|table| table.columns.iter().any(|existing| existing.name == column))
+            {
                 self.error(line, "syntax", format!("table {name} already has a column {column}"));
                 return;
             }
@@ -1375,10 +1426,18 @@ impl Lint {
             if let Some(table) = self.tables.get_mut(&name) {
                 table.columns.retain(|existing| existing.name != column);
             } else {
-                self.error(line, "schema", format!("ALTER TABLE {name} targets a table that no earlier migration creates"));
+                self.error(
+                    line,
+                    "schema",
+                    format!("ALTER TABLE {name} targets a table that no earlier migration creates"),
+                );
                 return;
             }
-            self.warning(line, "destructive", format!("ALTER TABLE {name} DROP COLUMN {column} discards every stored value"));
+            self.warning(
+                line,
+                "destructive",
+                format!("ALTER TABLE {name} DROP COLUMN {column} discards every stored value"),
+            );
             return;
         }
         if !action.is("RENAME") {
@@ -1389,7 +1448,11 @@ impl Lint {
                 return;
             };
             let Some(mut table) = self.tables.remove(&name) else {
-                self.error(line, "schema", format!("ALTER TABLE {name} targets a table that no earlier migration creates"));
+                self.error(
+                    line,
+                    "schema",
+                    format!("ALTER TABLE {name} targets a table that no earlier migration creates"),
+                );
                 return;
             };
             table.name = new.clone();
@@ -1468,7 +1531,10 @@ impl Lint {
             ))
         });
         self.findings.dedup_by(|left, right| {
-            left.file == right.file && left.line == right.line && left.rule == right.rule && left.message == right.message
+            left.file == right.file
+                && left.line == right.line
+                && left.rule == right.rule
+                && left.message == right.message
         });
         let errors = self.findings.iter().filter(|finding| finding.severity == Severity::Error).count();
         Report { migrations, errors, warnings: self.findings.len() - errors, findings: self.findings }
@@ -1562,7 +1628,10 @@ impl Lint {
                             line: index.line,
                             rule: "index",
                             severity: Severity::Error,
-                            message: format!("index {} uses column {name}, which table {} does not have", index.name, table.name),
+                            message: format!(
+                                "index {} uses column {name}, which table {} does not have",
+                                index.name, table.name
+                            ),
                         });
                     }
                 }
@@ -1593,7 +1662,8 @@ impl Lint {
             });
         }
         for rebuild in &self.completed {
-            for index in self.indexes.values().filter(|index| index.table == rebuild.table && index.file > rebuild.file) {
+            for index in self.indexes.values().filter(|index| index.table == rebuild.table && index.file > rebuild.file)
+            {
                 findings.push(Finding {
                     file: rebuild.file.clone(),
                     line: rebuild.line,
@@ -1605,7 +1675,9 @@ impl Lint {
                     ),
                 });
             }
-            for trigger in self.triggers.values().filter(|trigger| trigger.table.as_deref() == Some(rebuild.table.as_str()) && trigger.file > rebuild.file) {
+            for trigger in self.triggers.values().filter(|trigger| {
+                trigger.table.as_deref() == Some(rebuild.table.as_str()) && trigger.file > rebuild.file
+            }) {
                 findings.push(Finding {
                     file: rebuild.file.clone(),
                     line: rebuild.line,
@@ -1642,9 +1714,9 @@ impl Lint {
             return;
         };
         if fk.on_delete == "NO ACTION"
-            && !CASCADE_EXCEPTIONS.iter().any(|(name, column, _)| {
-                *name == table.name && fk.columns.iter().any(|candidate| candidate == column)
-            })
+            && !CASCADE_EXCEPTIONS
+                .iter()
+                .any(|(name, column, _)| *name == table.name && fk.columns.iter().any(|candidate| candidate == column))
         {
             findings.push(Finding {
                 file: fk.file.clone(),
@@ -1851,9 +1923,9 @@ fn index_column(tokens: &[Token]) -> IndexColumn {
     let expression = trimmed.iter().map(|token| token.text.as_str()).collect::<Vec<_>>().join(" ");
     if let Some(first) = trimmed.first() {
         if matches!(first.kind, Kind::Word | Kind::Identifier)
-            && trimmed[1..]
-                .iter()
-                .all(|token| token.is("ASC") || token.is("DESC") || token.is("COLLATE") || token.kind == Kind::Identifier)
+            && trimmed[1..].iter().all(|token| {
+                token.is("ASC") || token.is("DESC") || token.is("COLLATE") || token.kind == Kind::Identifier
+            })
         {
             return IndexColumn { name: Some(first.text.clone()), expression };
         }
@@ -1861,7 +1933,13 @@ fn index_column(tokens: &[Token]) -> IndexColumn {
     IndexColumn { name: None, expression }
 }
 
-fn foreign_key_at(tokens: &[Token], position: usize, columns: Vec<String>, file: &str, line: usize) -> Option<ForeignKey> {
+fn foreign_key_at(
+    tokens: &[Token],
+    position: usize,
+    columns: Vec<String>,
+    file: &str,
+    line: usize,
+) -> Option<ForeignKey> {
     let parent = tokens.get(position + 1)?.text.clone();
     let (parent_columns, after) = match tokens.get(position + 2) {
         Some(token) if token.is_symbol("(") => {

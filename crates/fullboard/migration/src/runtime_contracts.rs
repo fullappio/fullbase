@@ -136,8 +136,7 @@ fn extract(source: &str) -> Result<Vec<RuntimeVersion>> {
             continue;
         }
         let declaration = version.captures(line).ok_or("unsupported runtime version declaration")?;
-        let (variable, key, name, entrypoint, sites_only) =
-            current.as_ref().ok_or("runtime version has no family")?;
+        let (variable, key, name, entrypoint, sites_only) = current.as_ref().ok_or("runtime version has no family")?;
         if variable != &declaration[1] {
             return Err("runtime version has the wrong family".into());
         }
@@ -273,8 +272,8 @@ fn validate_catalog(source: &str) -> Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        let descriptor: Descriptor = serde_json::from_str(line)
-            .map_err(|error| format!("runtime catalog line {}: {error}", index + 1))?;
+        let descriptor: Descriptor =
+            serde_json::from_str(line).map_err(|error| format!("runtime catalog line {}: {error}", index + 1))?;
         if descriptor.id != format!("{}-{}", descriptor.key, descriptor.version) {
             return Err(format!("runtime catalog line {} has an inconsistent ID", index + 1).into());
         }
@@ -311,9 +310,7 @@ fn verify_contracts(records: &[Value]) -> Result<()> {
         if !record["specs"].is_object() {
             return Err(format!("runtime contract {id} has no specifications").into());
         }
-        if record["name"].as_str().is_none_or(str::is_empty)
-            || record["version"].as_str().is_none_or(str::is_empty)
-        {
+        if record["name"].as_str().is_none_or(str::is_empty) || record["version"].as_str().is_none_or(str::is_empty) {
             return Err(format!("runtime contract {id} has no name or version").into());
         }
     }
@@ -339,13 +336,9 @@ fn verify_worker_bindings(catalog: &Path) -> Result<()> {
             .canonicalize()
             .map_err(|error| format!("{} does not resolve its runtime catalog: {error}", source.display()))?;
         if resolved != catalog {
-            return Err(format!(
-                "{} embeds {} instead of {}",
-                source.display(),
-                resolved.display(),
-                catalog.display()
-            )
-            .into());
+            return Err(
+                format!("{} embeds {} instead of {}", source.display(), resolved.display(), catalog.display()).into()
+            );
         }
     }
     Ok(())
@@ -441,8 +434,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("Runtimes.php");
         fs::write(&source, PINNED.replace("Node.js", "Node")).unwrap();
-        let error =
-            run(&[source.display().to_string()], Vec::new(), Export::Catalog).unwrap_err().to_string();
+        let error = run(&[source.display().to_string()], Vec::new(), Export::Catalog).unwrap_err().to_string();
         assert!(error.contains("must match appwrite/runtimes"), "{error}");
     }
 
@@ -458,10 +450,7 @@ mod tests {
 
     #[test]
     fn duplicate_runtime_ids_are_rejected() {
-        let source = PINNED.replace(
-            "$node->addVersion('16.0'",
-            "$node->addVersion('14.5'",
-        );
+        let source = PINNED.replace("$node->addVersion('16.0'", "$node->addVersion('14.5'");
         let error = extract(&source).unwrap_err().to_string();
         assert!(error.contains("duplicate runtime ID: node-14.5"), "{error}");
     }
