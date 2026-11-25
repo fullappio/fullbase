@@ -362,7 +362,13 @@ async fn save_renewal(
     if let Some(data) = renewed {
         statements.push(data.lease.release(db, user, id)?);
     }
-    let results = db.batch(statements).await?;
+    let results = match db.batch(statements).await {
+        Ok(results) => results,
+        Err(error) => {
+            worker::console_error!("session rotation batch failed: {error}");
+            return Err(error);
+        }
+    };
     let updated =
         results.first().ok_or_else(|| worker::Error::RustError("incomplete session renewal result".into()))?;
     let record = match updated.results::<StoredSession>()?.into_iter().next() {
