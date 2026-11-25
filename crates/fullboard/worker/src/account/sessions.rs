@@ -231,7 +231,13 @@ async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser
         return missing();
     };
     let metadata: Value = if let Some(sealed) = &snapshot.provider_credentials {
-        provider_credentials(env, &user.project_id, &user.user_id, id, sealed)?
+        match provider_credentials(env, &user.project_id, &user.user_id, id, sealed) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                worker::console_error!("session provider credentials failed: {error}");
+                return Err(error);
+            }
+        }
     } else {
         serde_json::from_str(&snapshot.response)?
     };
@@ -240,11 +246,22 @@ async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser
         let Some(policy) = policy::policy_document(db, &user.project_id).await? else { return missing() };
         return save_renewal(request, env, db, user, id, &snapshot, &policy, None).await;
     };
-    let lease = match refresh::Refresh::reserve(request, env, db, user, id, &snapshot, &metadata).await? {
-        Ok(lease) => lease,
-        Err(response) => return Ok(response),
+    let lease = match refresh::Refresh::reserve(request, env, db, user, id, &snapshot, &metadata).await {
+        Ok(Ok(lease)) => lease,
+        Ok(Err(response)) => return Ok(response),
+        Err(error) => {
+            worker::console_error!("session refresh reserve failed: {error}");
+            return Err(error);
+        }
     };
-    if !lease.verify(db, user, id, &snapshot).await? {
+    let verified = match lease.verify(db, user, id, &snapshot).await {
+        Ok(verified) => verified,
+        Err(error) => {
+            worker::console_error!("session refresh verify failed: {error}");
+            return Err(error);
+        }
+    };
+    if !verified {
         if let Ok(release) = lease.release(db, user, id) {
             let _ = release.run().await;
         }
