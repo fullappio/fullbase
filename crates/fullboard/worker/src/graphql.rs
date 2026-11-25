@@ -11,8 +11,8 @@ use async_graphql::{
 use futures_util::lock::Mutex;
 use serde_json::{Map, Value};
 use worker::{
-    Date, Env, Headers, Method, Request, RequestInit, Response, Result, Url, js_sys::Reflect, send::SendWrapper,
-    wasm_bindgen::JsValue, web_sys,
+    Date, Env, Headers, Method, Request, RequestInit, Response, Result, Url, d1::D1Type, js_sys::Reflect,
+    send::SendWrapper, wasm_bindgen::JsValue, web_sys,
 };
 
 use crate::{

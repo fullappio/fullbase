@@ -218,17 +218,28 @@ The session itself was already resolved and checked by `session::resolve` (`vcs.
 
 ## 10. Medium / conditional — outbound destination checks are not DNS-pinned
 
-**Status: Open.**
+**Status: Partially fixed.** The provider destinations are resolved and pinned; the webhook and avatar call sites are not wired yet.
 
-No DNS resolution or address pinning was added.
+**What changed.** A new `crates/fullboard/worker/src/outbound.rs` holds the destination policy, ported from the reference `Utopia\Client\Destinations\PublicInternet` and `Appwrite\Network\Validator\PublicHostname`:
 
-- Webhooks validate labels and a public suffix at creation and again at delivery (`webhooks/url.rs:44-84`); no address is resolved, and `deliverable` is syntactic.
-- Avatars use `public_url` / `Domain::is_known` and reject literal private ranges (`avatars/generated.rs:975-993`), but the comment at `:975-977` still says the Workers runtime resolves and connects in one step and the answer cannot be pinned.
-- Migrations `public_host` parses IP literals and rejects private ranges (`migrations/providers.rs:336-356`), but does not resolve hostnames. Provider outbound access is disabled (`providers.rs:288-291` returns 501), so this one is dormant.
+- `public_url` (`:76-87`) accepts an absolute `http(s)` URL with no userinfo and a public host.
+- `public_host` (`:89-114`) refuses `localhost`, `.localhost`, `.local`, `.internal`, single-label names, and any name whose suffix is not in the Public Suffix List (`utopia_domains::Domain::is_known`).
+- `public_address` (`:116-170`) refuses private, loopback, link-local, multicast, documentation and broadcast IPv4, CGNAT (`100.64/10`), IETF assignments (`192.0.0.0/24`), the 6to4 relay anycast, benchmarking (`198.18/15`) and `240/4`; IPv6 refuses unspecified, loopback, unique-local, link-local, site-local, `64:ff9b::/96`, `64:ff9b:1::/48`, `100::/64`, Teredo, documentation and 6to4. IPv4-mapped (`::ffff:0:0/96`) and the deprecated IPv4-compatible `::/96` range are refused outright rather than judged as IPv6.
+- `resolve_address` (`:175-196`) refuses a private literal, resolves a name through a public DNS-over-HTTPS resolver (`https://cloudflare-dns.com/dns-query`, `:33`), and refuses **every** answer if any of them is non-public. A name that does not answer yields `Refusal::Unresolved`, matching the reference: validation accepts it, a dial must refuse it.
+- `pin` (`:198-219`) returns the checked address in the URL plus the original authority for the `Host` header, so the destination cannot change between the check and the request.
 
-**Impact:** a public-looking hostname whose DNS answer becomes loopback/RFC1918/link-local at connect time passes validation. On Cloudflare Workers private-IP fetch destinations are generally blocked, but self-hosted/Workers-for-Platforms and the browser service may differ. The screenshot path is covered in Finding 4; the webhook path is project-admin controlled; the avatar image/favicon paths are public.
+**Where it is wired.** `migrations/providers.rs` uses the helper for the Appwrite endpoint, the Supabase endpoint and the Supabase `databaseHost`: `destination` (`:259-278`) and `destination_host` (`:283-302`). A resolved-private address is a 400 `general_argument_invalid` naming the address; an unresolved name is deferred to the connection path, which must call `pin`/`resolve_address` again. Provider outbound remains disabled, so these checks run before the 501 or the honest failed job; no connection is made to the resolved address.
 
-**Owner/file:** `crates/fullboard/worker/src/webhooks/url.rs:44-84`, `crates/fullboard/worker/src/avatars/generated.rs:975-993`, `crates/fullboard/worker/src/migrations/providers.rs:336-356`.
+**Residual (flagged).**
+
+- `webhooks/url.rs` and `avatars/generated.rs` still use only the syntactic check. Their owners need one call each:
+  - `webhooks/url.rs:81` — make `deliverable` return the checked destination (`outbound::pin(url).await.ok()` after the existing `public_host` test), call it at `webhooks/delivery.rs:293`, and build the request at `webhooks/delivery.rs:386` from `destination.url` with `destination.host` as the `Host` header.
+  - `avatars/generated.rs` — after `public_url(current.as_str())` in `fetch` (currently `:1089-1104`) and after the final-URL check in `screenshot_destination` (currently `:929-950`), call `outbound::pin(&valid).await.ok()?` and send to the pinned URL.
+- The Workers `fetch` API has no connect hook and does not let a request set `Host` or TLS SNI, so the pinned URL is only directly usable for plaintext requests or through a platform address override. For an `https` destination the pin is a checked answer that the dial path must enforce where its transport allows it; `Pinned` documents this. The runtime limitation, not the policy, is why the reference's connect-time check cannot be reproduced exactly in this repository.
+- The resolver address is a constant. `providers::create`/`report` receive no `Env`, so `_APP_DNS_EXTERNAL` (the reference's resolver setting) cannot be read from this module; a future wiring that passes `Env` should use it instead.
+- A host that resolves only through the local network no longer resolves at all (the resolver is public), which is intended.
+
+**Owner/file:** `crates/fullboard/worker/src/outbound.rs`; `crates/fullboard/worker/src/webhooks/url.rs:81` and `crates/fullboard/worker/src/avatars/generated.rs` for the two remaining call sites.
 
 ---
 
@@ -347,11 +358,22 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 
 ## 18. Low — migration provider credentials in GET query strings
 
-**Status: Open.**
+**Status: Fixed.**
 
-`migrations/providers.rs:217-292` still reads `endpoint`, `projectID`, `key`, `serviceAccount`, `apiKey`, `databaseHost`, `username`, `password`, `adminSecret`, etc. from the query string in the report routes. The routes validate the values and then return `unsupported(...)` 501 (`:288-291`), so no outbound request is made, but the credentials are still present in the request URL and can be captured by proxies, access logs or browser history.
+**Code path.** `migrations/providers.rs:63-88` lists every provider source parameter (`endpoint`, `projectID`/`projectId`, `key`/`apiKey`, `serviceAccount`, `databaseHost`, `subdomain`, `region`, `adminSecret`, `database`, `username`, `password`, `port`). Both routes refuse the request when any of them appears in the query string (`query_source_param`, `:305-308`) and answer the reference validation error — 400 `general_argument_invalid`, `Invalid \`{field}\` param…` — with a message naming the two accepted channels (`query_source_param_error`, `:310-319`). The value is not read.
 
-**Owner/file:** `crates/fullboard/worker/src/migrations/providers.rs:217-292`.
+- `create` (`:143-178`) checks the query before parsing the body, then reads credentials only from the JSON body (`validate`, `:207-254`).
+- `report` (`:184-205`) reads credentials only from the `x-appwrite-migration-credentials` header, a JSON object (`credentials`, `:321-332`). A missing header produces the reference per-field validation error; a malformed or oversized (> 65,536 bytes) header is a 400 `general_argument_invalid`.
+- A validated report still returns the unchanged 501 `general_service_unsupported` message (`:199-204`).
+
+**Proof.** `migrations-api-proof.mjs` scenario `provider_credentials_post_only` (`:1183-1241`): a report with `endpoint`/`projectID`/`key` in the query is a 400 naming the query string; a report with no credentials is the reference `Invalid \`endpoint\` param`; the same report with the header is the 501; a private endpoint in the header is a 400; an invalid `projectID` in the header names `projectID`; and a `POST /migrations/appwrite` with credentials in the query is a 400 both with and without a body. The body-only positive is scenario `external_provider_status` (`:553-592`). Scenario `mapped_address_rejected` (`:907-944`) now sends its report credentials in the header so the mapped-address refusal is actually exercised.
+
+**Residual / compatibility (flagged).**
+
+- The report routes are registered for **GET only** (`migrations.rs:132`). The header is therefore the documented report channel; a POST body for reports would need `Route::lookup` to also match `(Method::Post, provider.report_path())`, which is outside this change.
+- This is a deliberate deviation from the reference API, whose `getAppwriteReport`/`getFirebaseReport`/`getNHostReport`/`getSupabaseReport` take these values as GET query parameters. The generated SDKs and `tests/e2e/Services/Migrations/MigrationsBase.php` still use the query form, so those calls now receive the 400. The SDK spec (and the reference e2e lane, if it is meant to run against this Worker) must move the parameters to the header, or the routes to POST, before a release that includes this change.
+
+**Owner/file:** `crates/fullboard/worker/src/migrations/providers.rs`; SDK spec owners for the report methods.
 
 ---
 

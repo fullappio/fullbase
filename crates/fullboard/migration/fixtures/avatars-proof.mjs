@@ -117,16 +117,35 @@ function pngSize(bytes) {
 
 const privateHits = [];
 let browserConfig = null;
+let outboundCount = 0;
+// A minimal ISO base media file: the Worker only reads the `ftyp` brands
+// before deciding the format, and no HEIC/AVIF decoder is compiled in.
+const isoBmff = (major, ...brands) => {
+  const bytes = Buffer.alloc(16 + brands.length * 4);
+  bytes.writeUInt32BE(bytes.length, 0);
+  bytes.write("ftyp", 4, "latin1");
+  bytes.write(major, 8, "latin1");
+  brands.forEach((brand, index) => bytes.write(brand, 16 + index * 4, "latin1"));
+  return bytes;
+};
+const heicBytes = isoBmff("heic", "mif1", "heic");
+const avifBytes = isoBmff("avif", "mif1", "avif");
+const icoBytes = Buffer.from([0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0, 68, 0, 0, 0, 22, 0, 0, 0]);
 const safeSvg =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">' +
   '<rect width="16" height="16" fill="#FD366E"/>' +
   "<script>alert(1)</script>" +
   '<path d="M2 2h12v12H2z" fill="#ffffff" onclick="alert(2)"/>' +
   "</svg>";
+const unsafeSvg =
+  '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' +
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>';
 const page = (icon) =>
   `<html><head><link rel="icon" sizes="32x32" href="${icon}"></head><body>avatars</body></html>`;
+const plainPage = "<html><head><title>plain</title></head><body>avatars</body></html>";
 
 async function outbound(request) {
+  outboundCount += 1;
   const url = new URL(request.url);
   const host = url.hostname;
   if (host === "10.0.0.5" || host === "169.254.169.254" || host === "127.0.0.1" || host === "localhost") {
@@ -136,6 +155,12 @@ async function outbound(request) {
   if (host === "www.gravatar.com" || host === "seccdn.libravatar.org") {
     // No Gravatar fixture: the avatar chain falls through to initials.
     return new Response("no avatar", { status: 404 });
+  }
+  if (host === "icons.example.com") {
+    if (url.pathname === "/favicon.ico") {
+      return new Response(icoBytes, { headers: { "content-type": "image/x-icon" } });
+    }
+    return new Response(plainPage, { headers: { "content-type": "text/html" } });
   }
   if (host === "browser.example.com") {
     assert.equal(request.method, "POST");
@@ -153,6 +178,9 @@ async function outbound(request) {
     if (browserConfig.url.endsWith("/huge.png")) {
       return new Response(hugePng(20_000, 20_000), { headers: { "content-type": "image/png" } });
     }
+    if (browserConfig.url.endsWith("/heic.png")) {
+      return new Response(heicBytes, { headers: { "content-type": "image/heic" } });
+    }
     return new Response(png(320, 240, [10, 200, 90]), {
       headers: { "content-type": "image/png" },
     });
@@ -165,6 +193,12 @@ async function outbound(request) {
   if (path === "/svgpage") {
     return new Response(page("/icon.svg"), { headers: { "content-type": "text/html" } });
   }
+  if (path === "/evilpage") {
+    return new Response(page("/evil.svg"), { headers: { "content-type": "text/html" } });
+  }
+  if (path === "/heicpage") {
+    return new Response(page("/heic.png"), { headers: { "content-type": "text/html" } });
+  }
   if (path === "/badiconpage") {
     return new Response(page("/favicon.ico"), { headers: { "content-type": "text/html" } });
   }
@@ -174,11 +208,20 @@ async function outbound(request) {
   if (path === "/icon.svg") {
     return new Response(safeSvg, { headers: { "content-type": "image/svg+xml" } });
   }
+  if (path === "/evil.svg") {
+    return new Response(unsafeSvg, { headers: { "content-type": "image/svg+xml" } });
+  }
   if (path === "/favicon.ico") {
     return new Response("<html>not an icon</html>", { headers: { "content-type": "text/html" } });
   }
   if (path === "/image.png") {
     return new Response(png(200, 120, [90, 40, 200]), { headers: { "content-type": "image/png" } });
+  }
+  if (path === "/heic.png") {
+    return new Response(heicBytes, { headers: { "content-type": "image/heic" } });
+  }
+  if (path === "/avif.png") {
+    return new Response(avifBytes, { headers: { "content-type": "image/avif" } });
   }
   if (path === "/huge.png") {
     return new Response(hugePng(20_000, 20_000), { headers: { "content-type": "image/png" } });
@@ -198,10 +241,14 @@ async function outbound(request) {
   if (path === "/redirect-public") {
     return new Response(null, { status: 302, headers: { location: "https://site.example.com/page" } });
   }
+  if (path === "/redirect-image") {
+    return new Response(null, { status: 302, headers: { location: "https://site.example.com/image.png" } });
+  }
   return new Response("missing", { status: 404 });
 }
 
-const runtime = new Miniflare(
+const bindings = { APP_LOCALE: "en", _APP_OPENSSL_KEY_V1: "synthetic-avatars-proof-key", _APP_OPTIONS_ABUSE: "enabled" };
+const runtimeOptions = ({ browserHost } = {}) =>
   convertV4MiniflareOptions({
     host: "127.0.0.1",
     port: 0,
@@ -218,15 +265,11 @@ const runtime = new Miniflare(
     queueConsumers: { "avatars-proof-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
     durableObjects: { REALTIME: "Realtime", MQTT: "MqttBroker" },
     r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS", "AVATARS"],
-    bindings: {
-      APP_LOCALE: "en",
-      _APP_OPENSSL_KEY_V1: "synthetic-avatars-proof-key",
-      _APP_BROWSER_HOST: "https://browser.example.com/v1",
-      _APP_OPTIONS_ABUSE: "enabled",
-    },
+    bindings: browserHost ? { ...bindings, _APP_BROWSER_HOST: browserHost } : { ...bindings },
     outboundService: outbound,
-  }),
-);
+  });
+
+const runtime = new Miniflare(runtimeOptions({ browserHost: "https://browser.example.com/v1" }));
 
 let db;
 let avatars;

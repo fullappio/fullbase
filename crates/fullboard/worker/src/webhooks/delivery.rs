@@ -116,8 +116,29 @@ fn printable_url(value: &str) -> String {
             url.set_fragment(None);
             url.to_string()
         }
-        Err(_) => value.to_owned(),
+        // A legacy or corrupt row can fail to parse. Do not fall back to the raw
+        // value: it may carry a query token or userinfo.
+        Err(_) => {
+            let without_query = value.split(['?', '#']).next().unwrap_or_default();
+            let without_userinfo = without_query
+                .split_once("://")
+                .map(|(scheme, rest)| match rest.rsplit_once('@') {
+                    Some((_, host)) => format!("{scheme}://{host}"),
+                    None => without_query.to_owned(),
+                })
+                .unwrap_or_else(|| without_query.to_owned());
+            without_userinfo
+        }
     }
+}
+
+fn user_agent(env: &Env) -> String {
+    let email = env
+        .var("_APP_EMAIL_SECURITY")
+        .or_else(|_| env.var("_APP_SYSTEM_SECURITY_EMAIL_ADDRESS"))
+        .map(|value| value.to_string())
+        .unwrap_or_default();
+    format!("Appwrite-Server v{API_VERSION}. Please report abuse at {email}")
 }
 
 fn signature(secret: &str, url: &str, payload: &str) -> String {

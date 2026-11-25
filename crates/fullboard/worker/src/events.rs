@@ -36,6 +36,29 @@ pub struct Delivery {
     message_plan: Option<MessageWake>,
 }
 
+impl Delivery {
+    /// Which durable source owns this wake. The queue body is only a hint: the
+    /// named row is the source of truth and the Cron recovery path replays it.
+    fn kind(&self) -> &'static str {
+        if self.message_plan.is_some() {
+            "message_plan"
+        } else if self.build.is_some() {
+            "build"
+        } else if self.function_schedule.is_some() {
+            "function_schedule"
+        } else if self.function_project.is_some() {
+            "function_execution"
+        } else if self.schema {
+            "schema"
+        } else {
+            "event"
+        }
+    }
+}
+
+const DEAD_LETTER_SUFFIX: &str = "-dlq";
+const DEAD_LETTER_LOCAL_SUFFIX: &str = "-dlq-local";
+
 #[event(scheduled)]
 pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContext) {
     let prune = async { crate::presences::prune(&env.d1("PLATFORM")?).await };

@@ -790,8 +790,27 @@ ln -s "$PWD/entry.mjs" "$PWD/build" "$PWD/migrations" "$PWD/node_modules" "$W/"
 
 This validates the TOML schema and prints the binding table
 ([§2.1](#21-declared-bindings)), but it does **not** contact Cloudflare,
-so it cannot validate `database_id` or resource existence. This audit used
+so it cannot validate `database_id` or resource existence. This refresh used
 exactly this method and obtained the 14-binding table quoted above.
+
+### 14.7 Local operator surface (no credentials)
+
+Three repository scripts and one Rust binary replace the reference `bin/*` tasks
+that still make sense against local state. All are local-only; none has a remote
+mode.
+
+| Task | Command (from the repository root) |
+|---|---|
+| Provisioning readiness / plan | `crates/fullboard/migration/provision-cloudflare.sh --check` and `--dry-run` ([`docs/provisioning.md`](provisioning.md) §6) |
+| Local D1/R2 backup, verify, restore | `crates/fullboard/migration/backup-local.sh backup <state-dir> <output-dir>` ([`docs/backup-drill.md`](backup-drill.md) §5.6) |
+| Local proof campaign | `crates/fullboard/migration/run-local-campaign.sh --list` ([`docs/local-campaign.md`](local-campaign.md)) |
+| SBOM | `crates/fullboard/migration/sbom.sh` |
+| Queue counts, retry, maintenance, stats, vars, doctor | `cargo +1.99.1 run --locked --offline -p fullboard-migration -- <command> <wrangler-binary> <wrangler-config> <local-state-dir>` ([`docs/operations.md`](operations.md) Appendix A) |
+
+`provision-cloudflare.sh --check` fails closed on a missing credential, so it is
+safe to run on any machine. The `fullboard-migration` operational commands always
+pass `--local` to `wrangler d1 execute` and hardcode the local database name
+`fullboard-platform-local`; they cannot touch a production database.
 
 ---
 

@@ -41,10 +41,12 @@ CREATE VIEW platform_project_plaintext_secrets AS
 SELECT p.id AS project_id, 'smtp.password' AS field
   FROM platform_projects p
  WHERE coalesce(length(json_extract(p.project_metadata, '$.smtp.password')), 0) > 0
+   AND json_extract(p.project_metadata, '$.smtp.password') <> 'sealed:unavailable'
 UNION ALL
 SELECT p.id, 'ldap.bindPassword'
   FROM platform_projects p
- WHERE coalesce(length(json_extract(p.project_metadata, '$.ldap.bindPassword')), 0) > 0;
+ WHERE coalesce(length(json_extract(p.project_metadata, '$.ldap.bindPassword')), 0) > 0
+   AND json_extract(p.project_metadata, '$.ldap.bindPassword') <> 'sealed:unavailable';
 
 INSERT INTO platform_project_secret_backfill (project_id, field, created_at, updated_at)
 SELECT project_id, field,
@@ -64,12 +66,14 @@ BEGIN
            strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'),
            strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
      WHERE coalesce(length(json_extract(NEW.project_metadata, '$.smtp.password')), 0) > 0
+       AND json_extract(NEW.project_metadata, '$.smtp.password') <> 'sealed:unavailable'
     ON CONFLICT (project_id, field) DO UPDATE SET updated_at = excluded.updated_at;
     INSERT INTO platform_project_secret_backfill (project_id, field, created_at, updated_at)
     SELECT NEW.id, 'ldap.bindPassword',
            strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'),
            strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
      WHERE coalesce(length(json_extract(NEW.project_metadata, '$.ldap.bindPassword')), 0) > 0
+       AND json_extract(NEW.project_metadata, '$.ldap.bindPassword') <> 'sealed:unavailable'
     ON CONFLICT (project_id, field) DO UPDATE SET updated_at = excluded.updated_at;
 END;
 
@@ -87,12 +91,14 @@ BEGIN
            strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'),
            strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
      WHERE coalesce(length(json_extract(NEW.project_metadata, '$.smtp.password')), 0) > 0
+       AND json_extract(NEW.project_metadata, '$.smtp.password') <> 'sealed:unavailable'
     ON CONFLICT (project_id, field) DO UPDATE SET updated_at = excluded.updated_at;
     INSERT INTO platform_project_secret_backfill (project_id, field, created_at, updated_at)
     SELECT NEW.id, 'ldap.bindPassword',
            strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'),
            strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
      WHERE coalesce(length(json_extract(NEW.project_metadata, '$.ldap.bindPassword')), 0) > 0
+       AND json_extract(NEW.project_metadata, '$.ldap.bindPassword') <> 'sealed:unavailable'
     ON CONFLICT (project_id, field) DO UPDATE SET updated_at = excluded.updated_at;
 END;
 

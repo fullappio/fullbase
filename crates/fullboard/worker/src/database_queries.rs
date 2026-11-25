@@ -284,6 +284,9 @@ impl Field {
     fn validate_value(&self, value: &Value) -> bool {
         match self.kind {
             ValueKind::Text | ValueKind::TextArray => value.is_string(),
+            ValueKind::Array => {
+                matches!(value, Value::String(_) | Value::Number(_) | Value::Bool(_) | Value::Null)
+            }
             ValueKind::Integer => value.is_i64(),
             ValueKind::Boolean => value.is_boolean(),
             ValueKind::Real => value.is_number(),

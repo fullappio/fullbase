@@ -255,6 +255,14 @@ export function TemplateConfigView({
       toast.error(t('Template not loaded'))
       return
     }
+    if (!CAN_CONNECT_REPOSITORY && gitConnection === 'now') {
+      toast.error(
+        t(
+          'Template deployments from a connected repository are not available in this deployment. Deploy the template first, then connect a repository in the settings.',
+        ),
+      )
+      return
+    }
     if (!functionName || !runtime) {
       toast.error(t('Please fill in function name and runtime'))
       return

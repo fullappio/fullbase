@@ -211,7 +211,7 @@ pub(crate) async fn advance(db: &D1Database, project: &str, batches: usize) -> R
         .prepare(
             "UPDATE platform_project_deletions
              SET stage='project',deleted_rows=?2,attempts=attempts+1,updated_at=?3
-             WHERE project_id=?1 AND stage='tenant' AND changes()=1 RETURNING project_id",
+             WHERE project_id=?1 AND stage='tenant' RETURNING project_id",
         )
         .bind_refs([&D1Type::Text(project), &D1Type::Integer(total), &D1Type::Text(&stamp)])?
         .first::<String>(Some("project_id"))

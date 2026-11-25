@@ -136,6 +136,38 @@ struct Repository {
     path: String,
 }
 
+/// A deployment source the route can persist. `External` is the deterministic
+/// answer for a source only the open-runtimes jobs service can fetch (a Git
+/// protocol clone, or a template push into a connected repository): the route
+/// still creates the deployment, and the native build worker fails it with the
+/// documented message instead of silently building the wrong tree.
+pub(super) enum SourcePayload {
+    Bytes(Vec<u8>),
+    External(String),
+}
+
+pub(super) struct Commit {
+    pub hash: String,
+    pub author: String,
+    pub author_url: String,
+    pub message: String,
+    pub url: String,
+}
+
+pub(super) struct DeploymentSource {
+    pub payload: SourcePayload,
+    pub installation: String,
+    pub owner: String,
+    pub repository: String,
+    pub repository_url: String,
+    pub branch: String,
+    pub branch_url: String,
+    pub commit: Option<Commit>,
+}
+
+const EXTERNAL_CLONE: &str = "This deployment needs the open-runtimes jobs service to fetch its source over the Git protocol; the Cloudflare build pipeline cannot run git.";
+const EXTERNAL_TEMPLATE: &str = "This deployment needs the open-runtimes Builds worker to commit the template into the connected repository; the Cloudflare build pipeline cannot push Git commits.";
+
 pub(super) async fn template(
     request: &mut Request,
     env: &Env,
