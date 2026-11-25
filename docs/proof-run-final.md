@@ -684,3 +684,44 @@ Still open at this snapshot:
   an older bundle; the chunked probe is being rerun.
 - `fuzz-http`: several HTTP-edge expectations encode pre-existing worker or harness
   differences and have not been reconciled.
+
+## Campaign final7
+
+Fresh bundle: `index_bg.wasm` 30,400,233 bytes, SHA-256
+`403bdaf53a69611bbe03b730ab9e8934cc94d2100988aa36a0164223f4c870b1`, built at 10:17Z.
+Command:
+
+```sh
+nice -n 10 bash crates/fullboard/migration/run-local-campaign.sh \
+  crates/fullboard/worker/build /tmp/fullboard-campaign-final7 --keep-going
+```
+
+Result (10:17–10:48Z): **68 passed, 20 failed, 81 manual, 3 skipped** on 172 entries,
+exit 1. This is candidate-only evidence; no reference endpoint was run.
+
+Failing entries:
+
+| Proof | First failure |
+|---|---|
+| `account-flow-proof.mjs` | MFA challenge used the raw server secret as a cookie (fixture; fixed after the run) |
+| `avatars-proof.mjs` | team photo alias bytes differ from the canonical route |
+| `compute-execution-proof.mjs` | guest invocation: request body already used |
+| `compute-runtime-proof.mjs` | same guest invocation failure |
+| `database-transaction-lifecycle-proof.mjs` | commit batch exceeds SQLite expression depth 100 |
+| `fuzz-http.mjs` | eleven HTTP-edge expectations |
+| `jobs-events-proof.mjs` | job event callback 500 (body clone; fixed after the run) |
+| `mock-routes-proof.mjs` | mock key timestamp used `+00:00` instead of `Z` (fixed) |
+| `operations-proof.mjs` | usage gauge project count 2 !== 1 |
+| `presences-mqtt-proof.mjs` | `POST /v1/account/devices` 500 |
+| `project-platform-proof.mjs` | project deletion still reports a compound-SELECT limit |
+| `retention-proof.mjs` | `retention.rs` no longer contains the documented sessions SQL (restored) |
+| `reviews-proof.mjs` | second Miniflare instance disposed mid-dispatch |
+| `runtimes-proof.mjs` | seeded function domain answers 302 instead of 404 |
+| `session-lifecycle-proof.mjs` | raw server secret used as the wire credential (fixed) |
+| `static-sites-proof.mjs` | unprovisioned branch host answers 302 instead of 404 |
+| `users-admin-proof.mjs` | raw server secret used as the session header (fixed) |
+| `vcs-proof.mjs` | failed callback leaves state claims (cleanup added after the run) |
+| `webhooks-delivery-proof.mjs` | empty legacy document data rejected (fixed after the run) |
+| `worker-delivery-proof.mjs` | third settled wake is never delivered by the local queue |
+
+The fixture-only fixes above were applied after the run and are not counted in 68.
