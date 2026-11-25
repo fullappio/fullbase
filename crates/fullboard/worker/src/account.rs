@@ -11,9 +11,9 @@ use worker::{
 };
 
 use crate::{
-    access::{self, Access, Scope},
+    access::{self, Access, Denial, Scope},
     http,
-    session::{ACTIVE_ACCOUNT, SessionUser},
+    session::{self, ACTIVE_ACCOUNT, SessionUser},
 };
 
 pub(crate) mod abuse;
@@ -42,48 +42,208 @@ pub(crate) use authenticate::oauth2_proofs::prune as prune_oauth2_proofs;
 pub use devices::prune as prune_devices;
 pub use passkeys::prune as prune_passkeys;
 
-pub fn matches_route(method: Method, path: &str) -> bool {
-    matches!(
-        (&method, path),
-        (Method::Get, "/v1/account" | "/v1/account/prefs")
-            | (Method::Delete, "/v1/account")
-            | (
-                Method::Patch,
-                "/v1/account/prefs"
-                    | "/v1/account/password"
-                    | "/v1/account/name"
-                    | "/v1/account/email"
-                    | "/v1/account/phone"
-                    | "/v1/account/status"
-            )
-    ) || authenticate::Operation::lookup(&method, path).is_some()
-        || email_tokens::Route::lookup(&method, path).is_some()
-        || phone::lookup(&method, path).is_some()
-        || devices::Route::lookup(&method, path).is_some()
-        || passkeys::Route::lookup(&method, path).is_some()
-        || authenticate::login_tokens::Route::lookup(&method, path).is_some()
-        || ldap::matches(&method, path)
-        || authenticate::native_oidc::matches(&method, path)
-        || oauth2::Callback::lookup(&method, path).is_some()
-        || oauth2::start::Start::lookup(&method, path).is_some()
-        || oauth2::complete::Return::lookup(&method, path).is_some()
-        || jwts::account_route(&method, path)
-        || mfa::Route::lookup(&method, path).is_some()
-        || sessions::matches(&method, path)
+/// One entry per account route. [`Route::lookup`] is the only route table:
+/// `matches_route` and [`respond`] both read it, so a path can neither be
+/// admitted without a handler nor handled without being admitted.
+enum Route<'a> {
+    /// A module that runs its own `access::require`, for a scope that depends on
+    /// the route and, for MFA, on the variant. None of these consume the user
+    /// the core router resolves.
+    Module(ModuleRoute<'a>),
+    /// A route the core router authenticates and dispatches with the resolved
+    /// account user.
+    User(UserRoute<'a>),
 }
 
-fn account_write(path: &str, method: &Method) -> bool {
-    *method != Method::Get
-        && matches!(
-            path,
-            "/v1/account/name"
-                | "/v1/account/email"
-                | "/v1/account/phone"
-                | "/v1/account/password"
-                | "/v1/account/prefs"
-                | "/v1/account/status"
-                | "/v1/account"
-        )
+enum ModuleRoute<'a> {
+    Authenticate(authenticate::Operation),
+    EmailToken(email_tokens::Route),
+    Phone(phone::Route),
+    Device(devices::Route<'a>),
+    Passkey(passkeys::Route<'a>),
+    LoginToken(authenticate::login_tokens::Route),
+    Ldap,
+    NativeOidc,
+    OAuth2Callback(oauth2::Callback<'a>),
+    OAuth2Start(oauth2::start::Start<'a>),
+    OAuth2Return(oauth2::complete::Return<'a>),
+}
+
+enum UserRoute<'a> {
+    Mfa(mfa::Route<'a>),
+    Jwt,
+    Sessions,
+    Read,
+    Preferences(Preferences),
+    Delete,
+    Name,
+    Email,
+    Phone,
+    Password,
+    Status,
+}
+
+#[derive(Clone, Copy)]
+enum Preferences {
+    Read,
+    Update,
+}
+
+/// The reference `impersonation` label matrix (`app/controllers/shared/api.php`,
+/// access-control steps 7-9). While a target is substituted:
+/// - a read is allowed and shows the target's data, unless the route is `deny`;
+/// - an account write is read-only, unless the route is `allow`;
+/// - `allow` writes act on the impersonator's own credential, never the target.
+#[derive(Clone, Copy, PartialEq)]
+enum Impersonation {
+    /// The target's account data: reads are allowed, writes are refused.
+    Target,
+    /// The impersonator's own JWT, MFA challenge or session.
+    OwnCredential,
+    /// The target's recovery codes stay closed even on GET.
+    Deny,
+}
+
+impl<'a> Route<'a> {
+    fn lookup(method: &Method, path: &'a str) -> Option<Self> {
+        // A CORS preflight is answered before dispatch (`cors::Cors::preflight`)
+        // and must never resolve an account route: it carries no credential.
+        if *method == Method::Options {
+            return None;
+        }
+        // Modules authenticate themselves, in the order their paths overlap.
+        if let Some(operation) = authenticate::Operation::lookup(method, path) {
+            return Some(Self::Module(ModuleRoute::Authenticate(operation)));
+        }
+        if let Some(route) = email_tokens::Route::lookup(method, path) {
+            return Some(Self::Module(ModuleRoute::EmailToken(route)));
+        }
+        if let Some(route) = phone::lookup(method, path) {
+            return Some(Self::Module(ModuleRoute::Phone(route)));
+        }
+        if let Some(route) = devices::Route::lookup(method, path) {
+            return Some(Self::Module(ModuleRoute::Device(route)));
+        }
+        if let Some(route) = passkeys::Route::lookup(method, path) {
+            return Some(Self::Module(ModuleRoute::Passkey(route)));
+        }
+        if let Some(route) = authenticate::login_tokens::Route::lookup(method, path) {
+            return Some(Self::Module(ModuleRoute::LoginToken(route)));
+        }
+        if ldap::matches(method, path) {
+            return Some(Self::Module(ModuleRoute::Ldap));
+        }
+        if authenticate::native_oidc::matches(method, path) {
+            return Some(Self::Module(ModuleRoute::NativeOidc));
+        }
+        // The OAuth2 callback carries its project in the path and is public.
+        if let Some(route) = oauth2::Callback::lookup(method, path) {
+            return Some(Self::Module(ModuleRoute::OAuth2Callback(route)));
+        }
+        if let Some(route) = oauth2::start::Start::lookup(method, path) {
+            return Some(Self::Module(ModuleRoute::OAuth2Start(route)));
+        }
+        if let Some(route) = oauth2::complete::Return::lookup(method, path) {
+            return Some(Self::Module(ModuleRoute::OAuth2Return(route)));
+        }
+
+        // Core account routes, authenticated here with `Scope::Account` except
+        // for the MFA challenge/factor routes that use `Scope::AccountMfa`.
+        if let Some(route) = mfa::Route::lookup(method, path) {
+            return Some(Self::User(UserRoute::Mfa(route)));
+        }
+        if jwts::account_route(method, path) {
+            return Some(Self::User(UserRoute::Jwt));
+        }
+        if sessions::matches(method, path) {
+            return Some(Self::User(UserRoute::Sessions));
+        }
+        match (method, path) {
+            (Method::Get, "/v1/account") => Some(Self::User(UserRoute::Read)),
+            (Method::Get, "/v1/account/prefs") => Some(Self::User(UserRoute::Preferences(Preferences::Read))),
+            (Method::Patch, "/v1/account/prefs") => Some(Self::User(UserRoute::Preferences(Preferences::Update))),
+            (Method::Patch, "/v1/account/name") => Some(Self::User(UserRoute::Name)),
+            (Method::Patch, "/v1/account/email") => Some(Self::User(UserRoute::Email)),
+            (Method::Patch, "/v1/account/phone") => Some(Self::User(UserRoute::Phone)),
+            (Method::Patch, "/v1/account/password") => Some(Self::User(UserRoute::Password)),
+            (Method::Patch, "/v1/account/status") => Some(Self::User(UserRoute::Status)),
+            (Method::Delete, "/v1/account") => Some(Self::User(UserRoute::Delete)),
+            _ => None,
+        }
+    }
+}
+
+impl<'a> ModuleRoute<'a> {
+    async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
+        match self {
+            Self::Authenticate(route) => route.respond(request, env).await,
+            Self::EmailToken(route) => route.respond(request, env).await,
+            Self::Phone(route) => route.respond(request, env).await,
+            Self::Device(route) => route.respond(request, env).await,
+            Self::Passkey(route) => route.respond(request, env).await,
+            Self::LoginToken(route) => route.respond(request, env).await,
+            Self::Ldap => ldap::respond(request, env).await,
+            Self::NativeOidc => authenticate::native_oidc::respond(request, env).await,
+            Self::OAuth2Callback(route) => route.respond(request, env).await,
+            Self::OAuth2Start(route) => route.respond(request, env).await,
+            Self::OAuth2Return(route) => route.respond(request, env).await,
+        }
+    }
+}
+
+impl UserRoute<'_> {
+    /// `GET /mfa/factors` lists the target's factors in the reference, so it
+    /// must run the same impersonation substitution as every other account read.
+    /// The challenge routes stay on `Scope::AccountMfa`: they are the
+    /// impersonator's own sign-in step, not the target's.
+    fn scope(&self) -> Scope {
+        match self {
+            Self::Mfa(mfa::Route::ListFactors) => Scope::Account,
+            Self::Mfa(route) => route.scope(),
+            _ => Scope::Account,
+        }
+    }
+
+    fn impersonation(&self, method: &Method, path: &str) -> Impersonation {
+        match self {
+            Self::Mfa(mfa::Route::ReadRecovery) => Impersonation::Deny,
+            Self::Mfa(mfa::Route::CreateChallenge | mfa::Route::ConfirmChallenge) => Impersonation::OwnCredential,
+            // `POST /v1/account/jwts` mints the impersonator's own token.
+            Self::Jwt => Impersonation::OwnCredential,
+            // Only the single-session delete is `impersonation: allow`; the bulk
+            // delete of every session is not.
+            Self::Sessions if *method == Method::Delete && path != "/v1/account/sessions" => {
+                Impersonation::OwnCredential
+            }
+            _ => Impersonation::Target,
+        }
+    }
+
+    async fn respond(self, request: &mut Request, env: &Env, user: &SessionUser, path: &str) -> Result<Response> {
+        match self {
+            Self::Mfa(route) => route.respond(request, env, user).await,
+            Self::Jwt => jwts::account_create(request, env, user, path).await,
+            Self::Sessions => sessions::respond(request, env, user, path).await,
+            Self::Read => {
+                let actor = user.impersonated_by.as_deref();
+                private_json(&account_model(serde_json::from_str::<Value>(&user.account_profile)?, actor))
+            }
+            Self::Preferences(Preferences::Read) => {
+                private_json(&serde_json::from_str::<Value>(&user.prefs)?)
+            }
+            Self::Preferences(Preferences::Update) => update_preferences(request, env, user).await,
+            Self::Delete => lifecycle::delete(request, env, user).await,
+            Self::Name => contact::rename(request, env, user).await,
+            Self::Email => contact::update(request, env, user, contact::Field::Email).await,
+            Self::Phone => contact::update(request, env, user, contact::Field::Phone).await,
+            Self::Password => password_change::update(request, env, user).await,
+            Self::Status => lifecycle::block(request, env, user).await,
+        }
+    }
+}
+
+pub fn matches_route(method: Method, path: &str) -> bool {
+    Route::lookup(&method, path).is_some()
 }
 
 fn account_model(mut value: Value, impersonator_user_id: Option<&str>) -> Value {
@@ -96,81 +256,68 @@ fn account_model(mut value: Value, impersonator_user_id: Option<&str>) -> Value 
     value
 }
 
+/// Personal account data must not be stored by a browser, proxy or CDN. The
+/// CORS pass adds `Vary: Origin` to every routed response.
+fn private_json(data: &Value) -> Result<Response> {
+    let mut response = http::json_response(data)?;
+    response.headers_mut().set("Cache-Control", "private, no-store")?;
+    Ok(response)
+}
+
 pub async fn respond(request: &mut Request, env: &Env, path: &str) -> Result<Response> {
-    if let Some(operation) = authenticate::Operation::lookup(&request.method(), path) {
-        return operation.respond(request, env).await;
+    let Some(route) = Route::lookup(&request.method(), path) else {
+        return http::route_not_found();
+    };
+    match route {
+        Route::Module(route) => route.respond(request, env).await,
+        Route::User(route) => user_respond(route, request, env, path).await,
     }
-    if let Some(operation) = email_tokens::Route::lookup(&request.method(), path) {
-        return operation.respond(request, env).await;
-    }
-    if let Some(operation) = phone::lookup(&request.method(), path) {
-        return operation.respond(request, env).await;
-    }
-    if let Some(operation) = devices::Route::lookup(&request.method(), path) {
-        return operation.respond(request, env).await;
-    }
-    if let Some(operation) = passkeys::Route::lookup(&request.method(), path) {
-        return operation.respond(request, env).await;
-    }
-    if let Some(operation) = authenticate::login_tokens::Route::lookup(&request.method(), path) {
-        return operation.respond(request, env).await;
-    }
-    if ldap::matches(&request.method(), path) {
-        return ldap::respond(request, env).await;
-    }
-    if authenticate::native_oidc::matches(&request.method(), path) {
-        return authenticate::native_oidc::respond(request, env).await;
-    }
-    if let Some(callback) = oauth2::Callback::lookup(&request.method(), path) {
-        return callback.respond(request, env).await;
-    }
-    if let Some(start) = oauth2::start::Start::lookup(&request.method(), path) {
-        return start.respond(request, env).await;
-    }
-    if let Some(callback) = oauth2::complete::Return::lookup(&request.method(), path) {
-        return callback.respond(request, env).await;
-    }
-    let mfa = mfa::Route::lookup(&request.method(), path);
-    let scope = mfa.as_ref().map_or(Scope::Account, mfa::Route::scope);
+}
+
+async fn user_respond(route: UserRoute<'_>, request: &mut Request, env: &Env, path: &str) -> Result<Response> {
+    let scope = route.scope();
     let user = match access::require(request, env, scope).await? {
-        Access::Granted { session: Some(user), .. } => user,
-        Access::Granted { session: None, .. } => {
-            return Err(worker::Error::RustError("account scope requires a session".to_owned()));
+        // The account routes are tenant-scoped: the credential must resolve in
+        // the requested project to the user it names. A mismatched project or
+        // an empty actor (an organization grant) is never a user account.
+        Access::Granted { project, session: Some(user), .. }
+            if project == user.project_id && !user.user_id.is_empty() =>
+        {
+            user
+        }
+        Access::Granted { session: Some(_), .. } | Access::Granted { session: None, .. } => {
+            // A project or organization key is a server credential, not an
+            // account session. Never turn this refusal into a 500.
+            return Denial::Scope { names: scope.names(), role: "applications" }.response();
         }
         Access::Denied(denial) => return denial.response(),
     };
-    if account_write(path, &request.method()) && user.impersonated_by.is_some() {
-        return lifecycle::read_only();
+    // `access::require` already enforces the blocked, password-reset and MFA
+    // factor state for the resolved credential, including an impersonated
+    // target. Re-check the JWT lifetime at dispatch: it may have expired while
+    // the request was being resolved.
+    if user.credential_expired(Date::now().as_millis()) {
+        return Denial::JwtInvalid.response();
     }
-    if let Some(route) = mfa {
-        return route.respond(request, env, &user).await;
+
+    if user.impersonated_by.is_some() {
+        let impersonation = route.impersonation(&request.method(), path);
+        if impersonation == Impersonation::Deny
+            || (impersonation == Impersonation::Target && request.method() != Method::Get)
+        {
+            return lifecycle::read_only();
+        }
+        if impersonation == Impersonation::OwnCredential {
+            // The target substitution replaced the actor. `impersonation: allow`
+            // routes act on the impersonator's own credential, so recover it
+            // from the session the request authenticated with.
+            let db = env.d1("PLATFORM")?;
+            if let Some(actor) = session::resolve(request, &db, &user.project_id).await? {
+                return route.respond(request, env, &actor, path).await;
+            }
+        }
     }
-    if jwts::account_route(&request.method(), path) {
-        return jwts::account_create(request, env, &user, path).await;
-    }
-    if sessions::matches(&request.method(), path) {
-        return sessions::respond(request, env, &user, path).await;
-    }
-    if path == "/v1/account" && request.method() == Method::Delete {
-        return lifecycle::delete(request, env, &user).await;
-    }
-    if request.method() == Method::Patch {
-        return match path {
-            "/v1/account/password" => password_change::update(request, env, &user).await,
-            "/v1/account/name" => contact::rename(request, env, &user).await,
-            "/v1/account/email" => contact::update(request, env, &user, contact::Field::Email).await,
-            "/v1/account/phone" => contact::update(request, env, &user, contact::Field::Phone).await,
-            "/v1/account/status" => lifecycle::block(request, env, &user).await,
-            _ => update_preferences(request, env, &user).await,
-        };
-    }
-    let actor = user.impersonated_by.as_deref();
-    let data = if path == "/v1/account/prefs" {
-        serde_json::from_str::<Value>(&user.prefs)?
-    } else {
-        account_model(serde_json::from_str::<Value>(&user.account_profile)?, actor)
-    };
-    http::json_response(&data)
+    route.respond(request, env, &user, path).await
 }
 
 pub(crate) async fn input<T: DeserializeOwned>(request: &mut Request) -> Result<std::result::Result<T, Response>> {
@@ -361,9 +508,9 @@ async fn update_preferences(request: &mut Request, env: &Env, user: &SessionUser
         .first::<String>(Some("account_profile"))
         .await?;
     let Some(profile) = profile else {
-        return access::Denial::Unauthorized.response();
+        return Denial::Unauthorized.response();
     };
-    http::json_response(&serde_json::from_str::<Value>(&profile)?)
+    private_json(&serde_json::from_str::<Value>(&profile)?)
 }
 
 fn invalid_preferences() -> Result<Response> {

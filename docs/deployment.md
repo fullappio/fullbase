@@ -350,29 +350,53 @@ batch limit.
 
 ## 10. Cron
 
-- `[triggers] crons = ["* * * * *"]` (`crates/fullboard/worker/wrangler.toml:63-64`) → `#[event(scheduled)]` in `crates/fullboard/worker/src/events.rs:34-182`.
-- One tick performs: presence/transaction/operator/list-cache pruning, event
-  publication, messaging dispatch and push-ledger pruning, MQTT pruning, schema
-  jobs, storage and build GC, target/attempt/device/passkey/OAuth2 pruning,
-  project session and ephemeral key pruning, pending MFA/account/team mail,
-  proxy hostname reconciliation, site log and execution pruning, function event
-  pruning, recurring function discovery, function job dispatch, native build
-  recovery, then the gated `platform_worker_jobs` matrix (`deletes.*`,
-  `database.transactions`, `maintenance.*`, `certificates.hostnames`,
-  `stats.resources`, `mail.backlog`).
-- Most of the matrix is interval-gated by `platform_worker_jobs`
-  (`crates/fullboard/worker/src/events.rs:130-181`, `crates/fullboard/worker/src/workers/mod.rs`), which is why the 1-minute
-  trigger is affordable.
-- The first tick after deploy runs before any interval has elapsed; it is also
-  the first thing that will fail loudly if `0119_worker_jobs.sql` is missing.
+- `[triggers] crons = ["* * * * *"]` (`crates/fullboard/worker/wrangler.toml:63-64`) → `#[event(scheduled)]` in `crates/fullboard/worker/src/events.rs` `schedule()`.
+- One tick performs **32 un-gated sweeps**: presence, transaction-operation and filtered-operator pruning, list-cache pruning, outbox publication (100 rows), **webhook delivery drain**, messaging dispatch and push-ledger pruning, MQTT pruning, schema publication, storage and build GC, messaging-target expiry, auth counters, devices, passkeys, OAuth2 flows and proofs, project sessions, ephemeral project keys, pending MFA/account/team mail, MFA pruning, proxy hostname reconciliation, site-log and function-execution pruning, function event pruning, recurring function discovery, function-job dispatch, native build recovery and migration jobs.
+- Then the interval-gated `platform_worker_jobs` matrix, **14 tasks** single-flighted by the `cron.matrix` lease:
+
+  | Task | Interval |
+  |---|---:|
+  | `schedules.run` | 1 min |
+  | `maintenance.outbox` | 1 min |
+  | `deletes.sessions` | 10 min |
+  | `deletes.file_tokens` | 10 min |
+  | `database.transactions` | 10 min |
+  | `maintenance.refresh_nonces` | 10 min |
+  | `stats.resources` | 10 min |
+  | `deletes.exports` | 1 h |
+  | `deletes.deployments` | 1 h |
+  | `deletes.canceled_uploads` | 1 h |
+  | `maintenance.delivery_plans` | 1 h |
+  | `maintenance.usage_events` | 1 h |
+  | `certificates.hostnames` | 1 h |
+  | `mail.backlog` | 24 h |
+
+  Intervals come from the `workers::run(...)` call sites in `schedule()` and
+  `crates/fullboard/worker/src/workers/mod.rs` (`MINUTE`, `HOUR`, `DAY`).
+- `cron.matrix` is a lease row in `platform_worker_jobs` (`0137_worker_cron.sql`). Only one invocation runs the matrix; the lease is renewed before each task and released at the end, and an expired lease is taken over by the next tick. A task error is logged and recorded, then the rest of the matrix continues.
+- The first tick after deploy runs every task (no interval has elapsed yet); it is also the first thing that fails loudly if `0119_worker_jobs.sql` is missing.
 
 ---
 
 ## 11. Environment variables
 
-115 distinct names are read at runtime: 92 `_APP_*` plus 23 others. Only three
-are declared (`crates/fullboard/worker/wrangler.toml:11-14`: `APP_LOCALE`, `APP_STORAGE_ANTIVIRUS`,
-`APP_STORAGE_SIGNATURE`).
+Only three variables are declared (`crates/fullboard/worker/wrangler.toml:11-14`:
+`APP_LOCALE`, `APP_STORAGE_ANTIVIRUS`, `APP_STORAGE_SIGNATURE`).
+
+Counting the surface exactly is harder than it looks, and the previous revision's
+"115 distinct names" figure was **not re-derived** by this refresh. What is
+reproducible:
+
+| Metric | Value | Command |
+|---|---:|---|
+| Distinct names passed to a literal `env.var("…")` / `env.secret("…")` | **21** | `grep -rhoE 'env\.(var\|secret)\("[A-Z0-9_]+"\)' src \| sort -u \| wc -l` |
+| Declared in `[vars]` | **3** | `wrangler.toml:11-14` |
+| Names built through the `APP_`/`_APP_` prefix helpers | remainder of the tables below | `setting(env, name)` in `src/health.rs`, `src/embeddings.rs`, `src/project/proxy.rs` |
+
+The tables below enumerate the names the code reads, grouped by domain. Treat the
+**read sites**, not the total, as the authoritative part: several rows are read
+through a helper that tries `APP_<name>` and `_APP_<name>`, so the same setting
+can appear under both spellings.
 
 Reading is tolerant: `env.var`/`env.secret` return an error for a missing
 binding and nearly every call site has a default or a feature-off path. That is
@@ -485,13 +509,20 @@ downgrades a feature. Treat the tables below as the required configuration.
 
 ### 11.7 Retention (all in seconds unless noted)
 
-| Name | Read at | Default |
-|---|---|---|
-| `_APP_MAINTENANCE_RETENTION_EVENTS` | `crates/fullboard/worker/src/workers/maintenance.rs:35` | 7 days |
-| `_APP_MAINTENANCE_RETENTION_DELIVERIES` | `crates/fullboard/worker/src/workers/maintenance.rs:80` | 7 days |
-| `_APP_MAINTENANCE_RETENTION_USAGE` | `crates/fullboard/worker/src/workers/maintenance.rs:102` | 180 days |
-| `_APP_MAINTENANCE_RETENTION_EXECUTION` | `crates/fullboard/worker/src/project/function_executions.rs:316`, `crates/fullboard/worker/src/project/site_logs.rs:246` | internal default |
-| `_APP_MAINTENANCE_RETENTION_RENDITION` | `crates/fullboard/worker/src/videos/model.rs:219` | internal default |
+| Name | Read at | Default | Range |
+|---|---|---|---|
+| `_APP_MAINTENANCE_RETENTION_EVENTS` | `crates/fullboard/worker/src/workers/maintenance.rs` `outbox()` | 7 days | clamped 1 h – 90 days |
+| `_APP_MAINTENANCE_OUTBOX_BATCH` | `crates/fullboard/worker/src/workers/maintenance.rs` `outbox()` | 5,000 rows per minute | 100 – 50,000 (values below 100 use the default) |
+| `_APP_MAINTENANCE_RETENTION_DELIVERIES` | `crates/fullboard/worker/src/workers/maintenance.rs` `delivery_plans()` | 7 days | no clamp in code |
+| `_APP_MAINTENANCE_RETENTION_USAGE` | `crates/fullboard/worker/src/workers/maintenance.rs` `usage_events()` | 180 days | no clamp in code |
+| `_APP_MAINTENANCE_RETENTION_EXECUTION` | `crates/fullboard/worker/src/project/function_executions.rs`, `crates/fullboard/worker/src/project/site_logs.rs` | internal default | internal |
+| `_APP_MAINTENANCE_RETENTION_RENDITION` | `crates/fullboard/worker/src/videos/model.rs` | internal default | internal |
+
+`platform_outbox` doubles as the realtime resume journal, which is why
+`_APP_MAINTENANCE_RETENTION_EVENTS` has a one-hour floor: a client resuming with
+an older cursor restarts from the oldest surviving row rather than losing its
+place. Rows whose `platform_function_event_payloads` entry still exists are
+skipped by the sweep.
 
 ### 11.8 VCS and integrations (all optional, feature-off when unset)
 
@@ -640,15 +671,18 @@ removing an old version makes those objects unreadable.
 | F11 | `APP_PROXY_*` variables break the `_APP_` prefix convention used by every other setting. | `crates/fullboard/worker/src/project/proxy/edge.rs:50-93` | Naming |
 | F12 | `_APP_AUTOGRAVITY_HOST` is dead: it exists only in an error message; auto-gravity returns 400. | `crates/fullboard/worker/src/storage/files/preview.rs:152-156` | Stale name |
 | F13 | `_APP_DOMAIN_ENABLED`, `_APP_REVIEWS_ENABLED`, `_APP_VCS_ENABLED`, `_APP_VCS_PROVIDERS*`, `_APP_DB_ADAPTER` are response keys, not inputs. | `crates/fullboard/worker/src/console.rs:222-232` | Stale name |
-| F14 | Local D1 is 27 migrations behind; the cron lease, schedules, recent routes and the 0131–0140 guards are not active until applied. | local `d1_migrations` = 99 rows | Ops |
-| F15 | Build artifacts predate 156 source files (bundle 20:49, sources 22:59); a deploy without rebuilding ships old code. | `crates/fullboard/worker/build/index_bg.wasm` mtime vs `crates/fullboard/worker/src/` | Ops |
-| F16 | No `.dev.vars` and no `.dev.vars` ignore rule; `.env` is tracked in git and contains dev configuration. | `crates/fullboard/worker/.gitignore:1-3`, root `.gitignore`, `git ls-files .env` | Security hygiene |
+| F14 | Local D1 is 27 migrations behind; the cron lease, schedules, recent routes and the 0131–0140 guards are not active until applied. | local `d1_migrations` = 99 rows (re-checked 2026-11-25) | Ops |
+| F15 | Build artifacts predate 201 source files (bundle 20:49, sources later); a deploy without rebuilding ships old code. | `crates/fullboard/worker/build/index_bg.wasm` mtime vs `crates/fullboard/worker/src/` | Ops |
+| F16 | No `.dev.vars` and no `.dev.vars` ignore rule; `.env` is tracked in git and contains dev configuration. | `crates/fullboard/worker/.gitignore`, root `.gitignore`, `git ls-files .env` | Security hygiene |
 | F17 | **Resolved in config** — `[observability]` enables Workers Logs and traces (10% sampling, query strings redacted); persistence requires Workers Paid and there is still no alerting or external destination. | `crates/fullboard/worker/wrangler.toml:16-32` | Ops |
 | F18 | **Configured** — `max_retries = 5` and a DLQ name; both queues must be created before deploy, and the outbox remains the authoritative recovery. | `crates/fullboard/worker/wrangler.toml:73-80` | Resilience |
 | F19 | `[[send_email]]` has no sender/destination restrictions; the dry-run prints "unrestricted". | dry-run output | Hardening |
-| F20 | Console UI is not hosted by this Worker; `apps/console` is not built. | `crates/fullboard/worker/src/console/redirects.rs:28-60` | Product gap |
-| F21 | MQTT TCP `connect` handler has no ingress configuration. | `crates/fullboard/worker/src/lib.rs:65-68`, `crates/fullboard/worker/src/mqtt/tcp.rs:19-35` | Product gap |
-| F22 | Migration numbering has 15 gaps; harmless, but a remote database must be checked for rows naming them. | `migrations/` | Ops |
+| F20 | Console UI is not hosted by this Worker; `apps/console` is not built. | `crates/fullboard/worker/src/console/redirects.rs` | Product gap |
+| F21 | MQTT TCP `connect` handler has no ingress configuration. | `crates/fullboard/worker/src/lib.rs` (`event(connect)`), `crates/fullboard/worker/src/mqtt/tcp.rs` | Product gap |
+| F22 | Migration numbering has **14** gaps (`0102`, `0115`–`0117`, `0120`–`0129`); harmless, but a remote database must be checked for rows naming them. | `migrations/` | Ops |
+| F23 | **Wired since the previous audit** — the fetch path now emits `x-request-id` and one structured `http_error` line per 5xx; [`docs/observability-code.md`](observability-code.md) still says the wiring is "not applied", which is stale. | `crates/fullboard/worker/src/lib.rs` `fetch`, `src/http.rs` `log_server_error`, `src/observability.rs` | Docs drift |
+| F24 | Webhook delivery is drained by the Cron tick; the earlier statement in [`docs/operations.md`](operations.md) §10.4 that the cron never drains is obsolete. | `crates/fullboard/worker/src/events.rs` `schedule()` → `crate::webhooks::drain` | Docs drift |
+| F25 | `provision-cloudflare.sh` has only been exercised in `--check`/`--dry-run`; no resource was created in any account. | [`docs/provisioning.md`](provisioning.md) §10 | External |
 
 ---
 
@@ -729,7 +763,12 @@ only fired manually:
 curl -s 'http://127.0.0.1:8787/__scheduled?cron=*+*+*+*+*'
 curl -s  http://127.0.0.1:8787/v1/health/version
 curl -s  http://127.0.0.1:8787/v1/health
+curl -si http://127.0.0.1:8787/v1/health | grep -i '^x-request-id:'
 ```
+
+The last line verifies the correlation header added by
+`http::with_request_id` (`crates/fullboard/worker/src/http.rs`); the same id
+appears in the `http_error` line a 5xx produces.
 
 Local D1/R2/queue/DO state lives in `crates/fullboard/worker/.wrangler/state`
 (git-ignored). The queue is simulated locally; no `wrangler queues create` is

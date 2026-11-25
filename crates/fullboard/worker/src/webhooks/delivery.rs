@@ -81,9 +81,20 @@ fn threshold(env: &Env) -> i64 {
         .unwrap_or(10)
 }
 
-fn backoff_ms(attempts: i64) -> i64 {
-    let exponent = attempts.clamp(1, 8) as u32;
-    1_000 * (1_i64 << exponent)
+/// First retry delay. The reference leaves the schedule to the queue broker;
+/// the Cron ledger owns it here, and operators can shorten it for a local
+/// campaign or a receiver that recovers quickly.
+fn backoff_base_ms(env: &Env) -> i64 {
+    env.var("_APP_WEBHOOK_RETRY_BASE_MS")
+        .ok()
+        .and_then(|value| value.to_string().trim().parse::<i64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(1_000)
+}
+
+fn backoff_ms(env: &Env, attempts: i64) -> i64 {
+    let exponent = attempts.clamp(1, 10) as u32;
+    (backoff_base_ms(env) * (1_i64 << exponent)).min(60 * 60 * 1_000)
 }
 
 fn open_secret(env: &Env, project: &str, id: &str, purpose: &str, sealed: &str) -> Result<Option<String>> {

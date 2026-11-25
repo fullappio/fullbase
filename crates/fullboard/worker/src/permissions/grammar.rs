@@ -119,11 +119,7 @@ pub struct Permission<'a> {
 impl Permission<'_> {
     /// The role the permission grants to.
     pub fn role(&self) -> Role<'_> {
-        Role {
-            name: &self.role_name,
-            identifier: &self.role_identifier,
-            dimension: &self.role_dimension,
-        }
+        Role { name: &self.role_name, identifier: &self.role_identifier, dimension: &self.role_dimension }
     }
 }
 
@@ -203,11 +199,7 @@ pub fn validate_roles(values: &[&str], limit: usize) -> Result<(), String> {
 /// `Roles::isValidRole()`: the identifier and dimension rules of one parsed role.
 pub fn validate_parts(role: Role<'_>) -> Result<(), String> {
     let Some(config) = config(role.name) else {
-        return Err(format!(
-            "Role \"{}\" is not allowed. Must be one of: {}.",
-            role.name,
-            ROLES.join(", ")
-        ));
+        return Err(format!("Role \"{}\" is not allowed. Must be one of: {}.", role.name, ROLES.join(", ")));
     };
 
     if !config.identifier_allowed && !php_empty(role.identifier) {
@@ -223,10 +215,7 @@ pub fn validate_parts(role: Role<'_>) -> Result<(), String> {
             (key(role.identifier, MAX_UID_LENGTH), key_description(MAX_UID_LENGTH))
         };
         if !valid {
-            return Err(format!(
-                "Role \"{}\" identifier value is invalid: {description}",
-                role.name
-            ));
+            return Err(format!("Role \"{}\" identifier value is invalid: {description}", role.name));
         }
     }
 
@@ -284,9 +273,7 @@ pub fn validate_permissions(values: &[&str], allowed: &[&str], limit: usize) -> 
     if limit != 0 && values.len() > limit {
         return Err(format!("You can only provide up to {limit} permissions."));
     }
-    values
-        .iter()
-        .try_for_each(|value| validate_permission(value, allowed))
+    values.iter().try_for_each(|value| validate_permission(value, allowed))
 }
 
 /// `Permission::aggregate()`: a `write` permission becomes `create`, `update` and
@@ -354,11 +341,7 @@ pub fn label(value: &str) -> bool {
 /// This is the rule messaging's subscribe-role override borrows; it is not the
 /// rule for a `label:` role.
 pub fn dns_label(value: &str) -> bool {
-    if value.is_empty()
-        || value.len() > DNS_LABEL_MAX_LENGTH
-        || value.starts_with('-')
-        || value.ends_with('-')
-    {
+    if value.is_empty() || value.len() > DNS_LABEL_MAX_LENGTH || value.starts_with('-') || value.ends_with('-') {
         return false;
     }
     let rest: Vec<u8> = value.bytes().filter(|byte| *byte != b'-').collect();
@@ -458,18 +441,9 @@ mod tests {
     fn parses_permissions_like_the_reference() {
         assert_eq!(parse_permission("read(\"any\")").unwrap().action, "read");
         assert!(parse_permission("delete(\"user:abc/verified\")").is_ok());
-        assert_eq!(
-            parse_permission("read").unwrap_err(),
-            "Invalid permission string format: \"read\"."
-        );
-        assert_eq!(
-            parse_permission("fetch(\"any\")").unwrap_err(),
-            "Invalid permission type: \"fetch\"."
-        );
-        assert_eq!(
-            parse_permission("read(\"user:a/b/c\")").unwrap_err(),
-            "Only one dimension can be provided"
-        );
+        assert_eq!(parse_permission("read").unwrap_err(), "Invalid permission string format: \"read\".");
+        assert_eq!(parse_permission("fetch(\"any\")").unwrap_err(), "Invalid permission type: \"fetch\".");
+        assert_eq!(parse_permission("read(\"user:a/b/c\")").unwrap_err(), "Only one dimension can be provided");
         assert_eq!(
             parse_permission("read(\"a(\"b\")").unwrap_err(),
             "Invalid permission string format: \"read(\"a(\"b\")\"."
@@ -506,10 +480,7 @@ mod tests {
 
     #[test]
     fn rejects_the_reference_roles_with_their_exact_messages() {
-        assert_eq!(
-            message(validate_role("*")),
-            "Wildcard role \"*\" has been replaced. Use \"any\" instead."
-        );
+        assert_eq!(message(validate_role("*")), "Wildcard role \"*\" has been replaced. Use \"any\" instead.");
         assert_eq!(
             message(validate_role("role:guest")),
             "Roles using the \"role:\" prefix have been removed. Use \"users\", \"guests\", or \"any\" instead."
@@ -524,10 +495,7 @@ mod tests {
         assert_eq!(message(validate_role("user:0")), "Role \"user\" must have an ID value.");
         assert_eq!(
             message(validate_role("user:_abc")),
-            format!(
-                "Role \"user\" identifier value is invalid: {}",
-                key_description(MAX_UID_LENGTH)
-            )
+            format!("Role \"user\" identifier value is invalid: {}", key_description(MAX_UID_LENGTH))
         );
         assert_eq!(
             message(validate_role("user:abc/admin")),
@@ -535,10 +503,7 @@ mod tests {
         );
         assert_eq!(
             message(validate_role("team:abc/a b")),
-            format!(
-                "Role \"team\" dimension value is invalid: {}",
-                key_description(MAX_DIMENSION_LENGTH)
-            )
+            format!("Role \"team\" dimension value is invalid: {}", key_description(MAX_DIMENSION_LENGTH))
         );
         assert_eq!(
             message(validate_role("label:my-label")),
@@ -546,8 +511,14 @@ mod tests {
         );
         assert_eq!(message(validate_role("label:")), "Role \"label\" must have an ID value.");
         assert_eq!(message(validate_role("member:abc/admin")), "Role \"member\" can not have a dimension value.");
-        assert_eq!(message(validate_role("a/b/c")), "Only one dimension can be provided");
-        assert_eq!(message(validate_role("a/")), "Dimension must not be empty");
+        // The allowed-name check runs before the parser, so a name outside ROLES
+        // never reaches `Role::parse`.
+        assert_eq!(
+            message(validate_role("a/b/c")),
+            "Role \"a/b/c\" is not allowed. Must be one of: any, guests, users, user, team, member, label."
+        );
+        assert_eq!(message(validate_role("user:a/b/c")), "Only one dimension can be provided");
+        assert_eq!(message(validate_role("user:a/")), "Dimension must not be empty");
     }
 
     #[test]
@@ -573,10 +544,7 @@ mod tests {
         assert!(validate_role(&team81).is_ok());
         assert_eq!(
             message(validate_role(&team82)),
-            format!(
-                "Role \"team\" dimension value is invalid: {}",
-                key_description(MAX_DIMENSION_LENGTH)
-            )
+            format!("Role \"team\" dimension value is invalid: {}", key_description(MAX_DIMENSION_LENGTH))
         );
         assert!(validate_role(&format!("user:{}", "u".repeat(MAX_UID_LENGTH))).is_ok());
         assert!(!validate_role(&format!("user:{}", "u".repeat(MAX_UID_LENGTH + 1))).is_ok());
@@ -602,7 +570,10 @@ mod tests {
             message(validate_permission("fetch(\"any\")", &PERMISSION_TYPES)),
             "Permission \"fetch(\"any\")\" is not allowed. Must be one of: create, read, update, delete, write."
         );
-        assert_eq!(message(validate_permission("read(\"user\")", &PERMISSION_TYPES)), "Role \"user\" must have an ID value.");
+        assert_eq!(
+            message(validate_permission("read(\"user\")", &PERMISSION_TYPES)),
+            "Role \"user\" must have an ID value."
+        );
         assert_eq!(
             message(validate_permission("update(\"any\")", &["create", "read"])),
             "Permission \"update(\"any\")\" is not allowed. Must be one of: create, read."
@@ -637,10 +608,7 @@ mod tests {
         );
         assert!(aggregate(&["write(\"any\")"], &["read"]).unwrap().is_empty());
         // The role is canonicalised the way `Role::toString()` prints it.
-        assert_eq!(
-            aggregate(&["read(\"user:a:b\")"], &["read"]).unwrap(),
-            ["read(\"user:a\")".to_owned()]
-        );
+        assert_eq!(aggregate(&["read(\"user:a:b\")"], &["read"]).unwrap(), ["read(\"user:a\")".to_owned()]);
         assert_eq!(
             aggregate(&["read(\"users:0/verified\")"], &["read"]).unwrap(),
             ["read(\"users/verified\")".to_owned()]

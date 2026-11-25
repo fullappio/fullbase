@@ -1102,10 +1102,12 @@ impl<'a> QueryPlan<'a> {
         }
         if attribute != "*" {
             let field = Field::parse(attribute, self.catalog)?;
-            if field.kind.spatial().is_some()
-                || field.kind.vector().is_some()
-                || matches!(field.kind, ValueKind::TextArray | ValueKind::Boolean)
-            {
+            let countable = matches!(function, "COUNT" | "COUNT_DISTINCT");
+            let extremum = matches!(function, "MIN" | "MAX");
+            if !countable && (field.kind.spatial().is_some() || field.kind.vector().is_some()) {
+                return Err(QueryError::Invalid);
+            }
+            if extremum && (field.kind.array() || matches!(field.kind, ValueKind::Boolean)) {
                 return Err(QueryError::Invalid);
             }
             if matches!(function, "SUM" | "AVG")
@@ -1223,6 +1225,47 @@ impl<'a> QueryPlan<'a> {
             "isNull" => format!("{column} IS NULL"),
             _ => format!("{column} IS NOT NULL"),
         })
+    }
+
+    fn regex_prefilter(&mut self, field: &Field, attribute: &str, pattern: &str) -> Result<String, QueryError> {
+        let column = field.sql().to_owned();
+        let guard = if matches!(field.kind, ValueKind::Dynamic) {
+            let path = document_path(attribute)?;
+            Some(format!("json_type(response, '{path}')='text'"))
+        } else {
+            None
+        };
+        let Some((anchored, literal)) = pattern::literal_run(pattern) else {
+            return Ok(guard.unwrap_or_else(|| format!("{column} IS NOT NULL")));
+        };
+        let length = i64::try_from(literal.chars().count()).map_err(|_| QueryError::Invalid)?;
+        let parameter = self.bind_values(&[Value::String(literal)])?;
+        let coarse = if anchored {
+            format!("substr({column}, 1, {length}) = json_extract(?{parameter}, '$[0]')")
+        } else {
+            format!("instr({column}, json_extract(?{parameter}, '$[0]')) > 0")
+        };
+        Ok(match guard {
+            Some(guard) => format!("({guard} AND {coarse})"),
+            None => coarse,
+        })
+    }
+
+    /// Whether a record matches every `regex` filter of this plan. A pattern
+    /// only matches a string value, as PostgreSQL's `~` yields NULL for any
+    /// other type and drops the row.
+    pub fn matches(&self, document: &Map<String, Value>) -> bool {
+        self.regex.iter().all(|filter| {
+            document_value(document, &filter.attribute)
+                .and_then(Value::as_str)
+                .is_some_and(|value| filter.pattern.is_match(value))
+        })
+    }
+
+    /// Whether the read must evaluate patterns in the Worker after the SQL
+    /// predicates. Shaped reads cannot: SQL already aggregated the candidates.
+    pub fn post_filtered(&self) -> bool {
+        !self.regex.is_empty()
     }
 
     pub fn project(&self, record: &mut serde_json::Map<String, Value>) {
@@ -1369,7 +1412,13 @@ impl<'a> QueryPlan<'a> {
         } else {
             None
         };
-        if matches!(field.kind, ValueKind::TextArray) {
+        if matches!(query.method.as_str(), "isNull" | "isNotNull") {
+            if quantity != 0 {
+                return Err(QueryError::Invalid);
+            }
+            return Ok(format!("{column} IS {}NULL", if query.method == "isNull" { "" } else { "NOT " }));
+        }
+        if field.kind.array() {
             if quantity == 0 {
                 return Err(QueryError::Invalid);
             }
@@ -1379,10 +1428,10 @@ impl<'a> QueryPlan<'a> {
             );
             return match query.method.as_str() {
                 "contains" | "containsAny" => Ok(format!("EXISTS ({matched})")),
-                "notContains" => Ok(format!("NOT EXISTS ({matched})")),
+                "notContains" => Ok(format!("({column} IS NOT NULL AND NOT EXISTS ({matched}))")),
                 "containsAll" => Ok(format!(
-                    "NOT EXISTS (SELECT 1 FROM json_each(?{parameter}) wanted WHERE NOT EXISTS (
-                        SELECT 1 FROM json_each({column}) label WHERE label.value = wanted.value))"
+                    "({column} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM json_each(?{parameter}) wanted WHERE NOT EXISTS (
+                        SELECT 1 FROM json_each({column}) label WHERE label.value = wanted.value)))"
                 )),
                 _ => Err(QueryError::Invalid),
             };
@@ -1392,7 +1441,9 @@ impl<'a> QueryPlan<'a> {
             "endsWith" | "notEndsWith" => Some(format!(
                 "length({column}) >= length(needle.value) AND substr({column}, length({column}) - length(needle.value) + 1) = needle.value",
             )),
-            "contains" | "notContains" => Some(format!("instr({column}, needle.value) > 0")),
+            "contains" | "containsAny" | "notContains" | "containsAll" => {
+                Some(format!("instr({column}, needle.value) > 0"))
+            }
             _ => None,
         };
         if let Some(predicate) = text_predicate {
@@ -1403,10 +1454,20 @@ impl<'a> QueryPlan<'a> {
                 return Err(QueryError::Invalid);
             }
             let index = self.bind_values(&query.values)?;
-            let negation = if query.method.starts_with("not") { "NOT " } else { "" };
-            let predicate = format!(
-                "({column} IS NOT NULL AND {negation}EXISTS (SELECT 1 FROM json_each(?{index}) AS needle WHERE {predicate}))"
-            );
+            // `contains`/`containsAny` match any value, `containsAll` every
+            // value, `notContains` none of them — the reference's OR, AND and
+            // negated OR of LIKE patterns.
+            let predicate = match query.method.as_str() {
+                "containsAll" => format!(
+                    "({column} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM json_each(?{index}) AS needle WHERE NOT ({predicate})))"
+                ),
+                method if method.starts_with("not") => format!(
+                    "({column} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM json_each(?{index}) AS needle WHERE {predicate}))"
+                ),
+                _ => format!(
+                    "({column} IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(?{index}) AS needle WHERE {predicate}))"
+                ),
+            };
             return Ok(if let Some(kind) = dynamic_type {
                 format!("({kind}='text' AND {predicate})")
             } else {
@@ -1700,6 +1761,16 @@ impl<'a> QueryPlan<'a> {
             ),
         })
     }
+}
+
+/// The value at a dotted document path, as `document_path()` spells it.
+fn document_value<'a>(document: &'a Map<String, Value>, path: &str) -> Option<&'a Value> {
+    let mut segments = path.split('.');
+    let mut value = document.get(segments.next()?)?;
+    for segment in segments {
+        value = value.as_object()?.get(segment)?;
+    }
+    Some(value)
 }
 
 fn valid_alias(alias: &str) -> bool {

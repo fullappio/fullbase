@@ -51,6 +51,7 @@ SELECT project_id, field,
        strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'),
        strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
   FROM platform_project_plaintext_secrets
+ WHERE true
 ON CONFLICT (project_id, field) DO NOTHING;
 
 -- Keep the inventory current for a worker that still writes the clear slot, and

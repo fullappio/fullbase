@@ -181,16 +181,20 @@ pub(crate) async fn delivery(env: &Env) -> Result<usize> {
     total
         .add(env, "retention.webhook_pending", prune(&db, SQL_WEBHOOK_PENDING, &webhook_pending_args))
         .await;
-    let message_args = [D1Type::Text(&messages_cutoff), D1Type::Integer(BATCH)];
+    let message_args = [D1Type::Text(messages_cutoff.as_str()), D1Type::Integer(BATCH)];
     total.add(env, "retention.messages", prune(&db, SQL_MESSAGES, &message_args)).await;
     let vcs_args = [D1Type::Real(vcs_cutoff), D1Type::Integer(BATCH)];
     total.add(env, "retention.vcs_jobs", prune(&db, SQL_VCS_JOBS, &vcs_args)).await;
     let transfer_args = [D1Type::Real(transfers_cutoff), D1Type::Integer(BATCH)];
     total.add(env, "retention.transfers", prune(&db, SQL_TRANSFERS, &transfer_args)).await;
-    let migration_args = [D1Type::Text(&migrations_cutoff), D1Type::Real(now as f64), D1Type::Integer(BATCH)];
+    let migration_args =
+        [D1Type::Text(migrations_cutoff.as_str()), D1Type::Real(now as f64), D1Type::Integer(BATCH)];
     total.add(env, "retention.migrations", prune(&db, SQL_MIGRATIONS, &migration_args)).await;
-    let notification_args =
-        [D1Type::Text(&notifications_cutoff), D1Type::Text(&dangling_cutoff), D1Type::Integer(BATCH)];
+    let notification_args = [
+        D1Type::Text(notifications_cutoff.as_str()),
+        D1Type::Text(dangling_cutoff.as_str()),
+        D1Type::Integer(BATCH),
+    ];
     total.add(env, "retention.notifications", prune(&db, SQL_NOTIFICATIONS, &notification_args)).await;
     let invite_args = [D1Type::Real(invite_cutoff), D1Type::Integer(BATCH)];
     total.add(env, "retention.invite_mail", prune(&db, SQL_INVITE_SANITIZE, &invite_args)).await;
@@ -533,14 +537,22 @@ async fn avatars(db: &D1Database, bucket: &Bucket) -> Result<usize> {
 fn parse_avatar(key: &str) -> Option<Avatar<'_>> {
     let parts = key.split('/').collect::<Vec<_>>();
     match parts.as_slice() {
-        ["_photos", owner, photo] => Some(Avatar { project: None, team: false, owner, photo }),
-        ["_photos_teams", owner, photo] => Some(Avatar { project: None, team: true, owner, photo }),
-        [project, "avatars", "users", owner, photo] => {
-            Some(Avatar { project: Some(project), team: false, owner, photo })
+        ["_photos", owner, photo] => Some(Avatar { project: None, team: false, owner: *owner, photo: *photo }),
+        ["_photos_teams", owner, photo] => {
+            Some(Avatar { project: None, team: true, owner: *owner, photo: *photo })
         }
-        [project, "avatars", "teams", owner, photo] => {
-            Some(Avatar { project: Some(project), team: true, owner, photo })
-        }
+        [project, "avatars", "users", owner, photo] => Some(Avatar {
+            project: Some(*project),
+            team: false,
+            owner: *owner,
+            photo: *photo,
+        }),
+        [project, "avatars", "teams", owner, photo] => Some(Avatar {
+            project: Some(*project),
+            team: true,
+            owner: *owner,
+            photo: *photo,
+        }),
         _ => None,
     }
 }
@@ -642,7 +654,7 @@ async fn write_cursor(db: &D1Database, name: &str, read: &Cursor, next: &str) ->
         )
         .bind_refs([
             D1Type::Text(name),
-            D1Type::Text(&read.value),
+            D1Type::Text(read.value.as_str()),
             D1Type::Text(next),
             D1Type::Real(read.revision as f64),
         ]

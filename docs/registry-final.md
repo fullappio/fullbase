@@ -1,7 +1,7 @@
 # Registre final des contrats
 
-Instantané du 24 novembre 2026 à 23:15 UTC, arbre de travail
-`work/migration-rust-cloudflare` (HEAD `a53272a8f3`). Le registre est produit par le
+Instantané du 25 novembre 2026 à 00:08 UTC, arbre de travail
+`work/migration-rust-cloudflare` (HEAD `f898f6fc8b`). Le registre est produit par le
 binaire construit hors cible ; aucune exécution A/B n'est revendiquée.
 `implemented_unverified` signifie qu'un gestionnaire et une preuve locale existent, pas
 que la parité avec la référence PHP est mesurée.
@@ -9,37 +9,53 @@ que la parité avec la référence PHP est mesurée.
 ## Commande exacte
 
 ```sh
-CARGO_TARGET_DIR=/tmp/opencode/migration-target \
+CARGO_TARGET_DIR=/tmp/opencode/registry-target \
   cargo +1.99.1 build -p fullboard-migration --offline
 
-/tmp/opencode/migration-target/debug/fullboard-migration contracts \
-  > /tmp/opencode/contracts-final.jsonl
+/tmp/opencode/registry-target/debug/fullboard-migration contracts \
+  > /tmp/opencode/contracts-current.jsonl
 ```
 
-Le fichier compte **1 510 contrats** :
+Le fichier compte **1 510 contrats**. Les règles `port_target` / `port_state` ont été
+étendues pour les modules dont le gestionnaire et la preuve locale existent désormais
+(voir [Bascule](#bascule-vers-implemented_unverified)).
 
-| État | Nombre | Part |
-|---|---:|---:|
-| `implemented_unverified` | 504 | 33,4 % |
-| `partially_implemented` | 336 | 22,3 % |
-| `requires_review` | 570 | 37,7 % |
-| `discovered` | 91 | 6,0 % |
-| `requires_resolution` | 8 | 0,5 % |
-| `blocked` | 1 | 0,1 % |
+## États : avant / après
 
-## Par module
+| État | Avant | Après | Delta | Part après |
+|---|---:|---:|---:|---:|
+| `implemented_unverified` | 504 | 550 | +46 | 36,4 % |
+| `partially_implemented` | 336 | 343 | +7 | 22,7 % |
+| `requires_review` | 570 | 570 | 0 | 37,7 % |
+| `discovered` | 91 | 38 | −53 | 2,5 % |
+| `requires_resolution` | 8 | 8 | 0 | 0,5 % |
+| `blocked` | 1 | 1 | 0 | 0,1 % |
+| **Total** | **1 510** | **1 510** | **0** | **100 %** |
+
+## Delta par module
+
+| Module | `implemented_unverified` | `partially_implemented` | `discovered` | Motif |
+|---|---:|---:|---:|---|
+| `Project` | +21 | +8 | −29 | profils vidéo, modèles e-mail et numéros factices prouvés ; tests SMTP/LDAP en 501 |
+| `Organization` | +11 | 0 | −11 | clés et transferts d'organisation prouvés |
+| `Projects` | +9 | 0 | −9 | équipe, numéros factices, suppressions de modèle, schedules et stages prouvés |
+| `Tokens` | +5 | −5 | 0 | preuve dédiée des jetons de fichiers |
+| `Functions` | 0 | +2 | −2 | déploiements template/VCS suivis, archives distantes non prises en charge |
+| `Sites` | 0 | +2 | −2 | déploiements template/VCS suivis, archives distantes non prises en charge |
+
+## Par module (après)
 
 | Module | Total | impl. | part. | review | disc. | res. | bloqué |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `apps/console` | 512 | 0 | 0 | 512 | 0 | 0 | 0 |
 | `Databases` | 207 | 10 | 174 | 0 | 23 | 0 | 0 |
-| `Project` | 188 | 158 | 0 | 0 | 29 | 1 | 0 |
+| `Project` | 188 | 179 | 8 | 0 | 0 | 1 | 0 |
 | `Account` | 79 | 66 | 5 | 0 | 8 | 0 | 0 |
 | `Messaging` | 52 | 52 | 0 | 0 | 0 | 0 | 0 |
 | `bin/*` | 49 | 0 | 0 | 49 | 0 | 0 | 0 |
 | `Users` | 47 | 47 | 0 | 0 | 0 | 0 | 0 |
-| `Functions` | 34 | 26 | 3 | 0 | 5 | 0 | 0 |
-| `Sites` | 27 | 22 | 1 | 0 | 4 | 0 | 0 |
+| `Functions` | 34 | 26 | 5 | 0 | 3 | 0 | 0 |
+| `Sites` | 27 | 22 | 3 | 0 | 2 | 0 | 0 |
 | `VCS` | 26 | 24 | 0 | 0 | 0 | 2 | 0 |
 | `Videos` | 25 | 0 | 25 | 0 | 0 | 0 | 0 |
 | `Reviews` | 23 | 0 | 23 | 0 | 0 | 0 | 0 |
@@ -47,12 +63,12 @@ Le fichier compte **1 510 contrats** :
 | `Avatars` | 17 | 0 | 17 | 0 | 0 | 0 | 0 |
 | `Migrations` | 17 | 0 | 17 | 0 | 0 | 0 | 0 |
 | `Console` | 16 | 0 | 13 | 0 | 1 | 2 | 0 |
-| `Organization` | 16 | 0 | 5 | 0 | 11 | 0 | 0 |
+| `Organization` | 16 | 11 | 5 | 0 | 0 | 0 | 0 |
 | `Health` | 15 | 14 | 0 | 0 | 0 | 0 | 1 |
 | `Storage` | 14 | 1 | 13 | 0 | 0 | 0 | 0 |
-| `Projects` | 13 | 1 | 3 | 0 | 9 | 0 | 0 |
-| `Teams` | 13 | 13 | 0 | 0 | 0 | 0 | 0 |
 | `app/controllers` | 13 | 0 | 12 | 0 | 0 | 1 | 0 |
+| `Projects` | 13 | 10 | 3 | 0 | 0 | 0 | 0 |
+| `Teams` | 13 | 13 | 0 | 0 | 0 | 0 | 0 |
 | `Proxy` | 12 | 12 | 0 | 0 | 0 | 0 | 0 |
 | `Webhooks` | 12 | 12 | 0 | 0 | 0 | 0 | 0 |
 | `Alerts` | 8 | 8 | 0 | 0 | 0 | 0 | 0 |
@@ -61,48 +77,59 @@ Le fichier compte **1 510 contrats** :
 | `src/Appwrite/Realtime` | 7 | 5 | 1 | 0 | 1 | 0 | 0 |
 | `Advisor` | 5 | 0 | 5 | 0 | 0 | 0 | 0 |
 | `Presences` | 5 | 0 | 5 | 0 | 0 | 0 | 0 |
-| `Tokens` | 5 | 0 | 5 | 0 | 0 | 0 | 0 |
-| `GraphQL` | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
-| `Notifications` | 3 | 3 | 0 | 0 | 0 | 0 | 0 |
+| `Tokens` | 5 | 5 | 0 | 0 | 0 | 0 | 0 |
 | `app` (autres) | 3 | 1 | 2 | 0 | 0 | 0 | 0 |
 | `src/Appwrite/Mqtt` | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
+| `GraphQL` | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
+| `Notifications` | 3 | 3 | 0 | 0 | 0 | 0 | 0 |
+| `docker-compose` | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
 | `S3` | 2 | 0 | 0 | 0 | 0 | 2 | 0 |
 | `Usage` | 2 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `docker-compose` | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
 | `src/Appwrite/Platform` (tâches/workers) | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 
 ## Bascule vers `implemented_unverified`
 
-Les gestionnaires et preuves suivants ont motivé les bascules : `webhooks-proof.mjs`
-(26 scénarios), `notifications-usage-proof.mjs` (22), `alerts-proof.mjs` (22),
-`vcs-proof.mjs` (30), `mock-routes-proof.mjs` (15), `health-proof.mjs` (18),
-`account-flow-proof.mjs` (20), `users-admin-proof.mjs` (gestion serveur, MFA, passkeys),
-`teams-lifecycle-proof.mjs` (13), `project-platform-proof.mjs`, `project-oauth2-proof.sql`,
-`realtime-edges-proof.mjs`, `compute-execution-proof.mjs` et `runtimes-proof.mjs`. Les
-routes `Users` MFA/passkeys, les sondes `Health` et `Project/Delete` ont reçu leur cible de
-port pour sortir de `discovered`. Les preuves Storage et Messaging justifient au contraire
-le maintien partiel de `Storage` et du contrat worker de dispatch.
+Les bascules reposent sur des preuves locales et le gestionnaire correspondant :
 
-## `partially_implemented` restants (336)
+- `project-platform-proof.mjs` : répertoire et clés d'organisation, transferts de projet,
+  changement d'équipe, numéros factices, stages, schedules, modèles e-mail, profils vidéo,
+  SMTP et LDAP. Les scénarios `organization-keys.json` (9) et
+  `organization-transfers.json` (18) doublent les routes d'organisation dans le manifeste
+  de parité ; `catalog-projects.json` couvre le répertoire.
+- `compute-execution-proof.mjs` : déploiements `deployments/template` et
+  `deployments/vcs` pour les quatre fournisseurs archivés. La cible reste partielle pour
+  ces deux contrats car `project/compute/remote.rs` documente encore les archives Entire
+  et Origin non prises en charge et les reconstructions Git en 501.
+- `storage-tokens-proof.md` / `storage-file-tokens.json` (10 scénarios) : création,
+  lecture, liste, mise à jour, révocation et usage des jetons de fichiers. Les routes
+  Tokens n'ont plus de 501 et passent de `partially_implemented` à
+  `implemented_unverified`.
+- Les tests de transport SMTP et LDAP répondent toujours 501
+  (`general_service_unsupported`) : `Project` gagne 8 contrats partiels, pas des
+  contrats implémentés.
+- Les profils vidéo (`Project/Http/Project/Videos/Profiles`) sont prouvés et distincts du
+  transcodeur `Videos`, qui reste partiel.
+
+## `partially_implemented` restants (343)
 
 | Partiel | Nombre | Limite |
 |---|---:|---|
-| `Databases` | 174 | marqueurs existants des actions listes/records/schéma, non modifiés ici |
+| `Databases` | 174 | marqueurs des actions listes/records/schéma, non modifiés ici |
 | `Videos` | 25 | aucun transcodeur, redimensionnement/format de miniature en 501, méthodes de requête non portées |
-| `Reviews` + `Advisor` | 28 | aucun moteur d'analyse, jetons de dépôt en 501 (`reviews-proof.md`) |
+| `Reviews` + `Advisor` | 28 | aucun moteur d'analyse, jetons de dépôt et rapports en 501 |
 | `Avatars` | 17 | captures d'écran/HEIC en 501, service navigateur absent |
 | `Migrations` | 17 | fournisseurs externes en 501 (`migrations-api-proof.mjs`) |
-| `Storage` | 13 | `zstd` et antivirus en 501 (`storage-compression`/`storage-encryption`) |
+| `Storage` | 13 | `zstd` et antivirus en 501 (`storage-compression`) |
 | `Console` | 13 | surfaces Cloud-only hors référence |
+| `Project` | 8 | tests de transport SMTP et LDAP en 501 |
 | `Account` | 5 | rafraîchissement OAuth2 à adresse personnalisée et lectures de profil restantes |
-| `Organization` | 5 | adaptateur directory conservateur (clés/transferts découverts) |
+| `Organization` | 5 | adaptateur directory conservateur |
 | `Presences` | 5 | limites de présence suivies séparément |
-| `Tokens` | 5 | pas de preuve de route dédiée |
-| `Functions` | 3 | duplication/builds VCS et template en 501 |
+| `Functions` | 5 | duplication/reconstruction Git en 501 et archives VCS Entire/Origin non prises en charge |
 | `Projects` | 3 | directory non prouvé dans son ensemble |
 | `GraphQL` | 3 | champs REST manquants |
 | `src/Appwrite/Mqtt` | 3 | limites MQTT |
-| `Sites` | 1 | duplication/build VCS en 501 |
+| `Sites` | 3 | duplication en 501 et archives VCS Entire/Origin non prises en charge |
 | `app/controllers` + `app` | 14 | CORS/origine, aperçu, runtimes, `app/mqtt.php` |
 | `src/Appwrite/Platform` (worker) | 1 | dispatch Messaging, livraison réseau absente (B16) |
 | `src/Appwrite/Realtime` | 1 | message `presence` |
@@ -116,19 +143,16 @@ le maintien partiel de `Storage` et du contrat worker de dispatch.
 | `app/config` | 7 | catalogues statiques, couverts par `config-coverage-proof.mjs`, pas par route |
 | `docker-compose` | 2 | fichiers de déploiement de la référence |
 
-## `discovered` (91)
+## `discovered` (38)
 
 | Zone | Nombre | Raison |
 |---|---:|---|
-| `Project` | 29 | 10 profils vidéo, 6 templates e-mail, 5 mock phones, 8 LDAP/SMTP |
 | `Databases` | 23 | écritures spatiales/relation, index DocumentsDB/VectorsDB, embeddings sans cible de port |
-| `Organization` | 11 | 6 routes de clés, 5 routes de transferts |
-| `Projects` | 9 | mock numbers, équipe, 2 suppressions de template, 3 schedules, 2 stages |
 | `Account` | 8 | LDAP (stub 501) et 7 routes téléphone sans livraison OTP |
-| `Functions` | 5 | 2 templates, déploiements template/VCS, `jobs/event` no-op |
-| `Sites` | 4 | 2 templates, déploiements template/VCS |
+| `Functions` | 3 | 2 templates, `jobs/event` no-op |
+| `Sites` | 2 | 2 templates |
 | `Console` | 1 | template e-mail |
-| `src/Appwrite/Realtime` | 1 | `console.tail.<projectId>` non implémenté |
+| `src/Appwrite/Realtime` | 1 | `console.tail.<projectId>` : le gestionnaire `realtime/tail.rs` existe, mais `realtime-edges-proof.mjs` affirme encore le refus ; à reclasser après mise à jour de la preuve |
 
 ## `requires_resolution` (8)
 

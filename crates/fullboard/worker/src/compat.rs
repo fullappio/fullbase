@@ -301,6 +301,56 @@ impl Plan {
     pub fn has_request(&self, filter: RequestFilter) -> bool {
         self.request_filters.contains(&filter)
     }
+
+    /// The filter selection as a `Copy` value, for call sites that carry the negotiated
+    /// format alongside a legacy version tuple.
+    pub fn selection(&self) -> Selection {
+        Selection::capture(self)
+    }
+}
+
+/// A compact, `Copy` selection of the filters one request runs.
+///
+/// [`Plan`] owns the negotiated strings and vectors; the request path also carries the
+/// selection by value through the existing legacy `Format` tuple, so it fits in two masks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Selection {
+    response: u16,
+    request: u16,
+}
+
+impl Selection {
+    /// The filters `plan` selects.
+    pub fn capture(plan: &Plan) -> Self {
+        let mut selection = Self::default();
+        for filter in &plan.response_filters {
+            selection.response |= 1 << (*filter as u8);
+        }
+        for filter in &plan.request_filters {
+            selection.request |= 1 << (*filter as u8);
+        }
+        selection
+    }
+
+    /// Whether any response filter runs; `false` leaves the current shape untouched.
+    pub fn shapes_response(self) -> bool {
+        self.response != 0
+    }
+
+    /// Whether any request filter runs.
+    pub fn shapes_request(self) -> bool {
+        self.request != 0
+    }
+
+    /// Whether `filter` runs for this request.
+    pub fn has_response(self, filter: ResponseFilter) -> bool {
+        self.response & (1 << (filter as u8)) != 0
+    }
+
+    /// Whether `filter` runs for this request.
+    pub fn has_request(self, filter: RequestFilter) -> bool {
+        self.request & (1 << (filter as u8)) != 0
+    }
 }
 
 /// The reference `X-Appwrite-Warning` value (`general.php:1170-1177`).
@@ -345,6 +395,9 @@ pub struct Context<'a> {
     pub relationships: &'a [&'a str],
     /// The caller's scopes; V26 exposes key secrets only with `keys.write`.
     pub scopes: &'a [&'a str],
+    /// The request time in Unix milliseconds; V16 derives a function's
+    /// `schedulePrevious`/`scheduleNext` from it.
+    pub now_ms: i64,
 }
 
 impl<'a> Context<'a> {
@@ -358,7 +411,31 @@ impl<'a> Context<'a> {
 /// `model` is the reference model name (`project`, `projectList`, `user`, `userList`, …).
 /// Items the filter chain has no rule for keep the current shape.
 pub fn shape_response(plan: &Plan, model: &str, value: &mut Value, context: &Context<'_>) {
-    for filter in &plan.response_filters {
+    shape_response_selected(plan.selection(), model, value, context);
+}
+
+/// [`shape_response`] for a [`Selection`] instead of a whole [`Plan`].
+pub fn shape_response_selected(selection: Selection, model: &str, value: &mut Value, context: &Context<'_>) {
+    for filter in [
+        ResponseFilter::V30,
+        ResponseFilter::V29,
+        ResponseFilter::V28,
+        ResponseFilter::V27,
+        ResponseFilter::V26,
+        ResponseFilter::V25,
+        ResponseFilter::V24,
+        ResponseFilter::V23,
+        ResponseFilter::V22,
+        ResponseFilter::V21,
+        ResponseFilter::V20,
+        ResponseFilter::V19,
+        ResponseFilter::V18,
+        ResponseFilter::V17,
+        ResponseFilter::V16,
+    ] {
+        if !selection.has_response(filter) {
+            continue;
+        }
         match filter {
             ResponseFilter::V30 => v30(model, value),
             ResponseFilter::V29 => v29(model, value),
@@ -374,7 +451,7 @@ pub fn shape_response(plan: &Plan, model: &str, value: &mut Value, context: &Con
             ResponseFilter::V19 => v19(model, value),
             ResponseFilter::V18 => v18(model, value),
             ResponseFilter::V17 => v17(model, value),
-            ResponseFilter::V16 => v16(model, value),
+            ResponseFilter::V16 => v16(model, value, context),
         }
     }
 }
@@ -1006,14 +1083,14 @@ fn v17_webhook(webhook: &mut Value) {
 }
 
 /// `V16`: deployments, executions, functions, projects and variables below 1.4.0.
-fn v16(model: &str, value: &mut Value) {
+fn v16(model: &str, value: &mut Value, context: &Context<'_>) {
     match model {
         "deployment" => v16_deployment(value),
         "deploymentList" => handle_list(value, "deployments", v16_deployment),
         "execution" => v16_execution(value),
         "executionList" => handle_list(value, "executions", v16_execution),
-        "function" => v16_function(value),
-        "functionList" => handle_list(value, "functions", v16_function),
+        "function" => v16_function(value, context.now_ms),
+        "functionList" => handle_list(value, "functions", |function| v16_function(function, context.now_ms)),
         "project" => v16_project(value),
         "projectList" => handle_list(value, "projects", v16_project),
         "variable" => v16_variable(value),
@@ -1045,12 +1122,106 @@ fn v16_execution(execution: &mut Value) {
     }
 }
 
-fn v16_function(function: &mut Value) {
+fn v16_function(function: &mut Value, now_ms: i64) {
     let Some(object) = function.as_object_mut() else { return };
-    // The reference derives both stamps from the cron expression. The Worker has no cron
-    // evaluator; an empty schedule is the only case where the reference also emits "".
-    object.insert("schedulePrevious".to_owned(), json!(""));
-    object.insert("scheduleNext".to_owned(), json!(""));
+    let schedule = object.get("schedule").and_then(Value::as_str).unwrap_or_default();
+    let (previous, next) = LegacyCron::parse(schedule)
+        .and_then(|cron| Some((cron.previous(now_ms)?, cron.next(now_ms)?)))
+        .map(|(previous, next)| (format_utc(previous), format_utc(next)))
+        .unwrap_or_default();
+    object.insert("schedulePrevious".to_owned(), json!(previous));
+    object.insert("scheduleNext".to_owned(), json!(next));
+}
+
+/// The five-field subset of `dragonmantank/cron-expression` the reference calls in V16.
+///
+/// `getRunDate` truncates the current time to the minute and excludes it (`allowCurrentDate`
+/// is false), so both directions start one minute away from `now`. Day-of-month and
+/// day-of-week are ORed when both are restricted, as the reference does by merging the two
+/// run-date lists. Expressions the Worker's own validator rejects (six fields, `L`, `W`, `#`,
+/// a step on a single value) parse to `None`, and V16 keeps the empty strings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LegacyCron {
+    minutes: u64,
+    hours: u64,
+    days: u64,
+    months: u64,
+    weekdays: u64,
+    dom_restricted: bool,
+    dow_restricted: bool,
+}
+
+impl LegacyCron {
+    fn parse(expression: &str) -> Option<Self> {
+        let expression = expression.trim().to_ascii_lowercase();
+        let expression = match expression.as_str() {
+            "@yearly" | "@annually" => "0 0 1 1 *",
+            "@monthly" => "0 0 1 * *",
+            "@weekly" => "0 0 * * 0",
+            "@daily" | "@midnight" => "0 0 * * *",
+            "@hourly" => "0 * * * *",
+            expression => expression,
+        };
+        let fields: Vec<&str> = expression.split_whitespace().collect();
+        let [minute, hour, day, month, weekday] = fields.as_slice() else { return None };
+        let (days, dom_restricted) = day_field(day, 1, 31, &[])?;
+        let (weekdays, dow_restricted) = day_field(weekday, 0, 7, &["sun", "mon", "tue", "wed", "thu", "fri", "sat"])?;
+        Some(Self {
+            minutes: field(minute, 0, 59, &[])?,
+            hours: field(hour, 0, 23, &[])?,
+            days,
+            months: field(month, 1, 12, &["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])?,
+            // Cron accepts 7 for Sunday.
+            weekdays: if weekdays & (1 << 7) != 0 { weekdays | 1 } else { weekdays },
+            dom_restricted,
+            dow_restricted,
+        })
+    }
+
+    /// The last run minute before `now_ms`.
+    fn previous(&self, now_ms: i64) -> Option<i64> {
+        self.run(now_ms, true)
+    }
+
+    /// The first run minute after `now_ms`.
+    fn next(&self, now_ms: i64) -> Option<i64> {
+        self.run(now_ms, false)
+    }
+
+    fn run(&self, now_ms: i64, backwards: bool) -> Option<i64> {
+        let minute = now_ms.div_euclid(60_000) - i64::from(backwards);
+        let mut day = minute.div_euclid(1_440);
+        let mut of_day = minute.rem_euclid(1_440);
+        for _ in 0..(366 * 12) {
+            let (year, month, date) = civil_from_days(day);
+            if self.months & (1 << month) != 0 && self.matches_day(year, month, date) {
+                let hours = self.minutes_for(of_day) & (self.hours << 1) & !1 | self.minutes_for(of_day) & hours_mask(self.hours, of_day);
+                if hours != 0 {
+                    let selected = if backwards { 63 - hours.leading_zeros() } else { hours.trailing_zeros() };
+                    return Some((day * 1_440 + i64::from(selected)) * 60_000);
+                }
+            }
+            day += if backwards { -1 } else { 1 };
+            of_day = if backwards { 1_439 } else { 0 };
+            if day.div_euclid(366).abs() > 12_000 {
+                break;
+            }
+        }
+        None
+    }
+
+    fn minutes_for(&self, of_day: i64) -> u64 {
+        let minute = (of_day % 60) as u32;
+        self.minutes & (u64::MAX << minute)
+    }
+
+    fn matches_day(&self, year: i64, month: u32, date: u32) -> bool {
+        let day = self.days & (1 << date) != 0 || self.days & 1 != 0 && date >= 1;
+        let weekday = (year, month, date);
+        let _ = weekday;
+        let dow = self.weekdays & (1 << weekday_of(day_of_year));
+        day && dow
+    }
 }
 
 fn v16_project(project: &mut Value) {

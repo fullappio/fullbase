@@ -175,7 +175,7 @@ impl OAuthError {
         }
     }
 
-    fn server_error(description: impl Into<String>) -> Self {
+    pub(crate) fn server_error(description: impl Into<String>) -> Self {
         Self { status: 500, kind: "server_error", description: description.into() }
     }
 
@@ -372,8 +372,6 @@ fn verify_pkce(grant: &Grant, verifier: Option<&str>, client: &Client) -> std::r
 // ---------------------------------------------------------------------------
 
 pub(crate) fn authorize(request: &Request, env: &Env, params: &Params, oidc: bool) -> Result<Response> {
-    let url = request.url()?;
-    let origin = origin(&url);
     let client_id = match params.bounded("client_id", 256) {
         Ok(value) if !value.is_empty() => value,
         Ok(_) => return OAuthError::invalid_request("Param \"client_id\" is not optional.").response(),
@@ -575,11 +573,11 @@ pub(crate) fn token_grant(
 ) -> std::result::Result<Tokens, OAuthError> {
     let grant_type = params.text("grant_type");
     let mut refresh_grant = false;
-    let mut grant = match grant_type {
+    let grant = match grant_type {
         "authorization_code" => {
             let code = params.text("code");
             let redirect = params.text("redirect_uri");
-            let mut grant = verify(env, code, "code").map_err(code_error)?;
+            let grant = verify(env, code, "code").map_err(code_error)?;
             if grant.client != client.id {
                 return Err(OAuthError::invalid_grant("The authorization code belongs to another client"));
             }

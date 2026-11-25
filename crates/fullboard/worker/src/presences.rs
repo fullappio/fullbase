@@ -337,6 +337,18 @@ fn grants(actor: &Actor<'_>, input: Option<&[String]>, user: &str) -> std::resul
     Ok(result)
 }
 
+/// Row bookkeeping the reference keeps beside a presence but removes from every payload it
+/// returns or publishes. None of these is a client field.
+const INTERNAL: &[&str] = &["hostname", "permissionsHash", "userInternalId", "connections", "secret"];
+
+fn scrub(payload: &mut Value) {
+    if let Some(fields) = payload.as_object_mut() {
+        for key in INTERNAL {
+            fields.remove(*key);
+        }
+    }
+}
+
 fn expires_at(now: i64, input: &Input, change: Change<'_>) -> std::result::Result<Option<i64>, Failure> {
     if let Some(value) = &input.expires_at {
         let Ok(date) = chrono::DateTime::parse_from_rfc3339(value) else {

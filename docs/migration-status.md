@@ -48,15 +48,15 @@ manifeste de candidat gelé.
 
 ## Registre
 
-Le registre régénéré le 25 novembre 2026 à 00:00 UTC avec le binaire construit hors cible
+Le registre régénéré le 25 novembre 2026 à 00:08 UTC avec le binaire construit hors cible
 compte **1 510 contrats** :
 
 | État | Nombre | Part |
 |---|---:|---:|
-| `implemented_unverified` | 504 | 33,4 % |
-| `partially_implemented` | 336 | 22,3 % |
+| `implemented_unverified` | 550 | 36,4 % |
+| `partially_implemented` | 343 | 22,7 % |
 | `requires_review` | 570 | 37,7 % |
-| `discovered` | 91 | 6,0 % |
+| `discovered` | 38 | 2,5 % |
 | `requires_resolution` | 8 | 0,5 % |
 | `blocked` | 1 | 0,1 % |
 

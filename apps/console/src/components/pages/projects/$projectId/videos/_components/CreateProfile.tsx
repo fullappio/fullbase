@@ -140,6 +140,15 @@ export function CreateProfile({
     setCodec(profile?.codec || VideoCodec.H264)
   }, [open, profile])
 
+  // The codec list is the server's enabled set. A create form must use one of
+  // them, so when the default h264 is disabled select the first available
+  // codec instead of submitting an unsupported value.
+  useEffect(() => {
+    if (!open || isUpdate || codecs.length === 0) return
+    if (codecs.some((item) => item.$id === codec)) return
+    setCodec(codecs[0].$id)
+  }, [open, isUpdate, codecs, codec])
+
   const openCustom = () => {
     setForm(toForm(chosenPresets[0] ?? DEFAULT_PROFILE_PRESET))
     setMode('custom')

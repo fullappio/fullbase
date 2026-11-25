@@ -515,9 +515,11 @@ component; the route loader is what keeps the Cloud API from being called.
 serves `GET /v1/project/oauth2` and `PATCH /v1/project/oauth2/:id`
 (`crates/fullboard/worker/src/project/oauth2.rs`). Those are **project identity
 provider credentials** (GitHub/Google/etc.), not an OAuth2 authorization
-server. The Console's "OAuth2 server" screen calls
+server; the PHP reference's `Projects/Http/Projects/OAuth2/Update.php` is the
+same backwards-compatibility provider route, not a server config. The
+Console's "OAuth2 server" screen calls
 `sdk.forProject().project.updateOAuth2Server(...)` and
-`sdk.forProject().apps.*`, which have no Worker route.
+`sdk.forProject().apps.*`, which have no Worker route and no PHP reference.
 
 **Requirement.** If this is ever wanted on self-hosted, the Worker needs an
 OAuth2 provider implementation: client apps, secrets, redirect URIs, grants,

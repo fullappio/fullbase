@@ -6,11 +6,13 @@
  */
 
 import { useState, useEffect, useMemo } from 'react'
-import { useParams, useNavigate } from '@tanstack/react-router'
+import { Link, useParams, useNavigate } from '@tanstack/react-router'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { Badge } from '@/components/ui/badge'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
@@ -22,7 +24,7 @@ import {
 import { IdInput } from '@/components/ui/id-input'
 import { WizardLayout } from '@/components/global/shared/WizardLayout'
 import { RuntimeIcon } from '@/components/global/shared/RuntimeIcon'
-import { Loader2, Key, Tag, GitBranch } from 'lucide-react'
+import { AlertTriangle, Loader2, Key, Tag, GitBranch } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -59,6 +61,14 @@ import type { FunctionWizardVariable } from './RepositoryConfigView'
 import { useT } from '@/lib/i18n/translate'
 import { buildVcsAuthUrl, type VcsProviderId } from '@/lib/vcs/providers'
 import { validateVariables } from '@/lib/variables'
+import { getErrorMessage } from '@/lib/utils/error-formatting'
+
+/**
+ * The Worker answers 501 when a template deployment targets a function that
+ * already has `providerRepositoryId` (the open-runtimes jobs service is not
+ * available). Do not offer a path that creates the function and then fails.
+ */
+const CAN_CONNECT_REPOSITORY = false
 
 interface TemplateConfigViewProps {
   templateId: string
@@ -77,10 +87,12 @@ export function TemplateConfigView({
     useFunctionWizard()
   const { project } = useProject(projectId)
 
-  const { data: template, isLoading: templateLoading } = useFunctionTemplate(
-    projectId,
-    templateId,
-  )
+  const {
+    data: template,
+    isLoading: templateLoading,
+    error: templateError,
+    refetch: refetchTemplate,
+  } = useFunctionTemplate(projectId, templateId)
   const { data: specificationsData } = useFunctionSpecifications(
     projectId,
     SpecificationType.Builds,

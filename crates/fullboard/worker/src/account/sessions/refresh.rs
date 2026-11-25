@@ -10,7 +10,7 @@ use crate::{
     account::oauth2::oidc,
     auth_secrets, http, identifiers,
     project::OAuthSnapshot,
-    session::{ACTIVE_ACCOUNT, SessionUser},
+    session::{ACTIVE_ACCOUNT, SessionUser, digest},
 };
 
 use super::{PROVIDER_PURPOSE, RenewalSnapshot, SESSION_TARGET, iso, missing};
@@ -21,7 +21,10 @@ const CLOCK_MS: &str = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
 pub(super) struct Refresh {
     pub config: OAuthSnapshot,
     adapter: adapter::Adapter,
-    nonce: String,
+    /// SHA-256 of the lease token handed out by [`Refresh::reserve`]. The raw
+    /// token never reaches D1, so a database snapshot cannot be replayed as an
+    /// active lease. It is compared like the session secret digest.
+    lease: String,
 }
 
 pub(super) struct Applied<'a> {
@@ -87,7 +90,7 @@ impl Refresh {
             Ok(adapter) => adapter,
             Err(reason) => return Ok(Err(reason.response()?)),
         };
-        let nonce = identifiers::mutation_token()?;
+        let lease = digest(&identifiers::mutation_token()?);
         let now = Date::now().as_millis();
         let sql = format!(
             r#"INSERT INTO platform_session_refresh(project_id,user_id,session_id,nonce,expires_at_ms)
@@ -105,7 +108,7 @@ impl Refresh {
             .prepare(sql)
             .bind_refs(user.active_bindings(now).iter().chain([
                 &D1Type::Text(id),
-                &D1Type::Text(&nonce),
+                &D1Type::Text(&lease),
                 &D1Type::Real(now as f64 + LEASE_MS),
                 &D1Type::Text(&old.response),
                 &old.provider_credentials.as_deref().map_or(D1Type::Null, D1Type::Text),
@@ -118,7 +121,7 @@ impl Refresh {
         if claim.is_none() {
             return Ok(Err(conflict()?));
         }
-        Ok(Ok(Self { config, adapter, nonce }))
+        Ok(Ok(Self { config, adapter, nonce: lease }))
     }
 
     /// Re-checks the lease, session snapshot and project/provider settings immediately

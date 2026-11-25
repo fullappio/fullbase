@@ -364,8 +364,51 @@ export function Monitors({
     )
   }
 
+  if (error && monitors.length === 0) {
+    return (
+      <div className="mx-auto flex w-full max-w-4xl items-center justify-center py-8">
+        <div className="w-full rounded-xl border border-border bg-card px-6 py-12 text-center">
+          <AlertCircle className="mx-auto h-5 w-5 text-muted-foreground" />
+          <p className="mt-3 text-[14px] font-medium text-foreground">
+            {t('Failed to load monitors')}
+          </p>
+          <p className="mx-auto mt-1 max-w-md text-[13px] text-muted-foreground">
+            {getErrorMessage(error)}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-4 h-8 text-[13px]"
+            onClick={() => void refetch()}
+          >
+            {t('Try again')}
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div>
+      {error && monitors.length > 0 && (
+        <Alert className="mb-4 border-amber-500/30 bg-amber-500/5">
+          <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+          <AlertTitle className="text-[13px] text-amber-700 dark:text-amber-300">
+            {t('Could not refresh monitors')}
+          </AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
+            {t('Showing the last loaded monitors.')}
+            <Button
+              variant="link"
+              size="sm"
+              className="h-auto p-0 text-[12px]"
+              onClick={() => void refetch()}
+            >
+              {t('Try again')}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
       {monitors.length === 0 ? (
         <MonitorsEmptyState
           projectId={projectId}

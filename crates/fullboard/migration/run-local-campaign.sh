@@ -105,45 +105,87 @@ warn() {
 # (for some) the migration binary.
 AUTO_MJS=(
   abuse-proof
-  alerts-proof
-  services-proof
-  messaging-target-sequence-proof
-  migrations-api-proof
-  operations-proof
-  http-core-proof
-  health-proof
-  mock-routes-proof
+  abuse-writes-proof
   access-proof
-  catalog-schema-proof
-  console-admin-proof
   account-flow-proof
+  alerts-proof
   avatars-proof
-  object-keys-proof
+  catalog-schema-proof
+  cleanup-indexes-proof
+  compute-deployment-index-proof
+  console-admin-proof
+  console-admin-access-proof
+  console-key-proof
+  database-aggregate-vector-proof
+  database-bulk-concurrency-proof
+  database-pagination-proof
   database-query-operators-proof
+  database-relation-integrity-proof
+  database-relation-join-proof
   database-transaction-lifecycle-proof
   embeddings-proof
+  fuzz-http
   graphql-proof
+  health-proof
+  http-core-proof
+  impersonation-proof
+  media-objects-proof
+  messaging-delivery-hardening-proof
   messaging-dispatch-proof
+  messaging-providers-proof
+  messaging-target-sequence-proof
+  migrations-api-proof
+  migrations-replay-proof
+  mock-routes-proof
+  new-services-smoke
   notifications-usage-proof
-  passkey-device-proof
+  object-keys-proof
+  operations-proof
   origin-proof
+  outbox-autoincrement-proof
+  passkey-device-proof
   presences-mqtt-proof
+  project-platform-proof
+  project-routes-proof
+  project-scoped-ids-proof
+  project-transfers-proof
   realtime-edges-proof
+  record-relations-proof
+  record-search-index-proof
+  relation-integrity-proof
   reviews-proof
   runtimes-proof
   s3-gateway-proof
+  services-proof
+  session-lifecycle-proof
   static-sites-proof
-  teams-lifecycle-proof
   storage-acl-proof
   storage-compression-proof
   storage-encryption-proof
+  storage-pagination-proof
   storage-tokens-proof
   storage-upload-policy-proof
+  teams-lifecycle-proof
   users-admin-proof
+  users-alerts-unsubscribed-proof
   vcs-proof
   videos-api-proof
   webhooks-proof
   worker-scheduler-proof
+)
+
+# Fixtures that are not named `*-proof.mjs` but are runnable end-to-end passes.
+EXTRA_MJS=(
+  fuzz-http
+  new-services-smoke
+)
+
+# Non-proof JavaScript under fixtures/: shared helpers and debugging scratch
+# copies. They are reported by --dry-run but never executed.
+EXCLUDED_MJS=(
+  tmp-relation
+  tmp-replay
+  worker-harness
 )
 
 # Pre-migrated by the runner with `wrangler d1 migrations apply --local`, then
@@ -151,25 +193,32 @@ AUTO_MJS=(
 # headers document.
 WRANGLER_STATE_MJS=(
   avatars-proof
-  object-keys-proof
+  database-aggregate-vector-proof
+  database-pagination-proof
   database-query-operators-proof
-  embeddings-proof
-  graphql-proof
-  reviews-proof
+  database-relation-integrity-proof
+  database-relation-join-proof
   database-transaction-lifecycle-proof
+  embeddings-proof
+  fuzz-http
+  graphql-proof
   health-proof
   http-core-proof
   messaging-dispatch-proof
+  new-services-smoke
   notifications-usage-proof
+  object-keys-proof
+  reviews-proof
   runtimes-proof
   s3-gateway-proof
   static-sites-proof
-  teams-lifecycle-proof
   storage-acl-proof
   storage-compression-proof
   storage-encryption-proof
+  storage-pagination-proof
   storage-tokens-proof
   storage-upload-policy-proof
+  teams-lifecycle-proof
   videos-api-proof
   webhooks-proof
 )
@@ -178,15 +227,27 @@ WRANGLER_STATE_MJS=(
 # D1 API and therefore must not see a pre-migrated directory.
 SELF_MIGRATING_MJS=(
   abuse-proof
+  abuse-writes-proof
   access-proof
   account-flow-proof
   catalog-schema-proof
+  compute-deployment-index-proof
+  console-admin-proof
+  console-admin-access-proof
+  console-key-proof
+  impersonation-proof
+  messaging-delivery-hardening-proof
+  messaging-providers-proof
+  migrations-api-proof
   mock-routes-proof
   origin-proof
   passkey-device-proof
-  console-admin-proof
   presences-mqtt-proof
+  project-platform-proof
+  project-routes-proof
+  project-scoped-ids-proof
   realtime-edges-proof
+  session-lifecycle-proof
   users-admin-proof
   vcs-proof
   worker-scheduler-proof
@@ -195,10 +256,19 @@ SELF_MIGRATING_MJS=(
 # Proofs that do not touch D1 at all.
 NO_STATE_MJS=(
   alerts-proof
-  services-proof
+  cleanup-indexes-proof
+  database-bulk-concurrency-proof
+  media-objects-proof
   messaging-target-sequence-proof
-  migrations-api-proof
+  migrations-replay-proof
   operations-proof
+  outbox-autoincrement-proof
+  project-transfers-proof
+  record-relations-proof
+  record-search-index-proof
+  relation-integrity-proof
+  services-proof
+  users-alerts-unsubscribed-proof
 )
 
 has_element() {
@@ -222,17 +292,18 @@ add_proof() {
 inventory_mjs() {
   local file base stem name
   shopt -s nullglob
-  for file in "$FIXTURES_DIR"/*-proof.mjs; do
+  for file in "$FIXTURES_DIR"/*.mjs; do
     base="$(basename "$file")"
-    # An untracked scratch copy can appear while debugging; it is not a proof
-    # artifact and is deliberately left out of the campaign inventory.
+    # Scratch copies and shared helper modules are not proof artifacts and are
+    # deliberately left out of the executable inventory.
     case "$base" in
       tmp-*) continue ;;
+      worker-harness.mjs) continue ;;
     esac
     stem="${base%.mjs}"
     name="$base"
     STEM["$name"]="$stem"
-    if has_element "$stem" "${AUTO_MJS[@]}"; then
+    if has_element "$stem" "${AUTO_MJS[@]}" || has_element "$stem" "${EXTRA_MJS[@]}"; then
       add_proof "$name"
       KIND["$name"]="mjs"
       MODE["$name"]="auto"
@@ -251,7 +322,7 @@ inventory_mjs() {
       fi
       NEEDS_BINARY["$name"]=0
       case "$stem" in
-        account-flow-proof|messaging-target-sequence-proof|operations-proof|passkey-device-proof|realtime-edges-proof|services-proof)
+        account-flow-proof|media-objects-proof|messaging-target-sequence-proof|operations-proof|passkey-device-proof|project-transfers-proof|realtime-edges-proof|record-relations-proof|services-proof|session-lifecycle-proof|users-alerts-unsubscribed-proof)
           NEEDS_BINARY["$name"]=1
           ;;
       esac
@@ -359,29 +430,32 @@ build_argv() {
   local stem="${STEM[$name]}"
   ARGV=()
   case "$stem" in
-    alerts-proof)
+    alerts-proof|cleanup-indexes-proof|database-bulk-concurrency-proof|migrations-replay-proof|outbox-autoincrement-proof|record-search-index-proof|relation-integrity-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs")
       ;;
-    messaging-target-sequence-proof|services-proof)
+    media-objects-proof|messaging-target-sequence-proof|project-transfers-proof|record-relations-proof|services-proof|users-alerts-unsubscribed-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BINARY")
-      ;;
-    migrations-api-proof)
-      ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE")
       ;;
     operations-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BINARY" "$WRANGLER" "$WRANGLER_CONFIG")
       ;;
-    http-core-proof|health-proof|avatars-proof|object-keys-proof|embeddings-proof|graphql-proof|reviews-proof|runtimes-proof|s3-gateway-proof|static-sites-proof|teams-lifecycle-proof|videos-api-proof|webhooks-proof|notifications-usage-proof|database-query-operators-proof|database-transaction-lifecycle-proof|messaging-dispatch-proof|storage-acl-proof|storage-compression-proof|storage-encryption-proof|storage-tokens-proof|storage-upload-policy-proof)
+    migrations-api-proof)
+      ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE")
+      ;;
+    compute-deployment-index-proof)
+      ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$WORKER_DIR" "$BUNDLE" "$state_root")
+      ;;
+    http-core-proof|health-proof|avatars-proof|object-keys-proof|embeddings-proof|graphql-proof|reviews-proof|runtimes-proof|s3-gateway-proof|static-sites-proof|teams-lifecycle-proof|videos-api-proof|webhooks-proof|notifications-usage-proof|database-query-operators-proof|database-transaction-lifecycle-proof|messaging-dispatch-proof|storage-acl-proof|storage-compression-proof|storage-encryption-proof|storage-tokens-proof|storage-upload-policy-proof|database-aggregate-vector-proof|database-pagination-proof|database-relation-integrity-proof|database-relation-join-proof|storage-pagination-proof|fuzz-http|new-services-smoke)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_arg")
       ;;
     account-flow-proof|passkey-device-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_root" "$BINARY")
       ;;
-    abuse-proof|access-proof|catalog-schema-proof|console-admin-proof|mock-routes-proof|origin-proof|presences-mqtt-proof|users-admin-proof|vcs-proof|worker-scheduler-proof)
-      ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_root")
-      ;;
-    realtime-edges-proof)
+    realtime-edges-proof|session-lifecycle-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_root" "$BINARY")
+      ;;
+    abuse-proof|abuse-writes-proof|access-proof|catalog-schema-proof|console-admin-proof|console-admin-access-proof|console-key-proof|impersonation-proof|messaging-delivery-hardening-proof|messaging-providers-proof|mock-routes-proof|origin-proof|presences-mqtt-proof|project-platform-proof|project-routes-proof|project-scoped-ids-proof|users-admin-proof|vcs-proof|worker-scheduler-proof)
+      ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_root")
       ;;
     *)
       return 1

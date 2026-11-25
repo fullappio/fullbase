@@ -5,6 +5,7 @@
 - **Snapshot:** working tree at `fd8095617e` (2026-11-24T23:08Z), 170 dirty entries observed. The branch was still moving while this document was written; line numbers are from that snapshot.
 - **Scope:** `crates/fullboard/worker/src/{vcs.rs,vcs/**,access.rs,project.rs,s3/**,s3.rs,storage/files/encryption.rs,storage/files/{upload,delivery,multipart}.rs,avatars/generated.rs,webhooks.rs,webhooks/**,migrations.rs,migrations/**}` plus the proof fixtures under `crates/fullboard/migration/fixtures/`.
 - **Method:** read-only static review of the current tree, plus inspection of the proof fixtures and the release notes. No Worker was built or started, no `cargo test` or proof script was run, and no HTTP/S3/OAuth/provider request was made. No code, configuration, migration, RFC or existing document was changed; this file is the only artifact.
+- **Second pass (2026-11-24T23:5xZ):** findings 10 and 18 were re-implemented and re-reviewed; findings 4 and 17 were re-read but their file (`avatars/generated.rs`) is being edited by a concurrent change and was not touched. This pass ran `cargo +1.99.1 check -p fullboard-worker --offline` and `rustfmt +1.99.1 --check` on the changed files. The crate does not currently compile because of unrelated in-flight edits in `alerts/evaluate.rs`, `database_queries.rs`, `messaging/dispatch/`, `mqtt`, `oidc_mock` and `vcs/jobs.rs`; none of the files changed here produces a diagnostic. No proof script was executed, so the runtime status stays **not re-verified**.
 - **Runtime status:** **not re-verified in this pass.** The proof fixtures listed below assert the fixed behaviour, but no run log for the new scenarios is committed. `docs/release-notes.md:48` still says the S3 SigV4 fix needs runtime re-verification, and `docs/release-notes.md:195` and `:203` say the VCS/S3/storage fixes need a disposable runtime test. The only recorded pass that covers a reviewed fix is the storage-encryption proof (`docs/release-notes.md:46`: 12 scenarios, including rejection of the placeholder key).
 
 Status legend:
@@ -27,19 +28,19 @@ Status legend:
 | 7 | Medium | VCS session `$permissions` | **Fixed** | `vcs.rs:481-510`; `vcs-proof.mjs` limited-developer scenario |
 | 8 | Medium | Webhook log redaction | **Fixed** | `webhooks/delivery.rs:99-110`, `139-157`, `408-412` |
 | 9 | Medium | VCS provider redirects / receipt `exp` | **Fixed** (receipt untested) | `vcs.rs:1013-1016`, `2476-2481`; `vcs-proof.mjs` provider-redirect scenario |
-| 10 | Medium (conditional) | Outbound destination DNS pinning | **Open** | `webhooks/url.rs:44-76`, `avatars/generated.rs:975-993`, `migrations/providers.rs:336-356` |
+| 10 | Medium (conditional) | Outbound destination DNS pinning | **Partially fixed** | `outbound.rs:76-244`; `migrations/providers.rs:259-301`; webhooks/avatars call sites not wired |
 | 11 | Low | S3 signed-header rules | **Fixed** | `s3/auth.rs:133-145`, `287-302`; `s3-gateway-proof.mjs:558-605` |
-| 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs:336-388`; `migrations-api-proof.mjs:882-914` |
+| 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs` via `outbound.rs:116-170`; `migrations-api-proof.mjs:886-944` |
 | 13 | Low | VCS OAuth state/redirect/PKCE | **Fixed** (Bitbucket note) | `vcs.rs:1401-1410`, `1175/1203/1533-1539`, `1342-1382`; `vcs-proof.mjs:794-832` |
 | 14 | Low | VCS webhook body buffering | **Fixed** | `vcs.rs:4374-4395`, call at `:4336`; `vcs-proof.mjs:874-879` |
 | 15 | Low | Webhook 3xx marked delivered | **Fixed** | `webhooks/delivery.rs:384-403`; `webhooks-proof.mjs:518-531` |
 | 16 | Low | Avatar SVG CSP | **Fixed** | `avatars/generated.rs:485-493`; `avatars-proof.mjs:450-459` |
 | 17 | Low | Avatar rate limit / decode budget | **Partially fixed** | `avatars/generated.rs:38-43`, `117-121`, `178-223`; `avatars-proof.mjs:770-811` |
-| 18 | Low | Migration provider credentials in GET | **Open** | `migrations/providers.rs:217-292` |
+| 18 | Low | Migration provider credentials in GET | **Fixed** | `migrations/providers.rs:63-88`, `:305-340`; `migrations-api-proof.mjs:1176-1241` |
 | 19 | Low | Screenshot error detail | **Fixed** | `avatars/generated.rs:821-840`, `921-923` |
 | 20 | Low | Migration import read limit | **Fixed** | `migrations/transfer.rs:893-921`; `migrations-api-proof.mjs:843-880` |
 
-**Counts:** 16 Fixed, 2 Partially fixed, 2 Open, 0 Not reproducible.
+**Counts:** 17 Fixed, 3 Partially fixed, 0 Open, 0 Not reproducible.
 
 ---
 

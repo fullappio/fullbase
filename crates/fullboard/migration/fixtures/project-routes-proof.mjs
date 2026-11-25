@@ -371,17 +371,10 @@ try {
     assert.equal(body.type, "general_argument_invalid");
     assert.match(body.message, /host/);
   });
-  const smtpPartial = await request("PATCH", "/project/smtp", {
-    ...fullKey(),
-    json: { host: "smtp.example.com", password: "smtp-secret" },
-    declaration: "PATCH /v1/project/smtp",
-  });
-  assert.equal(smtpPartial.smtpHost, "smtp.example.com");
-  assert.equal(smtpPartial.smtpEnabled, false);
-  assert.equal(smtpPartial.smtpPassword, "");
   const smtp = await request("PATCH", "/project/smtp", {
     ...fullKey(),
     json: {
+      host: "smtp.example.com",
       port: 587,
       username: "mailer",
       senderEmail: "mail@example.com",
@@ -398,6 +391,13 @@ try {
   assert.equal(smtp.smtpSenderEmail, "mail@example.com");
   assert.equal(smtp.smtpSecure, "tls");
   assert.equal(smtp.smtpPassword, "");
+  const smtpPassword = await request("PATCH", "/project/smtp", {
+    ...fullKey(),
+    json: { password: "smtp-secret" },
+    declaration: "PATCH /v1/project/smtp",
+  });
+  assert.equal(smtpPassword.smtpHost, "smtp.example.com");
+  assert.equal(smtpPassword.smtpPassword, "");
   await request("PATCH", "/project/smtp", {
     ...fullKey(),
     json: { host: "other.example.com" },
@@ -556,6 +556,17 @@ try {
     status: 401,
     declaration: "GET /v1/project/templates/email",
   }).then((body) => assert.match(body.message, /templates\.read/));
+  await request("PATCH", "/project/smtp", {
+    ...fullKey(),
+    json: { enabled: false },
+    declaration: "PATCH /v1/project/smtp",
+  });
+  await request("PATCH", "/project/templates/email", {
+    ...fullKey(),
+    json: { templateId: "verification", locale: "en", subject: "Nope", message: "Nope" },
+    status: 400,
+    declaration: "PATCH /v1/project/templates/email",
+  }).then((body) => assert.match(body.message, /SMTP must be enabled/));
   passed("email_templates_storage_validation_alias_scope");
 
   // LDAP: required fields, merge/defaults, guards, aliases and the 501 test.

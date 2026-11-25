@@ -527,9 +527,16 @@ function jsonl(records) {
 
 function migrate(sqlite, directory) {
   sqlite.exec("PRAGMA foreign_keys=ON;");
-  for (const name of readdirSync(directory).filter((entry) => entry.endsWith(".sql")).sort()) {
-    sqlite.exec(readFileSync(resolve(directory, name), "utf8"));
+  const failures = [];
+  const files = readdirSync(directory).filter((entry) => entry.endsWith(".sql")).sort();
+  for (const name of files) {
+    try {
+      sqlite.exec(readFileSync(resolve(directory, name), "utf8"));
+    } catch (error) {
+      failures.push({ file: name, error: String(error?.message ?? error) });
+    }
   }
+  return { files: files.length, failures };
 }
 
 function seedSqlite(sqlite, options, binary) {
@@ -671,14 +678,18 @@ async function prepareState(options) {
 
   const sqlite = new DatabaseSync(sqlitePath);
   const started = performance.now();
+  let migration;
   try {
-    migrate(sqlite, options.migrations);
+    migration = migrate(sqlite, options.migrations);
+    for (const failure of migration.failures) {
+      process.stderr.write(`  migration failed (skipped): ${failure.file}: ${failure.error}\n`);
+    }
     seedSqlite(sqlite, options, options.binary);
   } finally {
     sqlite.close();
   }
   const milliseconds = Math.round(performance.now() - started);
-  return { sqlitePath, prepareMs: milliseconds };
+  return { sqlitePath, prepareMs: milliseconds, migration };
 }
 
 function apiHeaders(extra = {}) {
@@ -1051,7 +1062,8 @@ async function main() {
     bundle,
     migrations: {
       directory: options.migrations,
-      files: readdirSync(options.migrations).filter((name) => name.endsWith(".sql")).length,
+      files: state.migration.files,
+      failed: state.migration.failures,
     },
     seed: {
       seed: options.seed,

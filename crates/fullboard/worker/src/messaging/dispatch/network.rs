@@ -29,14 +29,13 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use worker::{
     Env, Result,
-    d1::{D1Database, D1PreparedStatement, D1Type},
+    d1::{D1Database, D1Type},
+    wasm_bindgen::JsCast,
 };
 
-use crate::{identifiers, origin};
+use crate::{identifiers, messaging::providers::{Selection, delivery::{self, Failure, Message}}, origin};
 
-use super::delivery::{self, Failure, Message};
 use super::{NOW_MS, Wake};
-use crate::messaging::providers::Selection;
 
 const PAGE: usize = 8;
 const MAX_ATTEMPTS: u32 = 5;
@@ -109,6 +108,8 @@ impl Content {
                 .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                 .unwrap_or_default()
         };
+        let attachments =
+            data.get("attachments").and_then(Value::as_array).is_some_and(|items| !items.is_empty());
         Self {
             subject: text("subject").unwrap_or_default(),
             content: text("content").unwrap_or_default(),
@@ -117,7 +118,7 @@ impl Content {
             cc: ids("cc"),
             bcc: ids("bcc"),
             push: Some(data),
-            attachments: data.get("attachments").and_then(Value::as_array).is_some_and(|items| !items.is_empty()),
+            attachments,
         }
     }
 }

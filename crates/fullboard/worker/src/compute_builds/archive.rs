@@ -144,6 +144,21 @@ impl Source {
         tar.into_inner().map_err(invalid)?.finish().map_err(invalid)
     }
 
+    /// Whether the published output directory holds a named file. Site builds
+    /// use it to tell an SSR Worker descriptor from static output when the site
+    /// does not pin a rendering mode.
+    pub(super) fn contains(&self, directory: &str, name: &str) -> bool {
+        let directory = match directory {
+            "" | "." | "./" => String::new(),
+            directory => match normalize(directory) {
+                Ok(directory) => directory,
+                Err(_) => return false,
+            },
+        };
+        let path = if directory.is_empty() { name.to_owned() } else { format!("{directory}/{name}") };
+        self.files.contains_key(&path)
+    }
+
     pub fn into_output(self, directory: &str) -> Result<(BTreeMap<String, File>, BTreeSet<String>), String> {
         let directory = if matches!(directory, "" | "." | "./") { String::new() } else { normalize(directory)? };
         let prefix = if directory.is_empty() { String::new() } else { format!("{directory}/") };

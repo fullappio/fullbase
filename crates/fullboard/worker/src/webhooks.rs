@@ -149,6 +149,15 @@ impl<'a> Route<'a> {
         {
             return (*method == Method::Patch).then_some(Self::Secret(id));
         }
+        // Operator retry for deliveries the worker parked as failed after the
+        // webhook was paused. The reference exposes the same reset through
+        // `queue-retry`; this route gives the Console and API clients a scoped
+        // way to do it without shell access.
+        if let Some(id) = tail.strip_suffix("/retry")
+            && !id.is_empty()
+        {
+            return (*method == Method::Post).then_some(Self::Retry(id));
+        }
         if tail.contains('/') {
             return None;
         }
@@ -166,10 +175,6 @@ impl<'a> Route<'a> {
 
     fn scope_names(&self) -> &'static [&'static str] {
         if self.read() { READ_SCOPE } else { WRITE_SCOPE }
-    }
-
-    fn alias_scope_names(&self) -> &'static [&'static str] {
-        if self.read() { PROJECT_READ_SCOPE } else { PROJECT_WRITE_SCOPE }
     }
 }
 
@@ -252,8 +257,10 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
         return Denial::ServiceDisabled.response();
     }
 
-    let scopes = if alias_project.is_some() { route.alias_scope_names() } else { route.scope_names() };
-    let grant = match authorize(request, env, &db, &project, scopes).await? {
+    // The project-scoped path is an alias of the same action, not a project
+    // settings route: it carries the webhook scope, as `httpAlias` does in the
+    // reference. A `project.read` key must not list webhooks.
+    let grant = match authorize(request, env, &db, &project, route.scope_names()).await? {
         Ok(grant) => grant,
         Err(response) => return Ok(response),
     };
@@ -287,6 +294,12 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
                 return invalid_parameter("webhookId", "Value must be a valid UID");
             };
             rotate(request, env, &db, &grant, &id).await
+        }
+        Route::Retry(raw) => {
+            let Some(id) = decode_id(raw) else {
+                return invalid_parameter("webhookId", "Value must be a valid UID");
+            };
+            retry(&db, &grant, &id).await
         }
     }
 }
@@ -822,6 +835,67 @@ async fn rotate(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
         revision: current.revision + 1,
     };
     http::json_response(&row.model(&clear_secret))
+}
+
+/// Puts every delivery the worker parked as `failed` back in the queue and
+/// re-enables a webhook that automatic pause disabled. This is the HTTP form of
+/// the reference `queue-retry` operator command: the delivery payload, event and
+/// delivery id are kept, so a receiver can still deduplicate the replay.
+/// Attempts on both the webhook and the delivery start again at zero; otherwise
+/// the first replayed failure would immediately hit the pause threshold.
+async fn retry(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
+    let Some(current) = load(db, &grant.project, id).await? else { return missing() };
+    let now = Date::now().as_millis() as i64;
+    let stamp = iso(now)?;
+    let revision = current.revision.to_string();
+    let now_text = now.to_string();
+    let enable = db
+        .prepare(
+            "UPDATE platform_webhooks SET attempts=0, enabled=1, updated_at=?3, revision=revision+1
+             WHERE project_id=?1 AND id=?2 AND revision=?4 RETURNING id",
+        )
+        .bind_refs(
+            [grant.project.as_str(), current.id.as_str(), stamp.as_str(), revision.as_str()]
+                .map(D1Type::Text)
+                .iter(),
+        )?;
+    let row = Row {
+        id: current.id.clone(),
+        name: current.name.clone(),
+        description: current.description.clone(),
+        url: current.url.clone(),
+        events: current.events.clone(),
+        enabled: 1,
+        tls: current.tls,
+        http_user: current.http_user.clone(),
+        secret: current.secret.clone(),
+        logs: current.logs.clone(),
+        attempts: 0,
+        created_at: current.created_at.clone(),
+        updated_at: stamp.clone(),
+        sequence: current.sequence,
+        revision: current.revision + 1,
+    };
+    let model = row.model("").to_string();
+    let event = outbox(db, grant, &current.id, "update", "webhooks.update", &stamp, &model)?;
+    let queue = db
+        .prepare(
+            "UPDATE platform_webhook_deliveries
+             SET status='pending', attempts=0, claim_token='', response_status=NULL, error='',
+                 next_attempt_at_ms=CAST(?3 AS INTEGER), delivered_at_ms=NULL
+             WHERE project_id=?1 AND webhook_id=?2 AND status='failed' AND changes()=1",
+        )
+        .bind_refs(
+            [grant.project.as_str(), current.id.as_str(), now_text.as_str()].map(D1Type::Text).iter(),
+        )?;
+    let results = db.batch(vec![enable, event, queue]).await?;
+    if results[0].results::<Value>()?.is_empty() {
+        return conflict();
+    }
+    let retried = results.get(2).and_then(|result| result.meta().ok().flatten()).and_then(|meta| meta.changes).unwrap_or(0);
+    let mut response = http::json_response(&row.model(""))?;
+    response.headers_mut().set("X-Appwrite-Webhook-Retried", &retried.to_string())?;
+    Ok(response)
 }
 
 async fn delete(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {

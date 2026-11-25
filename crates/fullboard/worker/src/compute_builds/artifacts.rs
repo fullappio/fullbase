@@ -21,14 +21,14 @@ pub(super) struct Asset {
 
 pub(super) enum Artifact {
     Site { digest: String, namespace: String, assets: String, entries: usize, archive: output::Archive },
-    Worker { digest: String, key: String, size: u64, archive: output::Archive },
+    Worker { adapter: &'static str, digest: String, key: String, size: u64, archive: output::Archive },
 }
 
 impl Artifact {
     pub fn adapter(&self) -> &'static str {
         match self {
             Self::Site { .. } => "static",
-            Self::Worker { .. } => "",
+            Self::Worker { adapter, .. } => adapter,
         }
     }
 
@@ -82,7 +82,7 @@ impl Artifact {
                 );
                 (digest, archive)
             }
-            Self::Worker { digest, key, size, archive } => {
+            Self::Worker { adapter, digest, key, size, archive } => {
                 statements.push(db.prepare(format!(
                     "INSERT INTO platform_compute_worker_bundles(
                          project_id,deployment_id,deployment_sequence,resource_kind,resource_id,resource_sequence,digest,byte_length,r2_key
@@ -231,7 +231,13 @@ fn compute_bundle(
     Ok(file.bytes)
 }
 
-async fn publish_bundle(env: &Env, db: &D1Database, owner: &Owner<'_>, bytes: Vec<u8>) -> Result<Artifact> {
+async fn publish_bundle(
+    env: &Env,
+    db: &D1Database,
+    owner: &Owner<'_>,
+    bytes: Vec<u8>,
+    adapter: &'static str,
+) -> Result<Artifact> {
     let digest = format!("{:x}", Sha256::digest(&bytes));
     let size = bytes.len() as u64;
     let key = worker_bundle::object_key(
@@ -245,5 +251,5 @@ async fn publish_bundle(env: &Env, db: &D1Database, owner: &Owner<'_>, bytes: Ve
     let packed = output::worker(&bytes)?;
     env.bucket("BUILDS")?.put(&key, bytes).execute().await?;
     let archive = output::Archive::stage(db, env, owner, packed).await?;
-    Ok(Artifact::Worker { digest, key, size, archive })
+    Ok(Artifact::Worker { adapter, digest, key, size, archive })
 }

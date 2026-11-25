@@ -107,23 +107,42 @@ export function View() {
   const bulkDeleteMutation = useMutation({
     mutationFn: async (profileIds: string[]) => {
       const projectApi = sdk.forProject(projectId).project
-      await Promise.all(
+      // One profile can fail while the others were already deleted. Report
+      // both outcomes instead of failing the whole selection and leaving the
+      // list stale.
+      const results = await Promise.allSettled(
         profileIds.map((profileId) =>
           projectApi.deleteVideoProfile({ profileId }),
         ),
       )
+      return {
+        deleted: profileIds.filter(
+          (_profileId, index) => results[index].status === 'fulfilled',
+        ),
+        failed: profileIds.filter(
+          (_profileId, index) => results[index].status === 'rejected',
+        ),
+      }
     },
-    onSuccess: async (_data, profileIds) => {
+    onSettled: async () => {
       await queryClient.refetchQueries({
         queryKey: videoKeys.profiles(projectId),
       })
-      const count = profileIds.length
-      toast.success(
-        count === 1
-          ? t('Profile deleted')
-          : `${t('Successfully deleted')} ${count} ${t('profiles')}`,
-      )
-      setSelectedProfileIds(new Set())
+    },
+    onSuccess: ({ deleted, failed }) => {
+      if (deleted.length > 0) {
+        toast.success(
+          deleted.length === 1
+            ? t('Profile deleted')
+            : `${t('Successfully deleted')} ${deleted.length} ${t('profiles')}`,
+        )
+      }
+      if (failed.length > 0) {
+        toast.error(t('Some profiles could not be deleted.'))
+        setSelectedProfileIds(new Set(failed))
+      } else {
+        setSelectedProfileIds(new Set())
+      }
       setBulkDeleteDialogOpen(false)
     },
     onError: (err) => {

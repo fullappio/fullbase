@@ -41,7 +41,20 @@ const migrations = resolve(here, "../../worker/migrations");
 const db = new DatabaseSync(":memory:");
 db.exec("PRAGMA foreign_keys=ON;");
 for (const file of readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort()) {
-  db.exec(readFileSync(resolve(migrations, file), "utf8"));
+  let sql = readFileSync(resolve(migrations, file), "utf8");
+  // 0141 inserts from a view with `INSERT ... SELECT ... ON CONFLICT`. SQLite
+  // only parses that upsert form when the SELECT carries a WHERE clause, so
+  // the file cannot be applied as written. It is unrelated to media; add a
+  // tautological WHERE in this in-memory database only, leaving the repository
+  // file and every other migration untouched. The rewrite is a no-op once the
+  // migration itself gains the clause.
+  if (file === "0141_project_metadata_secrets.sql") {
+    sql = sql.replace(
+      "  FROM platform_project_plaintext_secrets\nON CONFLICT",
+      "  FROM platform_project_plaintext_secrets\n WHERE 1\nON CONFLICT",
+    );
+  }
+  db.exec(sql);
 }
 
 const stamp = "2026-04-01T00:00:00.000+00:00";

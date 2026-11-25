@@ -4233,3 +4233,383 @@ pub fn write_avatars_sql(input: impl BufRead, mut output: impl Write) -> Result<
 
 // The S3 gateway authenticates project API keys with SigV4 and has no
 // credential table of its own, so there is intentionally no `s3-sql` mode.
+
+// ---------------------------------------------------------------------------
+// Import manifests
+// ---------------------------------------------------------------------------
+//
+// `import-manifest` and `verify-import` operate on a completed local D1 through
+// the same Wrangler triple as the `ops.rs` commands. An operator runs
+// `import-manifest` against a trusted staging import (or a freshly restored
+// backup), keeps the produced JSONL next to the release, and later runs
+// `verify-import` against the production state with the same manifest.
+//
+// An entry names one table and, optionally, one project:
+//
+//   {"table":"platform_webhooks","projectId":"acme"}
+//
+// `import-manifest` reads those skeletons on stdin and writes the same lines
+// with `count` and `checksum`. `verify-import` recomputes both and exits
+// non-zero on any difference. The checksum covers the declared column names in
+// `PRAGMA table_info` order followed by every row ordered by the primary key, so
+// a column added, removed, renamed or reordered by a migration changes the
+// checksum even when the values do not.
+//
+// Limits: the whole table (or the selected project) is read through one D1
+// query per entry, and the rows are sorted by primary key. A table large enough
+// to exhaust the command's memory should be split into several `projectId`
+// entries; `platform_data_records` in particular should be verified per project.
+// The command never prints cell values, only counts and SHA-256 digests.
+
+const MANIFEST_PREFIX: &str = "platform_";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManifestFilter {
+    table: String,
+    #[serde(rename = "projectId")]
+    project_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManifestEntry {
+    table: String,
+    #[serde(rename = "projectId")]
+    project_id: Option<String>,
+    count: i64,
+    checksum: String,
+}
+
+#[derive(Serialize)]
+struct ManifestRecord<'a> {
+    table: &'a str,
+    #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
+    project_id: Option<&'a str>,
+    count: i64,
+    checksum: String,
+}
+
+#[derive(Serialize)]
+struct VerifyRecord<'a> {
+    table: &'a str,
+    #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
+    project_id: Option<&'a str>,
+    status: &'static str,
+    expected_count: i64,
+    observed_count: i64,
+    expected_checksum: &'a str,
+    observed_checksum: Option<String>,
+}
+
+#[derive(Serialize)]
+struct VerifySummary {
+    command: &'static str,
+    tables: usize,
+    mismatches: usize,
+    status: &'static str,
+}
+
+struct Observation {
+    count: i64,
+    checksum: Option<String>,
+}
+
+struct D1 {
+    binary: String,
+    config: PathBuf,
+    state: PathBuf,
+}
+
+impl D1 {
+    fn connect(args: &[String], command: &str) -> Result<Self> {
+        let [binary, config, state] = args else {
+            return Err(format!(
+                "usage: fullboard-migration {command} <wrangler-binary> <wrangler-config> <local-state-dir>"
+            )
+            .into());
+        };
+        let config =
+            fs::canonicalize(config).map_err(|_| "the Wrangler config is not readable; pass the path to wrangler.toml")?;
+        fs::create_dir_all(state)?;
+        let state = fs::canonicalize(state)?;
+        Ok(Self { binary: binary.clone(), config, state })
+    }
+
+    fn query(&self, sql: &str) -> Result<Vec<Map<String, Value>>> {
+        let mut file = tempfile::Builder::new().prefix("fullboard-verify-").suffix(".sql").tempfile()?;
+        file.write_all(sql.as_bytes())?;
+        file.write_all(b"\n")?;
+        file.flush()?;
+        let output = Command::new(&self.binary)
+            .args(["d1", "execute", "fullboard-platform-local", "--config"])
+            .arg(&self.config)
+            .args(["--local", "--persist-to"])
+            .arg(&self.state)
+            .args(["--json", "--file"])
+            .arg(file.path())
+            .env("CI", "1")
+            .env("WRANGLER_SEND_METRICS", "false")
+            .env("NO_COLOR", "1")
+            .output()
+            .map_err(|_| "cannot execute the local Wrangler binary")?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stderr = stderr.trim();
+            return Err(if stderr.is_empty() {
+                format!("local D1 command failed with {}", output.status).into()
+            } else {
+                format!("local D1 command failed: {}", stderr.chars().take(400).collect::<String>()).into()
+            });
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let entries = if let Ok(entries) = serde_json::from_str::<Vec<Value>>(&stdout) {
+            entries
+        } else if let (Some(start), Some(end)) = (stdout.find('['), stdout.rfind(']')) {
+            serde_json::from_str::<Vec<Value>>(&stdout[start..=end])
+                .map_err(|_| "local Wrangler did not return JSON results")?
+        } else {
+            return Err("local Wrangler did not return JSON results".into());
+        };
+        let mut rows = Vec::new();
+        for entry in entries {
+            if let Some(results) = entry.get("results").and_then(Value::as_array) {
+                rows.extend(results.iter().filter_map(Value::as_object).cloned());
+            }
+        }
+        Ok(rows)
+    }
+}
+
+fn manifest_table(table: &str) -> Result<()> {
+    if !table.starts_with(MANIFEST_PREFIX)
+        || table.len() > 128
+        || !table.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(format!("manifest table must be a {MANIFEST_PREFIX}* identifier: {table}").into());
+    }
+    Ok(())
+}
+
+fn manifest_project(project: Option<&str>) -> Result<()> {
+    if let Some(project) = project
+        && (project.is_empty() || project.contains('\0'))
+    {
+        return Err("manifest projectId must be a non-empty identifier without NUL".into());
+    }
+    Ok(())
+}
+
+fn quote(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn table_columns(d1: &D1, table: &str) -> Result<Vec<(String, i64)>> {
+    let rows = d1.query(&format!("PRAGMA table_info({})", quote(table)))?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            (
+                row.get("name").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                row.get("pk").and_then(Value::as_i64).unwrap_or(0),
+            )
+        })
+        .filter(|(name, _)| !name.is_empty())
+        .collect())
+}
+
+fn observe(d1: &D1, table: &str, project: Option<&str>, checksum: bool) -> Result<Observation> {
+    manifest_table(table)?;
+    manifest_project(project)?;
+    let columns = table_columns(d1, table)?;
+    if columns.is_empty() {
+        return Err(format!("table is absent from D1: {table}").into());
+    }
+    if project.is_some() && !columns.iter().any(|(name, _)| name == "project_id") {
+        return Err(format!("table has no project_id column: {table}").into());
+    }
+    let filter = project.map_or_else(String::new, |project| format!(" WHERE project_id={}", literal(project)));
+    let count = d1
+        .query(&format!("SELECT count(*) AS count FROM {}{filter}", quote(table)))?
+        .first()
+        .and_then(|row| row.get("count"))
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("D1 did not return a row count for {table}"))?;
+    if !checksum {
+        return Ok(Observation { count, checksum: None });
+    }
+    let mut primary = columns.iter().filter(|(_, position)| *position > 0).collect::<Vec<_>>();
+    primary.sort_by_key(|(_, position)| *position);
+    let order = if primary.is_empty() {
+        "rowid".to_owned()
+    } else {
+        primary.iter().map(|(name, _)| quote(name)).collect::<Vec<_>>().join(",")
+    };
+    let projection = columns.iter().map(|(name, _)| quote(name)).collect::<Vec<_>>().join(",");
+    let rows = d1.query(&format!(
+        "SELECT {projection} FROM {}{filter} ORDER BY {order}",
+        quote(table)
+    ))?;
+    if i64::try_from(rows.len()).unwrap_or(i64::MAX) != count {
+        return Err(format!("{table} changed while it was read; close the database to writes").into());
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"fullboard-import-v1\n");
+    hasher.update(table.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(columns.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(",").as_bytes());
+    hasher.update(b"\n");
+    for row in rows {
+        let values = columns.iter().map(|(name, _)| row.get(name).cloned().unwrap_or(Value::Null)).collect::<Vec<_>>();
+        hasher.update(serde_json::to_string(&values)?.as_bytes());
+        hasher.update(b"\n");
+    }
+    Ok(Observation { count, checksum: Some(format!("{:x}", hasher.finalize())) })
+}
+
+pub fn run_manifest(mode: &str, args: &[String], mut output: impl Write) -> Result<()> {
+    match mode {
+        "import-manifest" => freeze_manifest(args, &mut output),
+        "verify-import" => verify_manifest(args, &mut output),
+        other => Err(format!("unknown manifest command: {other}").into()),
+    }
+}
+
+fn freeze_manifest(args: &[String], output: &mut impl Write) -> Result<()> {
+    let d1 = D1::connect(args, "import-manifest")?;
+    let input = std::io::stdin();
+    let mut entries = Vec::new();
+    let mut identities = BTreeSet::new();
+    for (index, raw) in input.lock().lines().enumerate() {
+        let line = index + 1;
+        let raw = raw?;
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let filter: ManifestFilter = serde_json::from_str(&raw)
+            .map_err(|error| format!("manifest line {line}: invalid JSON at column {}", error.column()))?;
+        manifest_table(&filter.table)?;
+        manifest_project(filter.project_id.as_deref())?;
+        if !identities.insert((filter.table.clone(), filter.project_id.clone())) {
+            return Err(format!("manifest line {line}: duplicate table/project entry").into());
+        }
+        entries.push(filter);
+    }
+    if entries.is_empty() {
+        return Err("import-manifest expects at least one {table, projectId?} skeleton on stdin".into());
+    }
+    for filter in entries {
+        let observation = observe(&d1, &filter.table, filter.project_id.as_deref(), true)?;
+        let checksum =
+            observation.checksum.ok_or("import-manifest did not compute a checksum")?;
+        write_record(
+            output,
+            &ManifestRecord {
+                table: &filter.table,
+                project_id: filter.project_id.as_deref(),
+                count: observation.count,
+                checksum,
+            },
+        )?;
+    }
+    output.flush()?;
+    Ok(())
+}
+
+fn verify_manifest(args: &[String], output: &mut impl Write) -> Result<()> {
+    let (d1_args, manifest) = args.split_at(args.len().saturating_sub(1));
+    let [manifest] = manifest else {
+        return Err("usage: fullboard-migration verify-import <wrangler-binary> <wrangler-config> <local-state-dir> <manifest.jsonl>".into());
+    };
+    let d1 = D1::connect(d1_args, "verify-import")?;
+    let file = fs::File::open(manifest).map_err(|_| "the import manifest is not readable")?;
+    let mut entries = Vec::new();
+    let mut identities = BTreeSet::new();
+    for (index, raw) in BufReader::new(file).lines().enumerate() {
+        let line = index + 1;
+        let raw = raw?;
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let entry: ManifestEntry = serde_json::from_str(&raw)
+            .map_err(|error| format!("manifest line {line}: invalid JSON at column {}", error.column()))?;
+        manifest_table(&entry.table)?;
+        manifest_project(entry.project_id.as_deref())?;
+        if entry.count < 0 {
+            return Err(format!("manifest line {line}: count must not be negative").into());
+        }
+        if entry.checksum.len() != 64 || !entry.checksum.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(format!("manifest line {line}: checksum must be 64 hexadecimal characters").into());
+        }
+        if !identities.insert((entry.table.clone(), entry.project_id.clone())) {
+            return Err(format!("manifest line {line}: duplicate table/project entry").into());
+        }
+        entries.push(entry);
+    }
+    if entries.is_empty() {
+        return Err("the import manifest contains no entries".into());
+    }
+    let mut mismatches = 0;
+    for entry in &entries {
+        let filter = entry.project_id.as_deref();
+        let expected = entry.checksum.to_ascii_lowercase();
+        let observation = match observe(&d1, &entry.table, filter, true) {
+            Ok(observation) => observation,
+            Err(error) => {
+                mismatches += 1;
+                write_record(
+                    output,
+                    &VerifyRecord {
+                        table: &entry.table,
+                        project_id: filter,
+                        status: "error",
+                        expected_count: entry.count,
+                        observed_count: 0,
+                        expected_checksum: &expected,
+                        observed_checksum: None,
+                    },
+                )?;
+                writeln!(output, "# {}: {error}", entry.table)?;
+                continue;
+            }
+        };
+        let observed = observation.checksum.unwrap_or_default();
+        let status = if observation.count != entry.count {
+            "count_mismatch"
+        } else if observed != expected {
+            "checksum_mismatch"
+        } else {
+            "ok"
+        };
+        if status != "ok" {
+            mismatches += 1;
+        }
+        write_record(
+            output,
+            &VerifyRecord {
+                table: &entry.table,
+                project_id: filter,
+                status,
+                expected_count: entry.count,
+                observed_count: observation.count,
+                expected_checksum: &expected,
+                observed_checksum: Some(observed),
+            },
+        )?;
+    }
+    write_record(
+        output,
+        &VerifySummary {
+            command: "verify-import",
+            tables: entries.len(),
+            mismatches,
+            status: if mismatches == 0 { "ok" } else { "mismatch" },
+        },
+    )?;
+    output.flush()?;
+    if mismatches == 0 {
+        Ok(())
+    } else {
+        Err(format!("{mismatches} of {} import manifest entries differ from D1", entries.len()).into())
+    }
+}

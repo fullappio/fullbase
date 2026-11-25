@@ -1,4 +1,4 @@
-mod delivery;
+pub(super) mod delivery;
 mod settings;
 mod smtp;
 

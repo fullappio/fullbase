@@ -142,29 +142,39 @@ pub(crate) async fn advance(db: &D1Database, project: &str, batches: usize) -> R
         return Ok(0);
     };
     let stamp = iso(Date::now().as_millis() as i64)?;
-    let mut stage = job.stage;
-    if stage == "project" {
-        let deleted = db
-            .prepare(
-                "DELETE FROM platform_projects WHERE id=?1
-                   AND coalesce(json_extract(project_metadata,'$.status'),'active')='deleting'
-                 RETURNING id",
+    if job.stage == "project" {
+        // A row can be written by a worker that still holds the project while
+        // the job waits. Go back to draining instead of running the unbounded
+        // project cascade over a non-empty tenant.
+        if !drained(db, project).await? {
+            db.prepare(
+                "UPDATE platform_project_deletions SET stage='tenant',attempts=attempts+1,updated_at=?2
+                 WHERE project_id=?1 AND stage='project'",
             )
-            .bind_refs([&D1Type::Text(project)])?
-            .all()
-            .await?
-            .results::<Value>()?
-            .len();
-        finish(db, project, &stamp, job.deleted_rows, job.attempts).await?;
+            .bind_refs([&D1Type::Text(project), &D1Type::Text(&stamp)])?
+            .run()
+            .await?;
+            return Ok(0);
+        }
+        let deleted = delete_project(db, project).await?;
+        finish(db, project, &stamp, job.deleted_rows, job.attempts + 1).await?;
         return Ok(deleted);
     }
 
     let tables = db.prepare(TABLES).all().await?.results::<String>()?;
     let mut deleted = 0usize;
     let mut used = 0usize;
+    let mut complete = true;
+    // A short batch means this table is drained, not the whole tenant: continue
+    // with the next table. Only stop when the per-call batch budget is spent,
+    // and only delete the project after a complete pass finds every table empty.
     'outer: for table in tables {
         let table = quote(&table);
         loop {
+            if used >= batches {
+                complete = false;
+                break 'outer;
+            }
             let result = db
                 .prepare(format!(
                     "DELETE FROM {table} WHERE rowid IN (
@@ -179,32 +189,75 @@ pub(crate) async fn advance(db: &D1Database, project: &str, batches: usize) -> R
                 deleted += count;
                 used += 1;
             }
-            if count < BATCH as usize || used >= batches {
-                break 'outer;
+            if count < BATCH as usize {
+                break;
             }
         }
     }
-    if deleted > 0 || used > 0 {
+    let total = job.deleted_rows.saturating_add(deleted as i32);
+    if !complete || !drained(db, project).await? {
         db.prepare(
             "UPDATE platform_project_deletions
-             SET deleted_rows=deleted_rows+?2,attempts=attempts+1,updated_at=?3
+             SET deleted_rows=?2,attempts=attempts+1,updated_at=?3
              WHERE project_id=?1 AND stage='tenant'",
         )
-        .bind_refs([&D1Type::Text(project), &D1Type::Integer(deleted as i32), &D1Type::Text(&stamp)])?
+        .bind_refs([&D1Type::Text(project), &D1Type::Integer(total), &D1Type::Text(&stamp)])?
         .run()
         .await?;
         return Ok(deleted);
     }
 
-    stage = "project".to_owned();
-    db.prepare(
-        "UPDATE platform_project_deletions SET stage=?3,attempts=attempts+1,updated_at=?2
-         WHERE project_id=?1 AND stage='tenant'",
-    )
-    .bind_refs([&D1Type::Text(project), &D1Type::Text(&stamp), &D1Type::Text(&stage)])?
-    .run()
-    .await?;
-    let deleted = db
+    let moved = db
+        .prepare(
+            "UPDATE platform_project_deletions
+             SET stage='project',deleted_rows=?2,attempts=attempts+1,updated_at=?3
+             WHERE project_id=?1 AND stage='tenant' AND changes()=1 RETURNING project_id",
+        )
+        .bind_refs([&D1Type::Text(project), &D1Type::Integer(total), &D1Type::Text(&stamp)])?
+        .first::<String>(Some("project_id"))
+        .await?
+        .is_some();
+    if !moved {
+        return Ok(deleted);
+    }
+    if !drained(db, project).await? {
+        db.prepare(
+            "UPDATE platform_project_deletions SET stage='tenant',attempts=attempts+1,updated_at=?2
+             WHERE project_id=?1 AND stage='project'",
+        )
+        .bind_refs([&D1Type::Text(project), &D1Type::Text(&stamp)])?
+        .run()
+        .await?;
+        return Ok(deleted);
+    }
+    let removed = delete_project(db, project).await?;
+    finish(db, project, &stamp, total, job.attempts + 1).await?;
+    Ok(removed)
+}
+
+/// Completes only when no table that carries `project_id` still has a row for
+/// the tenant. `LIMIT 1` across a `UNION ALL` stops at the first hit, so the
+/// check is one round-trip and independent of the number of tables.
+async fn drained(db: &D1Database, project: &str) -> Result<bool> {
+    let tables = db.prepare(TABLES).all().await?.results::<String>()?;
+    if tables.is_empty() {
+        return Ok(true);
+    }
+    let query = tables
+        .iter()
+        .map(|table| format!("SELECT 1 FROM {} WHERE project_id=?1", quote(table)))
+        .collect::<Vec<_>>()
+        .join(" UNION ALL ");
+    Ok(db
+        .prepare(format!("SELECT 1 AS present FROM ({query}) LIMIT 1"))
+        .bind_refs([&D1Type::Text(project)])?
+        .first::<u8>(Some("present"))
+        .await?
+        .is_none())
+}
+
+async fn delete_project(db: &D1Database, project: &str) -> Result<usize> {
+    Ok(db
         .prepare(
             "DELETE FROM platform_projects WHERE id=?1
                AND coalesce(json_extract(project_metadata,'$.status'),'active')='deleting'
@@ -214,9 +267,7 @@ pub(crate) async fn advance(db: &D1Database, project: &str, batches: usize) -> R
         .all()
         .await?
         .results::<Value>()?
-        .len();
-    finish(db, project, &stamp, job.deleted_rows, job.attempts + 1).await?;
-    Ok(deleted)
+        .len())
 }
 
 async fn finish(db: &D1Database, project: &str, stamp: &str, deleted_rows: i32, attempts: i32) -> Result<()> {
