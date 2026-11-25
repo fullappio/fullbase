@@ -153,7 +153,7 @@ const label = attribute("label", { type: "string", size: 64, array: false, requi
 const children = attribute("children", {
   type: "relationship",
   array: true,
-  relatedCollection: "txn-children",
+  relatedCollectionId: "txn-children",
   relationType: "manyToMany",
   twoWay: true,
   twoWayKey: "parents",
@@ -163,7 +163,7 @@ const children = attribute("children", {
 const parents = attribute("parents", {
   type: "relationship",
   array: true,
-  relatedCollection: "txn-parents",
+  relatedCollectionId: "txn-parents",
   relationType: "manyToMany",
   twoWay: true,
   twoWayKey: "children",

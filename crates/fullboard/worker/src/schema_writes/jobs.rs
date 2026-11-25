@@ -128,9 +128,9 @@ pub(super) async fn apply(db: &D1Database, id: &str) -> Result<bool> {
         // Bounded backfill: at most 500 (record, attribute) rows per job run.
         // The job stays queued until the missing-row and pending-index checks
         // are empty, so a large collection is filled across several Cron ticks.
-        statements.push(db.prepare(fulltext_insert()).bind_refs(args.iter())?);
-        statements.push(db.prepare(fulltext_index()).bind_refs(args.iter())?);
-        statements.push(db.prepare(fulltext_mark()).bind_refs(args.iter())?);
+        statements.push(db.prepare(fulltext_insert()).bind_refs(args[..6].iter())?);
+        statements.push(db.prepare(fulltext_index()).bind_refs(args[..6].iter())?);
+        statements.push(db.prepare(fulltext_mark()).bind_refs(args[..6].iter())?);
     }
     if deleting {
         statements.push(
