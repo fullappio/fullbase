@@ -141,6 +141,7 @@ try {
   const session = await request("POST", "/account/sessions/email", {
     json: { email, password },
     guest: true,
+    status: 201,
   });
   const cookie = session.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie, "a session cookie is required for the client half");

@@ -302,7 +302,8 @@ impl<'a> Route<'a> {
             return invalid_id(if self.tables { "relatedTableId" } else { "relatedCollectionId" });
         };
         let relation_type = body
-            .get("type")
+            .get("relationType")
+            .or_else(|| body.get("type"))
             .and_then(Value::as_str)
             .filter(|value| matches!(*value, "oneToOne" | "oneToMany" | "manyToOne" | "manyToMany"));
         let Some(relation_type) = relation_type else {
