@@ -255,26 +255,15 @@ async fn drained(db: &D1Database, project: &str) -> Result<bool> {
     if tables.is_empty() {
         return Ok(true);
     }
-    // D1 limits a compound SELECT to 100 terms; the catalog has more tenant
-    // tables than that.
-    for (index, chunk) in tables.chunks(10).enumerate() {
-        let query = chunk
-            .iter()
-            .map(|table| format!("SELECT 1 FROM {} WHERE project_id=?1", quote(table)))
-            .collect::<Vec<_>>()
-            .join(" UNION ALL ");
-        let present = match db
-            .prepare(format!("SELECT 1 AS present FROM ({query}) LIMIT 1"))
+    // D1 rejects even a ten-term compound here, so probe one table at a time
+    // and stop at the first tenant row.
+    for table in tables {
+        let present = db
+            .prepare(format!("SELECT 1 AS present FROM {} WHERE project_id=?1 LIMIT 1", quote(&table)))
             .bind_refs([&D1Type::Text(project)])?
             .first::<u8>(Some("present"))
-            .await
-        {
-            Ok(present) => present.is_some(),
-            Err(error) => {
-                worker::console_error!("drain chunk {index} ({} tables) failed: {error}", chunk.len());
-                return Err(error);
-            }
-        };
+            .await?
+            .is_some();
         if present {
             return Ok(false);
         }

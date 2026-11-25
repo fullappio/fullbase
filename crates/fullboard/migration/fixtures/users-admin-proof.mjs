@@ -973,8 +973,11 @@ try {
   sensitive(response, "mfa update");
   const mfaSession = await request(project, writeKey, "/v1/users/proof-mfa/sessions", { method: "POST" });
   assert.equal(mfaSession.status, 201);
+  const mfaCredential = Buffer.from(
+    JSON.stringify({ id: "proof-mfa", secret: mfaSession.body.secret }),
+  ).toString("base64");
   response = await request(project, undefined, "/v1/account", {
-    headers: { "x-appwrite-session": mfaSession.body.secret },
+    headers: { "x-appwrite-session": mfaCredential },
   });
   assert.equal(response.status, 401);
   assert.equal(response.body.type, "user_more_factors_required");

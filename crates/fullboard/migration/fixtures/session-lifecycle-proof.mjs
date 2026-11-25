@@ -772,7 +772,10 @@ try {
   // the same millisecond is refused by the reference (`createdAt <= invalidated`).
   await new Promise((resolve) => setTimeout(resolve, 10));
   const afterBulk = await request("POST", "/users/bulk-user/sessions", { key, status: 201 });
-  await request("GET", "/account", { cookie: cookie(project, afterBulk.body.secret) });
+  const afterBulkCredential = Buffer.from(
+    JSON.stringify({ id: "bulk-user", secret: afterBulk.body.secret }),
+  ).toString("base64");
+  await request("GET", "/account", { cookie: cookie(project, afterBulkCredential) });
   passed("bulk_invalidation_refuses_old_sessions_and_accepts_new_ones");
 
   console.log(JSON.stringify({ project, foreign, scenarios: results }, null, 2));

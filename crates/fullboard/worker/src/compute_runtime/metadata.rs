@@ -22,6 +22,7 @@ pub(super) async fn extend_environment(
     deployment: &Deployment<'_>,
     api_origin: &str,
     request: &Request,
+    body: &str,
     bindings: &mut Map<String, Value>,
 ) -> Result<()> {
     let row = db
@@ -82,10 +83,7 @@ pub(super) async fn extend_environment(
     }
     if kind == "FUNCTION" && text(&resource, "version") == "v2" {
         let header = |name: &str| request.headers().get(name).ok().flatten().unwrap_or_default();
-        let data = match request.clone_mut() {
-            Ok(mut clone) => clone.text().await.unwrap_or_default(),
-            Err(_) => String::new(),
-        };
+        let data = body.to_owned();
         for (name, value) in [
             ("APPWRITE_FUNCTION_TRIGGER", header("x-appwrite-trigger")),
             ("APPWRITE_FUNCTION_USER_ID", header("x-appwrite-user-id")),

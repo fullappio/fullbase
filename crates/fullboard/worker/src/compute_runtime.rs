@@ -316,7 +316,7 @@ pub(crate) async fn run(
             return Err(error);
         }
     };
-    if let Err(error) = metadata::extend_environment(db, deployment, &origin, request, &mut variables).await {
+    if let Err(error) = metadata::extend_environment(db, deployment, &origin, request, body, &mut variables).await {
         worker::console_error!("compute environment failed: {error}");
         return Err(error);
     }
