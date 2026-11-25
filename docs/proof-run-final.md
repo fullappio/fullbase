@@ -725,3 +725,29 @@ Failing entries:
 | `worker-delivery-proof.mjs` | third settled wake is never delivered by the local queue |
 
 The fixture-only fixes above were applied after the run and are not counted in 68.
+
+## Campaign final8
+
+Fresh bundle: `index_bg.wasm` 30,397,582 bytes, SHA-256
+`a33479a2774246b3…`, built at 12:24Z. Result (12:24–13:00Z):
+
+**77 passed, 11 failed, 81 manual, 3 skipped** on 172 entries, exit 1.
+Candidate-only; no reference endpoint was contacted.
+
+Failing entries:
+
+| Proof | First failure |
+|---|---|
+| `compute-execution-proof.mjs` | fixture seed FK while inserting the pinned `worker-next` deployment |
+| `compute-runtime-proof.mjs` | domain response 500 instead of 200 |
+| `database-transaction-lifecycle-proof.mjs` | commit batch exceeds SQLite expression depth 100 |
+| `fuzz-http.mjs` | HTTP-edge expectations (several harness/reference nuances) |
+| `operations-proof.mjs` | usage gauge project count 2 !== 1 |
+| `project-platform-proof.mjs` | audit count 3, SMTP/LDAP update audits absent (those routes are 501) |
+| `reviews-proof.mjs` | second Miniflare instance disposed mid-dispatch |
+| `vcs-proof.mjs` | failed callback left three state claims (cleanup widened after the run) |
+| `webhooks-delivery-proof.mjs` | third manual retry expected 404, got 200 |
+| `worker-delivery-proof.mjs` | third settled wake never delivered by the local queue |
+| `worker-scheduler-proof.mjs` | retention.sessions recorded a second last_error (ledger-only after the run) |
+
+This run is the reference count for the candidate: 77/88 automated proofs.
