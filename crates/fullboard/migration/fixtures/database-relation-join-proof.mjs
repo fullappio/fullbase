@@ -103,6 +103,13 @@ async function attribute(collection, type, definition) {
     status: 202,
     json: definition,
   });
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const state = await request("GET", `/databases/${database}/collections/${collection}/attributes/${definition.key}`);
+    if (state.body.status === "available") return;
+    if (state.body.status === "failed") throw new Error(`attribute ${definition.key} failed: ${state.body.error}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`attribute ${definition.key} did not become available`);
 }
 
 async function record(collection, documentId, data, permissions = []) {
