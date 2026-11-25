@@ -73,7 +73,7 @@ try {
     db.prepare("INSERT OR IGNORE INTO platform_projects(id) VALUES(?)").bind(project),
     db
       .prepare("INSERT OR IGNORE INTO platform_project_keys(project_id, secret_digest, scopes) VALUES(?, ?, ?)")
-      .bind(project, digest, JSON.stringify(["databases.read", "databases.write", "collections.write", "documents.read", "documents.write"])),
+      .bind(project, digest, JSON.stringify(["databases.read", "databases.write", "collections.read", "collections.write", "documents.read", "documents.write"])),
   ]);
 
   const database = "pagination-db";

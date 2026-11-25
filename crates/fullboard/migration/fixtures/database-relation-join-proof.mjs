@@ -123,8 +123,8 @@ try {
         project,
         digest,
         JSON.stringify([
-          "databases.write",
-          "collections.write",
+          "databases.read", "databases.write",
+          "collections.read", "collections.write",
           "documents.read",
           "documents.write",
           "users.read",

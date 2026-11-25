@@ -111,10 +111,10 @@ try {
       .bind(
         project,
         digest,
-        JSON.stringify(["databases.write", "collections.write", "documents.read", "documents.write"]),
+        JSON.stringify(["databases.read", "databases.write", "collections.read", "collections.write", "documents.read", "documents.write"]),
         other,
         digest,
-        JSON.stringify(["databases.write", "collections.write", "documents.read", "documents.write"]),
+        JSON.stringify(["databases.read", "databases.write", "collections.read", "collections.write", "documents.read", "documents.write"]),
       ),
   ]);
 

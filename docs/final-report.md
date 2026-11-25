@@ -37,7 +37,7 @@ documents this report does not own.
 | Migrations | **131** files, `0001_platform.sql` → `0200_jobs_events.sql`, numbering unique; replay **22/22** with 233 tables, 183 triggers, 22 views, 224 indexes | `migrations-replay-proof.mjs`, exécuté le 2026-11-25 — **vérifié** |
 | Worker check | `cargo check -p fullboard-worker` **exit 0** at `edc2cb675d` (145 warnings, 0 errors) | `cargo +1.99.1 check -p fullboard-worker --offline`, 2026-11-25 — **vérifié** |
 | Worker bundle | **Frais** : `worker-build` sortie 0 à 02:44:49Z, `index_bg.wasm` 30 288 526 octets (SHA-256 `316822148c…`), `index.js` 44 439 octets ; aucun fichier `src/**/*.rs` ou migration plus récent | [`candidate-freeze.md`](candidate-freeze.md) — **vérifié** |
-| Not run | **A/B parity** (no PHP/Composer/Docker), **candidate freeze** (no manifest; `freeze-candidate` never run on a clean revision), **Cloudflare deployment** (no credentials/resources/ingress), **Console build** (no Bun/node_modules) | [`known-limitations.md`](known-limitations.md), [`deployment.md`](deployment.md) §16 — **verified** |
+| Not run | **A/B parity** (no PHP/Composer/Docker), **Cloudflare deployment** (no credentials/resources/ingress), **Console build** (no Bun/node_modules) | [`known-limitations.md`](known-limitations.md), [`deployment.md`](deployment.md) §16 — **verified** |
 
 The migration is **implemented and locally proven on its candidate side**, not
 delivered. "Implemented-unverified" means a handler and a local proof artifact
@@ -320,7 +320,7 @@ prose. LIM-85 and §13 are themselves behind the 00:44Z registry, the
 | Plan and beta entitlements | Bundle ~5.76 MiB gzip exceeds the free 3 MiB; Dynamic Workers needs an allowlist; Email Sending needs a verified sender; MQTT TCP needs Spectrum |
 | Bun and network dependencies absent | `apps/console` not installed, built or browser-tested; the Worker serves redirects/APIs, not the bundle |
 | Third-party services absent | OAuth/VCS/review providers, pwned-password lookup, SMTP/SMS/FCM/APNs, screenshots, certificate edge not contacted |
-| No frozen candidate | `candidate-freeze.md` and its manifest do not exist; `freeze-candidate` never ran on a clean committed revision |
+| Candidate frozen | `bf68c3984b`, bundle SHA-256 `316822148c…`, 131 migrations, 144 artifacts; `verify-candidate` and `check-candidate` exit 0 |
 
 **A/B parity was not run: PHP, Composer and Docker are absent.** **Cloudflare
 deployment was not run: credentials and remote resources are absent.** **The
@@ -354,7 +354,7 @@ RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true \
 cd -
 ```
 
-The bundle must be rebuilt before any freeze; the 20:49Z bundle is stale.
+Le bundle a été reconstruit à 02:44:49Z et le candidat est gelé/vérifié ; voir [`candidate-freeze.md`](candidate-freeze.md).
 
 **10.3 Foundation tests.**
 

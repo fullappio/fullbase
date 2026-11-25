@@ -157,6 +157,9 @@ seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
   `index_bg.wasm` de 30 288 526 octets (SHA-256 `316822148c…`), `index.js` de 44 439 octets.
 - La suite de preuves sans bundle (`run-proofs.mjs --check-sql`) passe : **19 passées,
   0 échec**, 67 vérifications SQL statiques, 77 preuves avec bundle remises à la campagne.
+- Le candidat est **gelé et vérifié** : 144 artefacts, bundle SHA-256 `316822148c…`,
+  131 migrations, `verify-candidate` et `check-candidate` sortent 0. Voir
+  [`candidate-freeze.md`](candidate-freeze.md).
 - [`test-run.md`](test-run.md) consigne une exécution réelle des crates de base le
   24 novembre (22:10–22:32 UTC) : **399 tests passés, 4 échecs** sur 403 cas.
   `utopia-validators` échoue 1 test sur 38, `utopia-image` 3 sur 36 ; `utopia-auth`,

@@ -218,7 +218,7 @@ try {
 
   async function seedSession(project, userId, sessionId, secret, factors = 1, createdAt = now - 60_000) {
     await exec(
-      "INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors) VALUES(?,?,?,?,?,?,?)",
+      "INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors,response) VALUES(?,?,?,?,?,?,?, '{}')",
       project,
       userId,
       sessionId,
@@ -383,7 +383,7 @@ try {
 
   // ---- the project scope catalog -----------------------------------------
 
-  const catalog = await request("GET", "/v1/console/scopes/project");
+  const catalog = await request("GET", "/v1/console/scopes/project", { project: "console" });
   assert.equal(catalog.status, 200, catalog.text);
   const catalogScopes = catalog.json.scopes;
   assert.ok(Array.isArray(catalogScopes) && catalogScopes.length > 100, "scope catalog is complete");
@@ -460,6 +460,35 @@ try {
     null,
     "table_created",
   );
+  expect(
+    await request("POST", "/v1/databases/access-db/collections/matrix/attributes/string", {
+      key: keys.operator,
+      body: { key: "name", size: 128, required: false },
+    }),
+    202,
+    null,
+    "collection_attribute_created",
+  );
+  expect(
+    await request("POST", "/v1/tablesdb/access-db/tables/matrix-rows/columns/string", {
+      key: keys.operator,
+      body: { key: "name", size: 128, required: false },
+    }),
+    202,
+    null,
+    "table_column_created",
+  );
+  for (const [kind, path] of [
+    ["attribute", "/v1/databases/access-db/collections/matrix/attributes/name"],
+    ["column", "/v1/tablesdb/access-db/tables/matrix-rows/columns/name"],
+  ]) {
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      const state = await request("GET", path, { key: keys.operator });
+      if (state.json?.status === "available") break;
+      if (state.json?.status === "failed") throw new Error(`${kind} failed: ${state.json?.error}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
   expect(
     await request("POST", "/v1/tablesdb/access-db/tables/matrix-rows/rows", {
       key: keys.operator,
@@ -625,7 +654,7 @@ try {
   expect(
     await request("POST", "/v1/databases/access-db/collections/matrix/documents", {
       session: verified,
-      body: { documentId: "doc-bad-label", data: {}, permissions: ['read("label:my-label")'] },
+      body: { documentId: "doc-bad-label", data: { name: "bad-label" }, permissions: ['read("label:my-label")'] },
     }),
     400,
     "general_argument_invalid",
@@ -634,7 +663,7 @@ try {
   expect(
     await request("POST", "/v1/databases/access-db/collections/matrix/documents", {
       session: verified,
-      body: { documentId: "doc-bad-wildcard", data: {}, permissions: ['read("*")'] },
+      body: { documentId: "doc-bad-wildcard", data: { name: "bad-wildcard" }, permissions: ['read("*")'] },
     }),
     400,
     "general_argument_invalid",
@@ -642,7 +671,7 @@ try {
   );
   const aggregated = await request("POST", "/v1/databases/access-db/collections/matrix/documents", {
     session: verified,
-    body: { documentId: "doc-write", data: {}, permissions: ['write("users")'] },
+    body: { documentId: "doc-write", data: { name: "write" }, permissions: ['write("users")'] },
   });
   expect(aggregated, 201, null, "write_permission_accepted");
   assert.deepEqual(
