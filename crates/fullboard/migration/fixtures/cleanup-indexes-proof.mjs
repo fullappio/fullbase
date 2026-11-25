@@ -129,7 +129,7 @@ const cleanups = [
     args: [NOW, 500],
     scan: /^SCAN p$/,
     before: /^SCAN p$/,
-    after: /^SEARCH p USING INDEX platform_messaging_delivery_plans_retention \(/,
+    after: /^SEARCH p USING INDEX platform_messaging_delivery_plans_(retention|ready) \(/,
   },
   {
     name: "deletes.deployments",

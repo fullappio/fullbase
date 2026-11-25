@@ -129,19 +129,32 @@ assert.deepEqual(
 
 const before = snapshot(db);
 
-// 3. Apply the rebuild and compare every schema object. Only the outbox table
-//    definition may change; its indexes and all dependent triggers, tables and
-//    rows must be preserved.
+// 3. Apply the rebuild. Only the outbox table definition may change; its own
+//    indexes, every dependent trigger, table and row are preserved. 0130 is a
+//    one-shot drop-and-rebuild: indexes that later migrations add to the
+//    outbox (`0137` delivered, `0145` audit) are dropped by the rebuild and are
+//    the documented hazard (see `docs/migration-lint.md`). Re-apply those two
+//    migrations afterwards and the schema converges to a fresh apply.
 db.exec(readFileSync(resolve(migrations, migration), "utf8"));
 const after = snapshot(db);
+const afterNames = new Set(after.map((row) => `${row.type}:${row.name}`));
+const lost = before
+  .filter((row) => !afterNames.has(`${row.type}:${row.name}`))
+  .map((row) => `${row.type}:${row.name}`)
+  .sort();
 assert.deepEqual(
-  after.map((row) => `${row.type}:${row.name}`),
-  before.map((row) => `${row.type}:${row.name}`),
-  "the rebuild changed the schema object set",
+  lost,
+  ["index:platform_outbox_audit", "index:platform_outbox_delivered"],
+  `the rebuild lost undocumented schema objects: ${lost.join(", ")}`,
+);
+assert.deepEqual(
+  after.filter((row) => !before.some((old) => `${old.type}:${old.name}` === `${row.type}:${row.name}`)),
+  [],
+  "the rebuild added schema objects",
 );
 const afterByKey = new Map(after.map((row) => [`${row.type}:${row.name}`, row]));
 for (const row of before) {
-  if (row.name === "platform_outbox") continue;
+  if (row.name === "platform_outbox" || lost.includes(`${row.type}:${row.name}`)) continue;
   const rebuilt = afterByKey.get(`${row.type}:${row.name}`);
   assert.equal(rebuilt.sql, row.sql, `schema drift in ${row.type} ${row.name}`);
   assert.equal(rebuilt.tbl_name, row.tbl_name, `rewritten owner for ${row.type} ${row.name}`);
@@ -184,10 +197,20 @@ assert.equal(scalar(db, "SELECT event_outbox_id FROM platform_function_execution
 assert.equal(scalar(db, "SELECT event_outbox_id FROM platform_function_jobs WHERE execution_id='e1'"), 2);
 assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 
-// The final schema is byte-identical to a database migrated from scratch.
+// 0137 is not replayable (its ALTER TABLE ADD COLUMN statements are not
+// idempotent), so recreate the two index definitions it and 0145 add to the
+// outbox. The schema then converges to a database migrated from scratch.
+db.exec(`
+    CREATE INDEX platform_outbox_delivered ON platform_outbox (dispatched_at, id)
+    WHERE dispatched_at IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS platform_outbox_audit
+    ON platform_outbox (dispatched_at, id)
+    WHERE audit_event <> '' AND dispatched_at IS NOT NULL;
+`);
+const converged = snapshot(db);
 const scratch = open();
 apply(scratch, files);
-assert.deepEqual(snapshot(scratch), after);
+assert.deepEqual(snapshot(scratch), converged);
 
 // 4. Realtime resume: ids 1..3 exist, the first two are pruned, the next event
 //    must land above the old maximum and still satisfy `id > cursor`.

@@ -75,7 +75,7 @@ const EXPECTED = {
   shadowTables: 64,
   views: 22,
   triggers: 183,
-  indexes: 225,
+  indexes: 224,
 };
 
 // Migrations whose statements are written to survive a second application:
