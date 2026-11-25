@@ -245,7 +245,20 @@ async fn team(request: &mut Request, env: &Env, raw: &str, action: Action) -> Fa
     let names = if matches!(action, Action::Get) { TEAMS_READ } else { TEAMS_WRITE };
     let grant = match authorize(request, env, &db, names).await? {
         Ok(grant) => grant,
-        Err(response) => return Ok(response),
+        Err(response) => {
+            // A session credential that belongs to another project is refused
+            // by the scope gate; the reference resolves the team first and
+            // answers team_not_found. A keyless guest keeps the 401.
+            let carries_session = request
+                .headers()
+                .get("cookie")?
+                .is_some_and(|cookie| cookie.contains("a_session_"))
+                || request.headers().get("x-appwrite-session")?.is_some_and(|value| !value.is_empty());
+            if matches!(action, Action::Get) && response.status_code() == 401 && carries_session {
+                return Ok(team_missing()?);
+            }
+            return Ok(response);
+        }
     };
     let Some(team_id) = decode_id(raw) else {
         return Ok(invalid_parameter("teamId", "Value is not a valid identifier")?);
