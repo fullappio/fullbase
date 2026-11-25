@@ -625,3 +625,62 @@ policy parameters; both the reserve and verify SQL were corrected. The session p
 fail at the PATCH with a 500 in the current build; that remains open.
 
 Final build25: `index_bg.wasm` 30,289,658 bytes, SHA-256 `5a68382e78e1c774…`, 07:54Z.
+
+## Post-final6 remediation wave
+
+Targeted reruns against later fresh bundles replaced the final6 result for the proofs below.
+A proof listed as passing here was executed against the bundle named in the run and exited 0;
+the rest of the inventory was not rerun in the same campaign.
+
+Passing after a product or fixture fix:
+
+- `account-flow-proof`, `account-router-proof`, `session-lifecycle-proof`, `session-refresh-proof`
+- `compute-models-proof`, `database-relation-join-proof`, `database-query-operators-proof`,
+  `database-aggregate-vector-proof`, `database-relation-integrity-proof`
+- `jwt-jwks-proof`, `users-admin-proof`, `console-admin-proof`, `permissions-proof`
+- `teams-lifecycle-proof`, `worker-scheduler-proof`, `notifications-producer-proof`
+- `new-services-smoke`, `object-keys-proof`, `storage-pagination-proof`,
+  `storage-routes-proof`, `storage-tokens-proof`, `http-core-proof`
+- `videos-api-proof` (was a Miniflare disposal hang, not a worker failure)
+- `messaging-dispatch-proof`, `reviews-engine-proof`, `project-routes-proof`
+
+Representative product fixes:
+
+- D1 limits: project-drain probes are chunked below the compound-SELECT term limit;
+  transaction commit still exceeds SQLite's expression-depth limit and remains open.
+- A targeted session renewal (not `current`) now requires that target to be unexpired,
+  and a server-created session returns the raw secret rather than the encoded cookie.
+- A preview banner forces the identity representation; precompressed sibling selection
+  still negotiates `cf.clientAcceptEncoding`.
+- Identity rows expose their indexed columns, relation joins bind the joined collection
+  as a scalar and keep the main predicate on the outer row, and review filters offset
+  their placeholders past the fixed WHERE bindings.
+- Storage token creation parenthesizes its key predicate; bounded downloads are fixed-size
+  so `Content-Length` survives; the video profile outbox derives its model from columns.
+- `/v1/jobs/event` dispatches before the project-key grant, the project group answers 401
+  for an existing project the caller cannot manage, and frameworks with no runnable
+  runtime are dropped.
+- The team invitation accept list no longer references the table dropped in `0027`, and
+  the auth-retention task no longer duplicates the session-deletion task.
+- The static header probe reads the representation from the ETag suffix first, because
+  Miniflare labels an identity preview response as compressed when the client accepts br.
+
+Still open at this snapshot:
+
+- `compute-execution-proof`, `compute-runtime-proof`: the guest invocation rejects a
+  forwarded request whose body workerd already considers used.
+- `database-transaction-lifecycle-proof`: commit fails with
+  `Expression tree is too large (maximum depth 100)`.
+- `worker-delivery-proof`: the local queue never delivers the third settled wake.
+- `vcs-proof`: a deliberately failed callback batch leaves state claims behind
+  (cleanup is added but not yet rerun).
+- `reviews-proof`: switching Miniflare options disposes the instance while a queue
+  dispatch is in flight (`ERR_DISPOSED`).
+- `presences-mqtt-proof`: `POST /v1/account/devices` still answers 500; the batch and
+  proof-creation paths now log the exact failure.
+- `runtimes-proof`: the seeded function domain redirects to the local host instead of
+  resolving the proxy rule.
+- `project-platform-proof`: project deletion still reports a compound-SELECT limit on
+  an older bundle; the chunked probe is being rerun.
+- `fuzz-http`: several HTTP-edge expectations encode pre-existing worker or harness
+  differences and have not been reconciled.

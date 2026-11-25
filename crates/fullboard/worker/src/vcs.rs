@@ -2184,7 +2184,33 @@ async fn persist_installation(
         )?,
     );
 
-    let result = db.batch(statements).await?;
+    let result = match db.batch(statements).await {
+        Ok(result) => result,
+        Err(error) => {
+            // A failed callback batch must not leave the one-use state/receipt
+            // claims behind: every retry would look like a concurrent delivery.
+            if let Ok(statement) = db
+                .prepare(
+                    "DELETE FROM platform_vcs_state_locks
+                     WHERE project_id=?1 AND ((lock_key=?2 AND claim=?3)
+                       OR (?4<>'' AND lock_key=?4 AND claim=?5))",
+                )
+                .bind_refs(
+                    [
+                        D1Type::Text(project),
+                        D1Type::Text(&state_key),
+                        D1Type::Text(&state_claim),
+                        D1Type::Text(receipt_key_value),
+                        D1Type::Text(receipt_claim_value),
+                    ]
+                    .iter(),
+                )
+            {
+                let _ = statement.run().await;
+            }
+            return Err(error);
+        }
+    };
     let receipt_claimed = match receipt_index {
         Some(index) => !result[index].results::<Value>()?.is_empty(),
         None => true,
