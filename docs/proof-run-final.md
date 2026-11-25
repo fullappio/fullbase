@@ -803,3 +803,25 @@ The transaction fix: a single `auth AS MATERIALIZED` CTE replaced four inlined c
 granted predicate (expression depth), the statement-budget check now runs before the legacy
 operation-count gate, and the fixture uses the parser's `relatedCollection` field so the
 many-to-many junction is planned. The proof passes end to end.
+
+## Post-final9 compute remediation
+
+`compute-execution-proof` first failed in its seed because `seedDeployment` takes
+`resourceSequence` before `sequence`; `worker-next` was inserted with resource sequence 2
+against a resource at sequence 1, violating the FK. With the arguments in the right order,
+and the pending deployment seeded immediately before the domain checks (the build tests
+cancel earlier building deployments), the seed and suite advance to the template deployment.
+
+The domain 500 was a loader-header problem: the `worker_loaders` Response has immutable
+headers, so the old in-place `headers_mut()` path failed after the execution had already been
+recorded as 200. `invoke` now rebuilds one web `Response` from the original body stream and a
+mutable header copy; the domain returns 200 and sets its execution and cache headers.
+
+The proof now stops at `POST /functions/worker-function/deployments/template` with
+`Deployment output directory contains no publishable files`, after the archive is normalized
+with `rootDirectory: "app"`. `compute-runtime-proof` instead stops on its streamed domain
+chunk (`first:second` in one read). Both remain open; final9's counts are unchanged at
+79 passed, 9 failed.
+
+Bundle build59: `index_bg.wasm` 30,399,245 bytes, SHA-256
+`9fd0cfcb921c0409…`, revision `47c5421aeb`.

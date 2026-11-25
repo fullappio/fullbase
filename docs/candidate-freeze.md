@@ -1,21 +1,21 @@
 # Candidate freeze — Rust Worker on Cloudflare
 
 **Branch:** `work/migration-rust-cloudflare`
-**Frozen revision:** `f99156813c7ea851c6c09663ffc3973306d30b16` — *Stage transaction relations from the supplied document*, 2026-11-25 13:43 UTC
-**Frozen at:** 2026-11-25 13:47 UTC
+**Frozen revision:** `47c5421aeb8d9f96a8491e25759e1d58cfe6b71d` — *Rebuild compute domain responses with mutable headers and fix the compute fixture seed*, 2026-11-25 15:00 UTC
+**Frozen at:** 2026-11-25 15:01 UTC
 **Reference:** Appwrite `f5ceb0b92ad128b13f81110b85f63d044d426654`
-**Bundle:** `build/index_bg.wasm` — 30,397,796 bytes, SHA-256
-`147a2878bb2ea25b4ca1f059a48176df4eefd680a84b4b4b07abeda1b6cb10d5`
+**Bundle:** `build/index_bg.wasm` — 30,399,245 bytes, SHA-256
+`9fd0cfcb921c0409391cc658ffe7cac93e37606c413b449807c6a2adfe660219`
 **Migrations:** 131 files, `0001_platform.sql` … `0200_jobs_events.sql`
 **Verification:** `verify-candidate` and `check-candidate` exit `0`
-**Manifest:** `/tmp/opencode/manifest54.json` (144 artifacts, 30,983,854 bytes)
+**Manifest:** `/tmp/opencode/manifest59.json` (144 artifacts, 30,985,557 bytes)
 
 This is candidate-side evidence only. It does not claim Appwrite A/B parity, a Cloudflare
 deployment or a Console build; those inputs are absent from this machine.
 
 ## 1. What was frozen
 
-`/tmp/opencode/candidate-build54` contains only the release inputs a deployment reads:
+`/tmp/opencode/candidate-build59` contains only the release inputs a deployment reads:
 
 | Input | Source |
 |---|---|
@@ -30,7 +30,7 @@ No `target/`, `node_modules/`, `.wrangler/` or `.git/` path is present.
 
 ## 2. Bundle freshness
 
-`build/index_bg.wasm` was written at 2026-11-25 13:46Z by the pinned `worker-build`; it is
+`build/index_bg.wasm` was written at 2026-11-25 14:56Z by the pinned `worker-build`; it is
 newer than every `src/**/*.rs` and every migration in the frozen tree. The build exited 0.
 
 ## 3. Proof status at the freeze
@@ -52,12 +52,12 @@ Open automated proofs: `compute-execution`, `compute-runtime`, `database-transac
 ## 5. Verification commands
 
 ```sh
-target/debug/fullboard-migration freeze-candidate /tmp/opencode/candidate-build54 \
-  > /tmp/opencode/manifest54.json
-target/debug/fullboard-migration verify-candidate /tmp/opencode/candidate-build54 \
-  /tmp/opencode/manifest54.json
-target/debug/fullboard-migration check-candidate /tmp/opencode/manifest54.json
+target/debug/fullboard-migration freeze-candidate /tmp/opencode/candidate-build59 \
+  > /tmp/opencode/manifest59.json
+target/debug/fullboard-migration verify-candidate /tmp/opencode/candidate-build59 \
+  /tmp/opencode/manifest59.json
+target/debug/fullboard-migration check-candidate /tmp/opencode/manifest59.json
 ```
 
 Both verification commands returned 0 (`candidate manifest: 144 artifacts, 30983244 bytes,
-revision f99156813c7ea851c6c09663ffc3973306d30b16`, `working tree: clean`).
+revision 47c5421aeb8d9f96a8491e25759e1d58cfe6b71d`, `working tree: clean`).

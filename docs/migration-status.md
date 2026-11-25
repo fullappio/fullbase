@@ -154,11 +154,11 @@ seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
   est **verte** sur l'arbre courant (`edc2cb675d` puis correctifs de preuve) : sortie 0,
   145 avertissements, 0 erreur.
 - Le bundle Worker a été reconstruit avec succès : `worker-build` sortie 0 à 07:54,
-  `index_bg.wasm` de 30 397 796 octets (SHA-256 `147a2878…`).
+  `index_bg.wasm` de 30 399 245 octets (SHA-256 `9fd0cfcb…`).
 - La suite de preuves sans bundle (`run-proofs.mjs --check-sql`) passe : **19 passées,
   0 échec**, 67 vérifications SQL statiques, 77 preuves avec bundle remises à la campagne.
 - La campagne locale complète final9 (172 entrées) donne **79 preuves passées, 9 échecs, 81 manuelles et 3 seeds**. Le détail et la première assertion de chaque échec sont dans [`proof-run-final.md`](proof-run-final.md).
-- Le candidat est **gelé et vérifié** : 144 artefacts, bundle SHA-256 `147a2878…`,
+- Le candidat est **gelé et vérifié** : 144 artefacts, bundle SHA-256 `9fd0cfcb…`,
   131 migrations, `verify-candidate` et `check-candidate` sortent 0. Voir
   [`candidate-freeze.md`](candidate-freeze.md).
 - [`test-run.md`](test-run.md) consigne une exécution réelle des crates de base le
