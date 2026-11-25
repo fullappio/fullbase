@@ -41,7 +41,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -66,11 +66,14 @@ const passed = (id) => scenarios.push({ id: "compute-runtime-proof:" + id, statu
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
 function modules(bundle) {
+  const direct = existsSync(resolve(bundle, "entry.mjs"));
+  const root = direct ? bundle : resolve(bundle, "..");
+  const build = direct ? resolve(bundle, "build") : bundle;
   return [
-    { type: "ESModule", path: resolve(bundle, "entry.mjs") },
-    { type: "ESModule", path: resolve(bundle, "build/worker/shim.mjs") },
-    { type: "ESModule", path: resolve(bundle, "build/index.js") },
-    { type: "CompiledWasm", path: resolve(bundle, "build/index_bg.wasm") },
+    { type: "ESModule", path: resolve(root, "entry.mjs") },
+    { type: "ESModule", path: resolve(build, "worker/shim.mjs") },
+    { type: "ESModule", path: resolve(build, "index.js") },
+    { type: "CompiledWasm", path: resolve(build, "index_bg.wasm") },
   ];
 }
 
@@ -79,7 +82,7 @@ function options(bundle, overrides = {}) {
     host: "127.0.0.1",
     port: 0,
     modules: modules(bundle),
-    modulesRoot: resolve(bundle),
+    modulesRoot: existsSync(resolve(bundle, "entry.mjs")) ? resolve(bundle) : resolve(bundle, ".."),
     compatibilityDate: "2026-11-19",
     compatibilityFlags: ["enable_ctx_exports"],
     d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000000" },
