@@ -211,6 +211,11 @@ impl Source {
 /// re-encodes the bounded archive for the existing upload/build pipeline.
 pub(super) fn normalize_remote(bytes: &[u8], root_directory: &str) -> Result<Vec<u8>, String> {
     let source = Source::decode(bytes)?.without_root()?;
+    worker::console_log!(
+        "normalize root={root_directory:?} files={:?} dirs={:?}",
+        source.files.keys().take(5).collect::<Vec<_>>(),
+        source.directories.iter().take(5).collect::<Vec<_>>()
+    );
     let (files, directories) = source.into_output(root_directory)?;
     Source { files, directories }.encode()
 }
