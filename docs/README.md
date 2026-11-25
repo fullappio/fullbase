@@ -128,7 +128,9 @@ and the coverage tables to judge a surface.
 
 | Document | Kind | Status | What it gives you |
 |---|---|---|---|
-| [local-campaign.md](local-campaign.md) | proof log | proof log | `run-local-campaign.sh` inventory and isolated local execution. Last recorded run: 39 passed, 0 failed, 68 manual not run, 3 seeds skipped; the current inventory is 40 automated / 94 manual. |
+| [local-campaign.md](local-campaign.md) | proof log | proof log | `run-local-campaign.sh` inventory and isolated local execution. Current inventory: 172 proofs (88 automated / 81 manual / 3 seeds). |
+| [proof-run-final.md](proof-run-final.md) | proof log | executed | Final candidate campaign over the 172-entry inventory: **44 passed, 44 failed, 81 manual, 3 skipped**, with the first assertion of every failure and the targeted reruns. Candidate-only; not A/B parity. |
+| [candidate-freeze.md](candidate-freeze.md) | release record | verified | Frozen candidate: commit, bundle SHA-256, 131 migrations, 144 artifacts, `verify-candidate`/`check-candidate` both exit 0. |
 | [ab-parity.md](ab-parity.md) | harness guide | plan | `run-ab-parity.sh`: boots the frozen PHP reference and the Rust candidate, seeds both, diffs every registered HTTP manifest and tears down. **Implemented, never executed**; `--check` exits 2 on this machine and no parity result exists. |
 | [harness-validation.md](harness-validation.md) | validation | current | Validates every shell script, JavaScript proof and SQL proof query under `crates/fullboard/migration/`, plus the campaign runner; also records the stale counts listed below. |
 | [backup-restore.md](backup-restore.md) | harness guide | current | Local Miniflare D1/R2 backup, verify and restore harness with checksums and row counts; explicitly not a production backup. |
@@ -178,10 +180,8 @@ edited — re-check with `ls docs/*.md` before treating an entry as absent.
 
 | Missing document | Topic | Covered today by |
 |---|---|---|
-| `proof-run.md` | Per-run proof log for the final campaign | [harness-validation.md](harness-validation.md), [local-campaign.md](local-campaign.md) |
+| `proof-run.md` | Per-run proof log for the final campaign | [proof-run-final.md](proof-run-final.md) and [harness-validation.md](harness-validation.md) |
 | `proof-runner.md` | Runner design and invocation | [local-campaign.md](local-campaign.md) |
-| `load-results.md` | Measured nominal/peak/noisy results | [load-run.md](load-run.md) — campaigns unrun, no results exist |
-| `candidate-freeze.md` | Frozen candidate manifest: commit, tree hash, migration aggregate, bundle hash, scenarios, proof commands | Not written; [known-limitations.md](known-limitations.md) LIM-84 and [final-report.md](final-report.md) §10 track the gap |
 | `console-feature-parity.md` | Console parity plan | Superseded by [console-cloud-parity.md](console-cloud-parity.md) and [console-feature-gaps.md](console-feature-gaps.md) |
 
 To add one: create the file, replace its row with a link in the matching section above, and
