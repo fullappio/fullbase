@@ -776,3 +776,30 @@ this is the next open defect.
 
 Bundle build54: `index_bg.wasm` 30,397,796 bytes, SHA-256
 `147a2878bb2ea25b…`, revision `f99156813c`.
+
+## Campaign final9
+
+Fresh bundle: build57, `index_bg.wasm` 30,397,796 bytes, SHA-256
+`147a2878bb2ea25b…`. Result (14:06–14:42Z):
+
+**79 passed, 9 failed, 81 manual, 3 skipped** on 172 entries, exit 1. Candidate-only;
+no reference endpoint was contacted. `database-transaction-lifecycle-proof` now passes.
+
+Remaining failures:
+
+| Proof | First failure |
+|---|---|
+| `compute-execution-proof.mjs` | fixture seed FK on the pinned `worker-next` deployment |
+| `compute-runtime-proof.mjs` | domain response 500 instead of 200 |
+| `fuzz-http.mjs` | HTTP-edge expectations |
+| `operations-proof.mjs` | usage gauge project count 2 !== 1 |
+| `project-platform-proof.mjs` | audit count 3 (SMTP/LDAP updates are 501) |
+| `reviews-proof.mjs` | Miniflare disposed during a queue dispatch |
+| `vcs-proof.mjs` | failed callback leaves three state claims |
+| `webhooks-delivery-proof.mjs` | third manual retry expected 404, got 200 |
+| `worker-delivery-proof.mjs` | third settled wake not delivered by the local queue |
+
+The transaction fix: a single `auth AS MATERIALIZED` CTE replaced four inlined copies of the
+granted predicate (expression depth), the statement-budget check now runs before the legacy
+operation-count gate, and the fixture uses the parser's `relatedCollection` field so the
+many-to-many junction is planned. The proof passes end to end.

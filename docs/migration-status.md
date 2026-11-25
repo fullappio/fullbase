@@ -157,7 +157,7 @@ seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
   `index_bg.wasm` de 30 397 796 octets (SHA-256 `147a2878…`).
 - La suite de preuves sans bundle (`run-proofs.mjs --check-sql`) passe : **19 passées,
   0 échec**, 67 vérifications SQL statiques, 77 preuves avec bundle remises à la campagne.
-- La campagne locale complète final8 (172 entrées) donne **77 preuves passées, 11 échecs, 81 manuelles et 3 seeds** ; le rerun ciblé du planificateur porte le bilan observé à **78 passées, 10 ouvertes**. Le détail et la première assertion de chaque échec sont dans [`proof-run-final.md`](proof-run-final.md).
+- La campagne locale complète final9 (172 entrées) donne **79 preuves passées, 9 échecs, 81 manuelles et 3 seeds**. Le détail et la première assertion de chaque échec sont dans [`proof-run-final.md`](proof-run-final.md).
 - Le candidat est **gelé et vérifié** : 144 artefacts, bundle SHA-256 `147a2878…`,
   131 migrations, `verify-candidate` et `check-candidate` sortent 0. Voir
   [`candidate-freeze.md`](candidate-freeze.md).

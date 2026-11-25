@@ -35,11 +35,8 @@ newer than every `src/**/*.rs` and every migration in the frozen tree. The build
 
 ## 3. Proof status at the freeze
 
-The final8 campaign (bundle build48) recorded **77 passed, 11 failed, 81 manual, 3 skipped**
-on 172 entries. A targeted rerun of `worker-scheduler-proof` then passed, so the observed
-automated result is **78 passed, 10 open**. The bundle build50 contains the retention/VCS
-ledger changes from after final8; it was not put through a second full campaign before this
-freeze.
+The final9 campaign (bundle build57, same SHA-256 as build54) recorded **79 passed, 9 failed,
+81 manual, 3 skipped** on 172 entries. The transaction lifecycle proof now passes.
 
 Open automated proofs: `compute-execution`, `compute-runtime`, `database-transaction-lifecycle`,
 `fuzz-http`, `operations`, `project-platform`, `reviews`, `vcs`, `webhooks-delivery`,
