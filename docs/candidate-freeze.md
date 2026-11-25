@@ -63,8 +63,11 @@ target/debug/fullboard-migration verify-candidate /tmp/opencode/candidate-build6
 target/debug/fullboard-migration check-candidate /tmp/opencode/manifest66.json
 ```
 
-Both verification commands returned 0 (`candidate manifest: 144 artifacts, 31021753 bytes,
-revision fd1fafbf7b524c963bc1d232551f468f0710c0ff`, `working tree: clean`).
+Both verification commands returned 0 at freeze time (`candidate manifest: 144 artifacts,
+31021753 bytes, revision fd1fafbf7b524c963bc1d232551f468f0710c0ff`, `working tree: clean`).
+`verify-candidate` compares the checked-out revision with the frozen one, so it must run on
+`fd1fafbf`; the documentation commits after it change no deploy input. `check-candidate`
+still exits 0 on the current HEAD.
 
 ## 6. Superseded freeze
 
