@@ -217,7 +217,7 @@ struct CursorRow {
 
 async fn get(db: &D1Database, grant: &Grant<'_>, raw: &str) -> Result<Response> {
     let Some(id) = decode_id(raw) else {
-        return invalid_parameter("profileId", "Value must be a valid UID");
+        return not_found();
     };
     let row = db
         .prepare(format!("SELECT {MODEL} AS response FROM platform_video_profiles WHERE project_id=?1 AND id=?2"))

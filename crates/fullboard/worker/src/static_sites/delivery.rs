@@ -20,9 +20,9 @@ pub(super) async fn send(
     let original = &served.asset;
     // A preview banner is appended as plain bytes, so the response switches to
     // the identity representation even when the client accepts a compressed one.
-    let encoding = if branding(branded, original, encoding) { None } else { encoding };
+    let banner = branded && original.content_type.starts_with("text/html");
+    let encoding = if banner { None } else { encoding };
     let asset = served.representation(encoding);
-    let banner = branding(branded, original, encoding);
     let etag = match (banner, encoding) {
         (true, _) => format!("\"{}-{:x}\"", original.sha256, Sha256::digest(PREVIEW_BANNER)),
         (false, Some(coding)) => format!("\"{}-{coding}\"", asset.sha256),

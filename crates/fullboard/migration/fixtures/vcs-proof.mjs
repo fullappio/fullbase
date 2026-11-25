@@ -1336,9 +1336,11 @@ try {
     .bind(projectA, githubDeployment.id)
     .first();
   assert.ok(await bucket.get(part.object_key), "the source object is in FILES");
+  const outboxPattern = `functions.fn-a.deployments.${githubDeployment.id}.create`;
+  console.error("vcs outbox pattern", JSON.stringify(outboxPattern), outboxPattern.length);
   const outbox = await db
     .prepare("SELECT count(*) AS total FROM platform_outbox WHERE project_id=?1 AND event LIKE ?2")
-    .bind(projectA, `functions.fn-a.deployments.${githubDeployment.id}.create`)
+    .bind(projectA, outboxPattern)
     .first();
   assert.equal(outbox.total, 1, "the deployment creation is audited once");
   await db

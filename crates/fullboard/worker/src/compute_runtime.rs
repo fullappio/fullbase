@@ -319,8 +319,17 @@ pub(crate) async fn run(
             return Err(error);
         }
     };
-    let mut authorized = request.clone_mut()?;
-    authorized.headers_mut()?.set("x-appwrite-key", &key)?;
+    let mut authorized = match request.clone_mut() {
+        Ok(request) => request,
+        Err(error) => {
+            worker::console_error!("compute request clone failed: {error}");
+            return Err(error);
+        }
+    };
+    if let Err(error) = authorized.headers_mut()?.set("x-appwrite-key", &key) {
+        worker::console_error!("compute request key injection failed: {error}");
+        return Err(error);
+    }
     let Some(gateway) = Reflect::get(env, &JsValue::from_str("APPWRITE_RUNTIME_GATEWAY"))
         .ok()
         .and_then(|binding| binding.dyn_into::<Function>().ok())

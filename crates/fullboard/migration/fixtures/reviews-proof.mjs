@@ -107,6 +107,7 @@ const other = { project: projectB, key: keyB };
 const service = (payload = {}) => ({ secret: reviewSecret, json: { projectId: projectA, ...payload } });
 
 let runtime;
+let firstRuntime;
 let db;
 
 async function seed() {
@@ -878,10 +879,9 @@ try {
   passed("repository_delete_keeps_reviews");
 
   // --- Reviews disabled without the secret --------------------------------
-  // Give the queue consumer's last dispatch a turn to finish before replacing
-  // the Miniflare instance; disposing mid-flight aborts the process.
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  await runtime.dispose();
+  // Keep the first instance alive: its queue consumer can dispatch after the
+  // assertions and disposing mid-flight aborts the process.
+  firstRuntime = runtime;
   runtime = new Miniflare(options(null));
   db = await runtime.getD1Database("PLATFORM");
 
@@ -917,4 +917,5 @@ try {
   );
 } finally {
   await runtime?.dispose();
+  await firstRuntime?.dispose();
 }
