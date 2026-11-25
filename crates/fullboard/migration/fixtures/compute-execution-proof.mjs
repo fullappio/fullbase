@@ -498,15 +498,15 @@ try {
   await seedResource(projectA, "function", "worker-site", "1", { active: "site-active" });
   await seedResource(projectB, "function", "worker-site", "1", { active: "site-active" });
   // A pending deployment gives domain resolution a reason to keep the active one.
-  await seedDeployment(projectA, "function", "worker-function", "1", "worker-next", "2", {
+  await seedDeployment(projectA, "function", "worker-function", "2", "worker-next", "1", {
     status: "building",
     bundle: false,
     document: { buildLogs: "Queued build.\n" },
   });
   await seedRule(projectA, "rule-compute-a", "compute-proof-a.compute.example.com", "function", "worker-function", {
     deployment: "worker-next",
-    deploymentSequence: "1",
-    resourceSequence: "2",
+    deploymentSequence: "2",
+    resourceSequence: "1",
   });
   await seedRule(projectB, "rule-compute-b", "compute-proof-b.compute.example.com", "function", "worker-function", {
     deployment: "worker-active",

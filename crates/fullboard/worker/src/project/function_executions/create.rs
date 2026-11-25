@@ -263,7 +263,13 @@ pub(super) async fn respond(
     }
     let mut headers = Vec::new();
     if let Some((response, body)) = outcome {
-        headers.extend(response.headers().entries().map(|(name, value)| json!({"name":name,"value":value})));
+        headers.extend(
+            response
+                .headers()
+                .entries()
+                .filter(|(name, _)| !name.starts_with("x-appwrite-"))
+                .map(|(name, value)| json!({"name":name,"value":value})),
+        );
         document["responseBody"] = body.into();
     }
     headers.push(json!({"name":"x-appwrite-execution-id","value":id}));
