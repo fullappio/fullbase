@@ -11,52 +11,52 @@ candidate bundle only.
 | Field | Value |
 |---|---|
 | Bundle directory | `crates/fullboard/worker/build` |
-| `index_bg.wasm` SHA-256 | `0e2a202af7c20782b6847a950029805cee0f1cdcce90cd13d13b974147d5fa80` |
-| `index_bg.wasm` size | 30,288,532 bytes |
-| `index_bg.wasm` mtime | 2026-11-25T03:30:26Z |
-| Commit at run start | `90867c1856` |
-| Commit at run end | `e73dc85eb2` (HEAD advanced during the run; see caveats) |
+| `index_bg.wasm` SHA-256 | `3e93ac1c215337b8d6d74740d155cfccb4e51d62c11bcb6e465cdc1f0bc7a6e9` |
+| `index_bg.wasm` size | 30,289,510 bytes |
+| `index_bg.wasm` mtime | 2026-11-25T04:44:38Z |
+| Commit at run start | `fc5fbcae72` |
+| Commit at run end | `dfe2403096` (docs-only change during the run; see caveats) |
 | Migration files | 131 (`crates/fullboard/worker/migrations/*.sql`), applied per proof state |
 | Wrangler | 4.166.0 (pinned, `--local`) |
 | Node | v24.22.2 |
 | Migration binary | `target/debug/fullboard-migration`, mtime 2026-11-25T02:51:32Z |
-| Started | 2026-11-25T03:31:30Z |
-| Finished | 2026-11-25T04:07:16Z |
+| Started | 2026-11-25T04:53:05Z |
+| Finished | 2026-11-25T05:28:48Z |
 | Mode | `--keep-going` |
-| Work directory | `/tmp/fullboard-campaign-final5` |
-| Runner log | `/tmp/opencode/final-campaign-final5.log` |
+| Work directory | `/tmp/fullboard-campaign-final6` |
+| Runner log | `/tmp/opencode/final-campaign-final6.log` |
 | Exit status | `1` (at least one proof failed) |
 
 Command:
 
 ```sh
 nice -n 10 bash crates/fullboard/migration/run-local-campaign.sh \
-  crates/fullboard/worker/build /tmp/fullboard-campaign-final5 --keep-going
+  crates/fullboard/worker/build /tmp/fullboard-campaign-final6 --keep-going
 ```
 
 ## Result
 
-- **88 automated proofs**: 44 passed, 44 failed.
+- **88 automated proofs**: 49 passed, 39 failed.
 - **81 manual proofs**: not executed (13 `.mjs`, 68 `.sql`).
 - **3 skipped seeds**: input-state files, not executable proofs.
 - **172 inventory entries** in total.
 - All automated proofs are `.mjs` (`mode: auto`); no `.sql` proof runs automatically.
-- Of the 44 failures, 43 exited 1 with an assertion or explicit error; one
-  (`videos-api-proof.mjs`) exited 143 (SIGTERM) with no assertion text.
+- Of the 39 failures, 38 exited 1 with an assertion or explicit error;
+  one (`videos-api-proof.mjs`) exited 143 (SIGTERM) with no assertion text.
 
 ## Automated results
 
 | # | Proof | Status | First failure |
 |---:|---|---|---|
 | 1 | `abuse-proof.mjs` | passed | — |
-| 2 | `abuse-writes-proof.mjs` | **failed** (exit 1) | guest_write_refused: expected 429, got 201: {"n":"guest-overflow","$id":"guest-overflow","$databaseId":"writes-db","$collectionId":"writes-items","$permissions":["read(\… |
+| 2 | `abuse-writes-proof.mjs` | passed | — |
 | 3 | `access-proof.mjs` | passed | — |
 | 4 | `account-auth-proof.mjs` | passed | — |
 | 5 | `account-flow-proof.mjs` | **failed** (exit 1) | The expression evaluated to a falsy value: assert.ok(refreshStatuses.includes(200)) |
 | 6 | `account-router-proof.mjs` | **failed** (exit 1) | impersonated session read: {"message":"The current user is not authorized to perform the requested action.","code":401,"type":"user_unauthorized","version":"2.7.2"} (401… |
 | 7 | `alerts-proof.mjs` | passed | — |
 | 8 | `auth-secrets-proof.mjs` | passed | — |
-| 9 | `avatars-proof.mjs` | **failed** (exit 1) | PUT /v1/teams/photo-team/photo: 404 {"message":"Route not found. Please ensure the endpoint is configured correctly and that the API route is valid for this SDK version.… |
+| 9 | `avatars-proof.mjs` | **failed** (exit 1) | the alias answers like the canonical route |
 | 10 | `backup-restore-proof.mjs` | passed | — |
 | 11 | `catalog-schema-proof.mjs` | passed | — |
 | 12 | `cleanup-indexes-proof.mjs` | passed | — |
@@ -68,13 +68,13 @@ nice -n 10 bash crates/fullboard/migration/run-local-campaign.sh \
 | 18 | `console-admin-proof.mjs` | **failed** (exit 1) | Expected values to be strictly equal: actual 'user_unauthorized' !== expected 'general_access_forbidden' |
 | 19 | `console-key-proof.mjs` | passed | — |
 | 20 | `cors-proof.mjs` | passed | — |
-| 21 | `database-aggregate-vector-proof.mjs` | **failed** (exit 1) | GET /databases/aggregate-db/collections/movies/documents: expected 200, got 500: {"message":"An internal server error occurred.","code":500,"type":"general_server_error"… |
+| 21 | `database-aggregate-vector-proof.mjs` | passed | — |
 | 22 | `database-bulk-concurrency-proof.mjs` | passed | — |
 | 23 | `database-pagination-proof.mjs` | passed | — |
-| 24 | `database-query-operators-proof.mjs` | **failed** (exit 1) | /databases/query-operators-db/collections/articles/indexes/fts_title did not become available |
-| 25 | `database-relation-integrity-proof.mjs` | **failed** (exit 1) | POST /databases/relation-db/collections/parents/attributes/relationship: expected 202, got 400: {"message":"Invalid `type` param","code":400,"type":"general_argument_inv… |
-| 26 | `database-relation-join-proof.mjs` | **failed** (exit 1) | POST /account/sessions/email: expected 200, got 201: {"$id":"6b065859eb9880914259","$createdAt":"2026-11-25T03:39:05.930Z","$updatedAt":"2026-11-25T03:39:05.930Z","expir… |
-| 27 | `database-transaction-lifecycle-proof.mjs` | **failed** (exit 1) | Expected values to be strictly deep-equal: actual   'create', !== expected   'increment', |
+| 24 | `database-query-operators-proof.mjs` | passed | — |
+| 25 | `database-relation-integrity-proof.mjs` | passed | — |
+| 26 | `database-relation-join-proof.mjs` | **failed** (exit 1) | API key sees both joined orders: actual [] !== expected [ |
+| 27 | `database-transaction-lifecycle-proof.mjs` | **failed** (exit 1) | Expected values to be strictly deep-equal |
 | 28 | `embeddings-proof.mjs` | passed | — |
 | 29 | `fuzz-http.mjs` | **failed** (exit 1) | The input did not match the regular expression /fuzz-user-a/. Input |
 | 30 | `graphql-proof.mjs` | passed | — |
@@ -85,8 +85,8 @@ nice -n 10 bash crates/fullboard/migration/run-local-campaign.sh \
 | 35 | `jobs-events-proof.mjs` | **failed** (exit 1) | Expected values to be strictly equal (401 !== 204) |
 | 36 | `jwt-jwks-proof.mjs` | **failed** (exit 1) | no session row means a sessionless token ('jwt-session' !== '') |
 | 37 | `media-objects-proof.mjs` | passed | — |
-| 38 | `messaging-delivery-hardening-proof.mjs` | **failed** (exit 1) | Timed out waiting for a terminal status for scheduled |
-| 39 | `messaging-dispatch-proof.mjs` | **failed** (exit 1) | Message did not reach a final delivery state for topic-collision |
+| 38 | `messaging-delivery-hardening-proof.mjs` | passed | — |
+| 39 | `messaging-dispatch-proof.mjs` | **failed** (exit 1) | unexpected MQTT packet (4 !== 13) |
 | 40 | `messaging-providers-proof.mjs` | passed | — |
 | 41 | `messaging-target-sequence-proof.mjs` | passed | — |
 | 42 | `migrations-api-proof.mjs` | passed | — |
@@ -116,7 +116,7 @@ nice -n 10 bash crates/fullboard/migration/run-local-campaign.sh \
 | 66 | `runtimes-proof.mjs` | **failed** (exit 1) | flutter keeps a supported build runtime |
 | 67 | `s3-gateway-proof.mjs` | passed | — |
 | 68 | `services-proof.mjs` | passed | — |
-| 69 | `session-lifecycle-proof.mjs` | **failed** (exit 1) | PATCH /account/sessions/6b065c313ff735a753c3: expected 200, got 409: {"message":"The session or provider settings changed concurrently. Retry the request.","code":409,"t… |
+| 69 | `session-lifecycle-proof.mjs` | **failed** (exit 1) | PATCH /account/sessions/6b066f47a930b737a860: expected 200, got 409: {"message":"The session or provider settings changed concurrently. Retry the request.","code":409,"t… |
 | 70 | `session-refresh-proof.mjs` | **failed** (exit 1) | table platform_users has no column named alerts_unsubscribed |
 | 71 | `sql-index-proof.mjs` | passed | — |
 | 72 | `static-sites-proof.mjs` | **failed** (exit 1) | Expected values to be strictly equal: actual '�\x07�<h1>A index</h1>\x03' !== expected '<h1>A index</h1>' |
@@ -140,16 +140,7 @@ nice -n 10 bash crates/fullboard/migration/run-local-campaign.sh \
 ## Failures in detail
 
 First failing assertion or first failure signal per proof, from the proof's own
-`stderr.log`/`stdout.log` under `/tmp/fullboard-campaign-final5/proofs/<name>/`.
-
-### `abuse-writes-proof.mjs` — exit 1
-
-- First failure: guest_write_refused: expected 429, got 201: {"n":"guest-overflow","$id":"guest-overflow","$databaseId":"writes-db","$collectionId":"writes-items","$permissions":["read(\"any\")"],"$createdAt":"2026-11-25T03:32:01.665Z","$updatedAt":"2026-11-25T03:32:01.665Z","$sequence":"243"} (201 !== 429)
-- Evidence:
-  ```text
-  201 !== 429
-  ```
-- Location: `abuse-writes-proof.mjs:316:3`
+`stderr.log`/`stdout.log` under `/tmp/fullboard-campaign-final6/proofs/<name>/`.
 
 ### `account-flow-proof.mjs` — exit 1
 
@@ -167,12 +158,8 @@ First failing assertion or first failure signal per proof, from the proof's own
 
 ### `avatars-proof.mjs` — exit 1
 
-- First failure: PUT /v1/teams/photo-team/photo: 404 {"message":"Route not found. Please ensure the endpoint is configured correctly and that the API route is valid for this SDK version. Refer to the API docs for more details.","code":404,"type":"general_route_not_found","version":"2.7.2"} (404 !== 200)
-- Evidence:
-  ```text
-  404 !== 200
-  ```
-- Location: `avatars-proof.mjs:949:22`
+- First failure: the alias answers like the canonical route
+- Location: `avatars-proof.mjs:959:12`
 
 ### `compute-execution-proof.mjs` — exit 1
 
@@ -208,29 +195,21 @@ First failing assertion or first failure signal per proof, from the proof's own
   ```
 - Location: `console-admin-proof.mjs:458:10`
 
-### `database-aggregate-vector-proof.mjs` — exit 1
-
-- First failure: GET /databases/aggregate-db/collections/movies/documents: expected 200, got 500: {"message":"An internal server error occurred.","code":500,"type":"general_server_error","version":"2.7.2"}
-- Location: `database-aggregate-vector-proof.mjs:128:12`
-
-### `database-query-operators-proof.mjs` — exit 1
-
-- First failure: /databases/query-operators-db/collections/articles/indexes/fts_title did not become available
-- Location: `database-query-operators-proof.mjs:175:3`
-
-### `database-relation-integrity-proof.mjs` — exit 1
-
-- First failure: POST /databases/relation-db/collections/parents/attributes/relationship: expected 202, got 400: {"message":"Invalid `type` param","code":400,"type":"general_argument_invalid","version":"2.7.2"}
-- Location: `database-relation-integrity-proof.mjs:122:3`
-
 ### `database-relation-join-proof.mjs` — exit 1
 
-- First failure: POST /account/sessions/email: expected 200, got 201: {"$id":"6b065859eb9880914259","$createdAt":"2026-11-25T03:39:05.930Z","$updatedAt":"2026-11-25T03:39:05.930Z","expire":"2027-11-25T03:39:05.930Z","userId":"join-client","provider":"email","providerUid":"join-proof@example.test","ip":"127.0.0.1","countryCode":"ch","factors":["password"],"providerAccessToken":"","providerAccessTokenExpiry":"","providerRefreshToken":"","osCode":"","osName":"","osVersion":"","clientType":"","clientCode":"","clientName":"","clientVersion":"","clientEngine":"","clientEngineVersion":"","deviceName":"","deviceBrand":"","deviceModel":"","mfaUpdatedAt":"","countryName":"Switzerland","userName":"Join client","current":true,"secret":""}
-- Location: `database-relation-join-proof.mjs:141:19`
+- First failure: API key sees both joined orders: actual [] !== expected [
+- Evidence:
+  ```text
+  + []
+  - [
+  -   'order-hidden',
+  -   'order-visible'
+  ```
+- Location: `database-relation-join-proof.mjs:199:10`
 
 ### `database-transaction-lifecycle-proof.mjs` — exit 1
 
-- First failure: Expected values to be strictly deep-equal: actual   'create', !== expected   'increment',
+- First failure: Expected values to be strictly deep-equal
 - Evidence:
   ```text
   [
@@ -277,15 +256,14 @@ First failing assertion or first failure signal per proof, from the proof's own
   ```
 - Location: `jwt-jwks-proof.mjs:481:10`
 
-### `messaging-delivery-hardening-proof.mjs` — exit 1
-
-- First failure: Timed out waiting for a terminal status for scheduled
-- Location: `messaging-delivery-hardening-proof.mjs:327:21`
-
 ### `messaging-dispatch-proof.mjs` — exit 1
 
-- First failure: Message did not reach a final delivery state for topic-collision
-- Location: `messaging-dispatch-proof.mjs:249:18`
+- First failure: unexpected MQTT packet (4 !== 13)
+- Evidence:
+  ```text
+  4 !== 13
+  ```
+- Location: `messaging-dispatch-proof.mjs:662:20`
 
 ### `new-services-smoke.mjs` — exit 1
 
@@ -395,7 +373,7 @@ First failing assertion or first failure signal per proof, from the proof's own
 
 ### `session-lifecycle-proof.mjs` — exit 1
 
-- First failure: PATCH /account/sessions/6b065c313ff735a753c3: expected 200, got 409: {"message":"The session or provider settings changed concurrently. Retry the request.","code":409,"type":"general_conflict","version":"2.7.2"}
+- First failure: PATCH /account/sessions/6b066f47a930b737a860: expected 200, got 409: {"message":"The session or provider settings changed concurrently. Retry the request.","code":409,"type":"general_conflict","version":"2.7.2"}
 - Location: `session-lifecycle-proof.mjs:707:3`
 
 ### `session-refresh-proof.mjs` — exit 1
@@ -474,6 +452,7 @@ First failing assertion or first failure signal per proof, from the proof's own
 - Evidence:
   ```text
   the only failure signal is the 501 http_error event; the proof never printed its catch block
+  the same 143 exit and 501 event reproduced in the previous run (final5)
   ```
 
 ### `webhooks-delivery-proof.mjs` — exit 1
@@ -508,7 +487,7 @@ First failing assertion or first failure signal per proof, from the proof's own
 The runner classifies these as `manual`: it has no automated comparator for them, or
 they need a reference run, Docker/PHP, or a hand-seeded state. **They did not run and
 are not counted as passed.** Full per-file reasons are in
-`/tmp/fullboard-campaign-final5/summary.md`.
+`/tmp/fullboard-campaign-final6/summary.md`.
 
 ### Manual `.mjs` (13)
 
@@ -610,67 +589,19 @@ are not counted as passed.** Full per-file reasons are in
 1. **Candidate-only, not parity.** No reference endpoint, no A/B harness, no registered
    parity manifest. See [testing-strategy.md](testing-strategy.md) for the status
    vocabulary.
-2. **The tree moved during the run.** The run started at `90867c1856` (fixtures tree
-   `3190d22a7a4a8bed1d6749267914622943d0ee73`) and HEAD advanced to `e73dc85eb2` at
-   03:41:28Z (fixtures tree `0a8443114bb852ee126cdd6282e22b2cd4d8cd63`). That commit
-   edited `database-relation-integrity-proof.mjs` and `database-relation-join-proof.mjs`
-   — both of which had already failed earlier in the run — and changed
-   `worker/src/schema_writes.rs` and `worker/src/schema_writes/jobs.rs`, code that is
-   **not** in the measured bundle. Results therefore mix one bundle with two fixture
-   trees; a frozen re-run is required before quoting them as the state of `e73dc85eb2`.
-3. **The bundle predates HEAD.** After `e73dc85eb2`, `worker/src` differs from the measured
-   bundle by those two files, so bundle freshness no longer holds against HEAD.
-4. **Operator binary freshness was not re-established.** `fullboard-migration` was used with
+2. **Code and fixtures were frozen before the run.** The run started at `fc5fbcae72`
+   (04:52:58Z), which updated `database-aggregate-vector-proof.mjs` and
+   `database-query-operators-proof.mjs`; the bundle was built at 04:44:38Z and no
+   `worker/src/**/*.rs` file is newer than `index_bg.wasm`. HEAD then advanced to
+   `dfe2403096` at 04:58:31Z, which touched only `docs/candidate-freeze.md`. The
+   measured bundle, Worker sources and fixtures therefore agree for the whole run.
+3. **Operator binary freshness was not re-established.** `fullboard-migration` was used with
    mtime 2026-11-25T02:51:32Z. Proofs that invoke it ran against that binary, not one
    rebuilt from the measured commit.
-5. **One proof was terminated by signal.** `videos-api-proof.mjs` exited 143 (SIGTERM);
-   nothing in the runner or its log records who sent the signal, so its result is
-   inconclusive rather than a clean assertion failure.
-6. Counts describe this inventory only. Re-derive with
+4. **One proof was terminated by signal.** `videos-api-proof.mjs` exited 143 (SIGTERM);
+   nothing in the runner or its log records who sent the signal. The same 143 exit and
+   501 thumbnail response reproduced in the previous run, so its result is inconclusive
+   rather than a clean assertion failure.
+5. Counts describe this inventory only. Re-derive with
    `crates/fullboard/migration/run-local-campaign.sh --list`.
 
-
-## Post-run targeted reruns (build15/17, 04:15–04:17Z)
-
-The final5 run used bundle build15. Two additional bundles were built afterwards to
-carry fixes found while triaging the failures, and a targeted rerun selected the
-previously failing proofs:
-
-- Bundle build17: `index_bg.wasm` SHA-256 `ddef6725332925a1…`, 30,288,583 bytes, 04:12Z.
-- Command: `run-local-campaign.sh … --keep-going --only <8 proofs>`.
-- Result: **2 passed, 6 failed** on that selected set.
-
-| Proof | Targeted result | First failure |
-|---|---|---|
-| `database-relation-integrity-proof.mjs` | **passed** | — (the `relationType` parameter is now accepted) |
-| `database-relation-join-proof.mjs` | failed | attribute create rejected a missing `required`; fixed in build18 and pending re-run |
-| `database-query-operators-proof.mjs` | failed | `distanceLessThan` returned `400 general_query_invalid` |
-| `messaging-dispatch-proof.mjs` | failed | `unexpected MQTT packet 4 !== 13` (the delivery CTE `project_id` bug is fixed, the MQTT frame assertion still fails) |
-| `messaging-delivery-hardening-proof.mjs` | failed | see its log |
-| `compute-runtime-proof.mjs` | failed | `no such table: platform_catalog_sequences` in the proof's own migration splitter |
-| `compute-models-proof.mjs` | failed | created function `$createdAt` is not ISO 8601 |
-| `avatars-proof.mjs` | failed | `PUT /v1/teams/:teamId/photo` returns `404 general_route_not_found` |
-
-These reruns do **not** change the final5 pass/fail counts above; they are recorded so
-that the fixes already landed are not reported as still failing. The candidate is not
-parity evidence and none of the 150 registered parity manifests was executed.
-
-### Build18 follow-up (04:22Z)
-
-Build18 (`index_bg.wasm` 30,288,728 bytes, SHA-256 `fd5c2918fb28d276…`) made the
-optional attribute `required` flag default to false. Re-running the relation-join
-proof after that fix advances past attribute provisioning and fails later: the API-key
-join returns an empty list (`API key sees both joined orders`). This is a candidate
-behaviour finding, not a harness error, and remains open.
-
-### Build18–20 fixes (04:22–04:44Z)
-
-- `required` on attribute create now defaults to false; `relationType` is accepted.
-- Fulltext schema jobs bind the correct parameter counts, and the aggregate `GROUP BY`/`HAVING`
-  tail is placed after the source predicates (the previous SQL had `... HAVING ... FROM ...`,
-  which returned 500). The aggregate proof now gets past the group-by request and fails later
-  at a VectorsDB collections scope.
-- The avatars alias proof passed the route and failed only on alias/canonical byte equality.
-- The messaging delivery CTE now selects `project_id`; the proof reaches MQTT and fails on a
-  frame assertion.
-Final build20: `index_bg.wasm` 30,289,510 bytes, SHA-256 `3e93ac1c215337b8…`, 04:44Z.
