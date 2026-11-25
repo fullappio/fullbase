@@ -255,17 +255,25 @@ async fn drained(db: &D1Database, project: &str) -> Result<bool> {
     if tables.is_empty() {
         return Ok(true);
     }
-    let query = tables
-        .iter()
-        .map(|table| format!("SELECT 1 FROM {} WHERE project_id=?1", quote(table)))
-        .collect::<Vec<_>>()
-        .join(" UNION ALL ");
-    Ok(db
-        .prepare(format!("SELECT 1 AS present FROM ({query}) LIMIT 1"))
-        .bind_refs([&D1Type::Text(project)])?
-        .first::<u8>(Some("present"))
-        .await?
-        .is_none())
+    // D1 limits a compound SELECT to 100 terms; the catalog has more tenant
+    // tables than that.
+    for chunk in tables.chunks(80) {
+        let query = chunk
+            .iter()
+            .map(|table| format!("SELECT 1 FROM {} WHERE project_id=?1", quote(table)))
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ");
+        let present = db
+            .prepare(format!("SELECT 1 AS present FROM ({query}) LIMIT 1"))
+            .bind_refs([&D1Type::Text(project)])?
+            .first::<u8>(Some("present"))
+            .await?
+            .is_some();
+        if present {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 async fn delete_project(db: &D1Database, project: &str) -> Result<usize> {

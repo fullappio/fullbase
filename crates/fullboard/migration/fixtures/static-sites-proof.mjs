@@ -271,12 +271,13 @@ function header(response, name) {
   // MF-Content-Encoding, and its edge emulation drops it for `*` and invents it
   // for a re-encoded identity body. The worker's ETag carries the actual
   // representation suffix, which survives both rewrites.
-  const moved = response.headers.get("mf-content-encoding");
-  if (moved !== null) {
-    return moved;
-  }
   const etag = response.headers.get("etag") ?? "";
-  return etag.endsWith('-br"') ? "br" : etag.endsWith('-gzip"') ? "gzip" : null;
+  if (etag.endsWith('-br"')) return "br";
+  if (etag.endsWith('-gzip"')) return "gzip";
+  // Only fall back to the emulated header when the ETag carries no suffix: the
+  // edge labels an identity preview-banner body as compressed because the
+  // client accepted br, even though the worker sent plain bytes.
+  return response.headers.get("mf-content-encoding");
 }
 
 function jwt(claims) {
@@ -808,6 +809,9 @@ try {
     headers: { "accept-encoding": "br", "x-appwrite-key": internalKey({ bannerDisabled: false }) },
   });
   assert.equal(bannerWithVariants.status, 200);
+  if (header(bannerWithVariants, "content-encoding") !== null) {
+    console.error("banner headers", [...bannerWithVariants.headers.entries()]);
+  }
   assert.equal(header(bannerWithVariants, "content-encoding"), null);
   assert.match(bannerWithVariants.body, /A index/);
   assert.match(bannerWithVariants.body, /Preview by/);

@@ -480,7 +480,14 @@ async fn create(
             args.iter().chain([&D1Type::Text(user.map_or("", |user| &user.user_id)), &D1Type::Text(&iso(now)?)]),
         )?,
     );
-    if !super::authenticate::inserted(&db.batch(statements).await?)? {
+    let results = match db.batch(statements).await {
+        Ok(results) => results,
+        Err(error) => {
+            worker::console_error!("device create batch failed: {error}");
+            return Err(error);
+        }
+    };
+    if !super::authenticate::inserted(&results)? {
         return Denial::Unauthorized.response();
     }
     present(request, env, db, project, &proof, 201, Some(trusted)).await

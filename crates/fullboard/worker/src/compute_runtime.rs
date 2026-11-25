@@ -206,7 +206,8 @@ impl Deployment<'_> {
             Err(response) => return Ok(response),
         };
         let id = identifiers::unique()?;
-        let mut forwarded = forwarded_request(request, &id, "http", "")?;
+        let mut forwarded = request.clone_mut()?;
+        forwarded_request(&mut forwarded, &id, "http", "")?;
         let started = Date::now().as_millis();
         let mut response = run(env, db, self, bundle, &mut forwarded).await?;
         if self.kind == "function" {
@@ -352,8 +353,12 @@ fn unavailable() -> Result<Response> {
     http::error(503, "general_service_unavailable", "The deployment Worker bundle is unavailable.")
 }
 
-pub(crate) fn forwarded_request(request: &Request, execution: &str, trigger: &str, user: &str) -> Result<Request> {
-    let mut forwarded = request.clone_mut()?;
+pub(crate) fn forwarded_request(
+    forwarded: &mut Request,
+    execution: &str,
+    trigger: &str,
+    user: &str,
+) -> Result<()> {
     // The router reads the address before stripping the incoming Appwrite
     // headers; a client can never supply the value the guest receives.
     let client_ip = {
@@ -395,7 +400,7 @@ pub(crate) fn forwarded_request(request: &Request, execution: &str, trigger: &st
     headers.set("X-Appwrite-Country-Code", "")?;
     headers.set("X-Appwrite-Continent-Code", "")?;
     headers.set("X-Appwrite-Continent-EU", "false")?;
-    Ok(forwarded)
+    Ok(())
 }
 
 async fn invoke(

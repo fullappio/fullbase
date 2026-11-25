@@ -298,8 +298,9 @@ pub(super) fn runtime_request(
     if !body.is_empty() {
         config.with_body(Some(JsValue::from_str(body)));
     }
-    let request = Request::new_with_init(&format!("https://function.invalid{path}"), &config)?;
-    compute_runtime::forwarded_request(&request, id, trigger, user)
+    let mut request = Request::new_with_init(&format!("https://function.invalid{path}"), &config)?;
+    compute_runtime::forwarded_request(&mut request, id, trigger, user)?;
+    Ok(request)
 }
 
 fn request_headers(value: Option<Value>) -> Result<Option<Headers>> {
