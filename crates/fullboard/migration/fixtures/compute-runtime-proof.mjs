@@ -47,6 +47,7 @@ import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
 const [workerDirectory, dataDirectory] = process.argv.slice(2);
+const workerRoot = existsSync(resolve(workerDirectory, "migrations")) ? workerDirectory : resolve(workerDirectory, "..");
 if (!workerDirectory || !dataDirectory) {
   throw new Error("Usage: node compute-runtime-proof.mjs <worker directory> <local D1 persistence directory>");
 }
@@ -256,7 +257,7 @@ async function seedSchema() {
     .prepare("SELECT count(*) AS total FROM sqlite_master WHERE type='table' AND name='platform_projects'")
     .first();
   if (present.total !== 0) return;
-  const directory = resolve(workerDirectory, "migrations");
+  const directory = resolve(workerRoot, "migrations");
   for (const file of readdirSync(directory).sort()) {
     for (const statement of sqlStatements(readFileSync(resolve(directory, file), "utf8"))) {
       await db.prepare(statement).run();
@@ -867,10 +868,10 @@ try {
       host: "127.0.0.1",
       port: 0,
       modules: [
-        { type: "ESModule", path: resolve(workerDirectory, "build/index.js") },
-        { type: "CompiledWasm", path: resolve(workerDirectory, "build/index_bg.wasm") },
+        { type: "ESModule", path: resolve(workerRoot, "build/index.js") },
+        { type: "CompiledWasm", path: resolve(workerRoot, "build/index_bg.wasm") },
       ],
-      modulesRoot: resolve(workerDirectory, "build"),
+      modulesRoot: resolve(workerRoot, "build"),
       compatibilityDate: "2026-11-19",
       d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000000" },
       resourcePersistencePath: resolve(dataDirectory),

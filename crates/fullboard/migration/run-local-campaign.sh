@@ -508,6 +508,9 @@ build_argv() {
     migrations-api-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE")
       ;;
+    compute-execution-proof|compute-models-proof|compute-runtime-proof|jobs-events-proof)
+      ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$WORKER_DIR" "$state_root")
+      ;;
     compute-deployment-index-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$WORKER_DIR" "$BUNDLE" "$state_root")
       ;;
