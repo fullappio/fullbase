@@ -605,3 +605,23 @@ are not counted as passed.** Full per-file reasons are in
 5. Counts describe this inventory only. Re-derive with
    `crates/fullboard/migration/run-local-campaign.sh --list`.
 
+
+## Post-final6 fixes and reruns (build21–25)
+
+After the final6 run, four more checks were driven:
+
+- **account-router-proof**: passed after the proof's cookie helper was restored to send a real
+  cookie (it had been changed to a bare credential) and the impersonated session list was
+  allowed without a target session row.
+- **compute-models-proof**: passed after `iso()` emits the reference `+00:00` offset instead
+  of `Z`.
+- **database-query-operators-proof**: passed after the spatial distance tuple was wrapped in
+  the wire shape and the document delete expected `204`.
+- **database-aggregate-vector-proof**: passed after the aggregate SQL tail fix and the
+  VectorsDB scopes were added to the proof key.
+
+Session refresh was found to bind `response`/`provider_credentials` against the lease and
+policy parameters; both the reserve and verify SQL were corrected. The session proofs still
+fail at the PATCH with a 500 in the current build; that remains open.
+
+Final build25: `index_bg.wasm` 30,289,658 bytes, SHA-256 `5a68382e78e1c774…`, 07:54Z.
