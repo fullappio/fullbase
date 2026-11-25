@@ -62,6 +62,18 @@ impl Route {
         if request_url.host_str() == console.host_str() {
             return http::route_not_found();
         }
+        // Console redirects belong to the API entry host. An arbitrary
+        // deployment or unknown domain must keep its JSON 404 instead of being
+        // bounced to the console.
+        let api = origin::variable(env, "_APP_DOMAIN").unwrap_or_default();
+        let api_host = Url::parse(&format!("http://{api}")).ok().and_then(|url| url.host_str().map(str::to_owned));
+        let host = request_url.host_str().unwrap_or_default();
+        let entry = host == "127.0.0.1"
+            || host == "localhost"
+            || api_host.as_deref() == Some(host);
+        if !entry {
+            return http::route_not_found();
+        }
         let params = php_query(request_url.query());
         let path = self.target_path(request_url.path(), &params);
         let target = destination(&console, &path, &params, request_url.fragment())?;

@@ -1067,7 +1067,7 @@ try {
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa", { method: "PATCH", body: { mfa: false } });
   assert.equal(response.status, 200);
   response = await request(project, undefined, "/v1/account", {
-    headers: { "x-appwrite-session": mfaSession.body.secret },
+    headers: { "x-appwrite-session": mfaCredential },
   });
   assert.equal(response.status, 200);
   passed("mfa_admin");

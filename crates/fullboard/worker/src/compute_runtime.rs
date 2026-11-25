@@ -395,6 +395,9 @@ pub(crate) fn forwarded_request(
         headers.delete(&name)?;
     }
     headers.delete("x-fallback-cookies")?;
+    // A domain request carries hop headers the guest must not see. The
+    // reference exposes the client address only through X-Appwrite-Client-IP.
+    headers.delete("x-not-forwarded")?;
     if let Some(cookies) = headers.get("Cookie")? {
         let cookies = cookies
             .split(';')

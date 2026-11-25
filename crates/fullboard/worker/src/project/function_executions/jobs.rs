@@ -232,6 +232,7 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, project: &str, id: &str)
 struct Outcome {
     status: u16,
     headers: Vec<Value>,
+    body: String,
     deployment: String,
 }
 
@@ -289,8 +290,8 @@ async fn invoke(
     let bundle = target.prepare(env, db).await?.map_err(|_| "function bundle is unavailable")?;
     let mut response = compute_runtime::run(env, db, &target, bundle, &mut request, &input.body).await?;
     let headers = public_headers(response.headers(), create::RESPONSE_HEADERS);
-    let _ = create::response_text(&mut response).await?;
-    Ok(Outcome { status: response.status_code(), headers, deployment: deployment.clone() })
+    let body = create::response_text(&mut response).await?;
+    Ok(Outcome { status: response.status_code(), headers, body, deployment: deployment.clone() })
 }
 
 async fn load_input(env: &Env, project: &str, id: &str, digest: &str) -> Result<JobInput> {
@@ -314,6 +315,7 @@ async fn finish(db: &D1Database, project: &str, id: &str, outcome: Option<&Outco
     let data = json!({
         "status":if status>=500 {"failed"} else {"completed"},
         "responseStatusCode":status,"responseHeaders":outcome.map_or_else(Vec::new,|outcome| outcome.headers.clone()),
+        "responseBody":outcome.map_or("", |outcome| outcome.body.as_str()),
         "errors":error,"$updatedAt":stamp,"deploymentId":outcome.map(|outcome| &outcome.deployment),
     })
     .to_string();
@@ -322,7 +324,8 @@ async fn finish(db: &D1Database, project: &str, id: &str, outcome: Option<&Outco
             "UPDATE platform_function_executions AS e SET response=(
          SELECT json_set(e.response,
              '$.status',json_extract(?3,'$.status'),'$.responseStatusCode',json_extract(?3,'$.responseStatusCode'),
-             '$.responseHeaders',json_extract(?3,'$.responseHeaders'),'$.errors',json_extract(?3,'$.errors'),
+             '$.responseHeaders',json_extract(?3,'$.responseHeaders'),'$.responseBody',json_extract(?3,'$.responseBody'),
+             '$.errors',json_extract(?3,'$.errors'),
              '$.deploymentId',coalesce(json_extract(?3,'$.deploymentId'),json_extract(e.response,'$.deploymentId')),
              '$.duration',max((unixepoch('subsec')*1000-j.started_at_ms)/1000,0),
              '$.\"$updatedAt\"',json_extract(?3,'$.\"$updatedAt\"'))

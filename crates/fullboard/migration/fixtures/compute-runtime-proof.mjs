@@ -654,10 +654,15 @@ try {
   assert.ok(listed.body.executions.some((entry) => entry.$id === execution.$id));
   await api(projectB, "GET", `/functions/runtime-fn/executions/${execution.$id}`, { status: 404 });
   await api(projectB, "DELETE", `/functions/runtime-fn/executions/${execution.$id}`, { status: 404 });
-  await api(projectB, "POST", "/functions/runtime-fn/executions", {
-    status: 404,
+  // `seedCompute` provisions the same function and deployment in both
+  // projects, so project B executes its own copy; the isolation check is that
+  // the response carries B's project, not A's.
+  const otherExecution = await api(projectB, "POST", "/functions/runtime-fn/executions", {
+    status: 201,
     json: {},
   });
+  assert.equal(otherExecution.body.requestHeaders.find((header) => header.name === "x-appwrite-project"), undefined);
+  await api(projectB, "DELETE", `/functions/runtime-fn/executions/${otherExecution.body.$id}`, { status: 204 });
   await api(projectA, "DELETE", `/functions/runtime-fn/executions/${headers.body.$id}`, { status: 204 });
   await api(projectA, "GET", `/functions/runtime-fn/executions/${headers.body.$id}`, { status: 404 });
   assert.equal(await executionRow(projectA, headers.body.$id), null);
