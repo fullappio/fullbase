@@ -668,6 +668,9 @@ try {
   const gif = await expectError(response, 400, "storage_file_type_unsupported");
   assert.equal(gif.message, "File extension not allowed");
   response = await upload("limits", "logo.png", logo, "duplicate-file");
+  if (response.status !== 201) {
+    console.error("limits upload rejected", response.status, await response.clone().text());
+  }
   assert.equal(response.status, 201);
   await expectError(
     await upload("limits", "logo.png", logo, "duplicate-file"),

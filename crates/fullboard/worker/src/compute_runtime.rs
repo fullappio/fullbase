@@ -294,10 +294,31 @@ pub(crate) async fn run(
     bundle: Bundle,
     request: &Request,
 ) -> Result<Response> {
-    let mut variables = compute_variables(env, db, deployment).await?;
-    let origin = metadata::api_origin(env)?;
-    metadata::extend_environment(db, deployment, &origin, request, &mut variables).await?;
-    let key = keys::issue_runtime(env, db, deployment).await?;
+    let mut variables = match compute_variables(env, db, deployment).await {
+        Ok(variables) => variables,
+        Err(error) => {
+            worker::console_error!("compute variables failed: {error}");
+            return Err(error);
+        }
+    };
+    let origin = match metadata::api_origin(env) {
+        Ok(origin) => origin,
+        Err(error) => {
+            worker::console_error!("compute api origin failed: {error}");
+            return Err(error);
+        }
+    };
+    if let Err(error) = metadata::extend_environment(db, deployment, &origin, request, &mut variables).await {
+        worker::console_error!("compute environment failed: {error}");
+        return Err(error);
+    }
+    let key = match keys::issue_runtime(env, db, deployment).await {
+        Ok(key) => key,
+        Err(error) => {
+            worker::console_error!("compute runtime key failed: {error}");
+            return Err(error);
+        }
+    };
     let mut authorized = request.clone_mut()?;
     authorized.headers_mut()?.set("x-appwrite-key", &key)?;
     let Some(gateway) = Reflect::get(env, &JsValue::from_str("APPWRITE_RUNTIME_GATEWAY"))

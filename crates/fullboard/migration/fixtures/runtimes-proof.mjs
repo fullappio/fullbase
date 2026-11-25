@@ -79,7 +79,12 @@ function options(bindings) {
     queueConsumers: { "runtime-proof-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
     durableObjects: { REALTIME: "Realtime", MQTT: "MqttBroker" },
     r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS"],
-    bindings: { APP_LOCALE: "en", APP_STORAGE_ANTIVIRUS: "disabled", ...bindings },
+    bindings: {
+      APP_LOCALE: "en",
+      APP_STORAGE_ANTIVIRUS: "disabled",
+      _APP_OPTIONS_FORCE_HTTPS: "disabled",
+      ...bindings,
+    },
   });
 }
 

@@ -385,10 +385,10 @@ fn event(
     let name = format!("projects.{}.profiles.{id}.{action}", grant.project);
     let audit = format!("project.video-profile.{action}");
     let resource = format!("project.video-profile/{id}");
-    db.prepare(
+    db.prepare(format!(
         "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-         SELECT ?1,?2,?3,?4,?5,response,?6 FROM platform_video_profiles WHERE project_id=?1 AND id=?7",
-    )
+         SELECT ?1,?2,?3,?4,?5,{MODEL},?6 FROM platform_video_profiles WHERE project_id=?1 AND id=?7",
+    ))
     .bind_refs([grant.project, grant.actor, &name, &audit, &resource, stamp, id].map(D1Type::Text).iter())
 }
 

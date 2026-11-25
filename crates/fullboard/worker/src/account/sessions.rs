@@ -12,7 +12,7 @@ use super::{
     input, invalid_parameter, iso, policy,
 };
 use crate::{
-    access::Denial,
+    access::{Denial, Scope},
     auth_secrets,
     collections::decode_id,
     http, locale,
@@ -216,20 +216,24 @@ fn provider_credentials(env: &Env, project: &str, user: &str, session: &str, sea
 struct RenewalSnapshot {
     response: String,
     provider_credentials: Option<String>,
+    expires_at_ms: i64,
 }
 
 async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser, id: &str) -> Result<Response> {
     let now = Date::now().as_millis();
     let bindings = user.active_bindings(now).into_iter().chain([D1Type::Text(id)]).collect::<Vec<_>>();
-    let target = format!("{SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT}) AND expires_at_ms >= ?5");
+    let target = format!("{SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})");
     let snapshot = db
-        .prepare(format!("SELECT response, provider_credentials FROM platform_sessions WHERE {target}"))
+        .prepare(format!("SELECT response, provider_credentials, expires_at_ms FROM platform_sessions WHERE {target}"))
         .bind_refs(bindings.iter())?
         .first::<RenewalSnapshot>(None)
         .await?;
     let Some(snapshot) = snapshot else {
         return missing();
     };
+    if snapshot.expires_at_ms < now as i64 {
+        return Denial::Scope { names: Scope::SessionsWrite.names(), role: "guests" }.response();
+    }
     let metadata: Value = if let Some(sealed) = &snapshot.provider_credentials {
         match provider_credentials(env, &user.project_id, &user.user_id, id, sealed) {
             Ok(metadata) => metadata,
@@ -404,6 +408,9 @@ async fn save_renewal(
                 .first::<StoredSession>(None)
                 .await?;
             let Some(current) = current else { return missing() };
+            if current.expires_at_ms < Date::now().as_millis() as i64 {
+                return Denial::Scope { names: Scope::SessionsWrite.names(), role: "guests" }.response();
+            }
             match renewed {
                 // A concurrent extension or unrelated session update is harmless:
                 // the reference lets the later renewal extend the session too.
