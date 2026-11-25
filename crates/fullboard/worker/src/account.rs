@@ -439,10 +439,19 @@ pub(crate) async fn input_named_fields(
 }
 
 async fn body_bytes(request: &mut Request, limit: usize) -> Result<std::result::Result<Vec<u8>, Response>> {
-    let mut body = request.stream()?;
+    // A framing mismatch can make the runtime refuse the stream or a chunk; the
+    // reference answers 400 for a body it cannot read, never a 500.
+    let mut body = match request.stream() {
+        Ok(body) => body,
+        Err(_) => {
+            return Ok(Err(http::error(400, "general_argument_invalid", "The request body could not be read")?));
+        }
+    };
     let mut data = Vec::new();
     while let Some(chunk) = body.next().await {
-        let chunk = chunk?;
+        let Ok(chunk) = chunk else {
+            return Ok(Err(http::error(400, "general_argument_invalid", "The request body could not be read")?));
+        };
         if chunk.len() > limit - data.len() {
             return Ok(Err(http::error(
                 413,

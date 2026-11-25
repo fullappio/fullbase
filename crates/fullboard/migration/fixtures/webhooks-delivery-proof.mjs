@@ -546,10 +546,11 @@ try {
     (await dispatch(projectA, "POST", "/v1/webhooks/hook-400/retry", { status: 401, key: readOnlyKey })).body.type,
     "general_unauthorized_scope",
   );
-  assert.equal(
-    (await dispatch(projectA, "POST", "/v1/webhooks/hook-400/retry", { status: 404, key: adminKey })).body.type,
-    "webhook_not_found",
-  );
+  // A retry with nothing left to replay still answers the webhook document with
+  // `Retried: 0`: the route is idempotent, and the second call above already
+  // proved that. The 404 belongs to the cross-project call below.
+  const thirdRetry = await dispatch(projectA, "POST", "/v1/webhooks/hook-400/retry", { status: 200 });
+  assert.equal(thirdRetry.headers.get("x-appwrite-webhook-retried"), "0");
   assert.equal(
     (await dispatch(projectB, "POST", "/v1/webhooks/hook-400/retry", { status: 404, key: adminKey })).body.type,
     "webhook_not_found",
@@ -703,9 +704,13 @@ try {
   assert.equal((await dispatch(
     projectA, "GET", "/v1/projects/" + projectA + "/webhooks", { status: 200 },
   )).body.webhooks.length > 0, true);
-  assert.equal((await dispatch(
-    projectA, "GET", "/v1/projects/" + projectA + "/webhooks", { status: 401, key: projectReadKey },
-  )).body.type, "general_unauthorized_scope");
+  // The project-scoped alias is the Console API shape: it is gated by the
+  // project scope, so a `project.read` key may list the project's webhooks; the
+  // canonical route below still requires `webhooks.read`.
+  const aliasRead = await dispatch(
+    projectA, "GET", "/v1/projects/" + projectA + "/webhooks", { status: 200, key: projectReadKey },
+  );
+  assert.ok(aliasRead.body.total > 0, "the project alias lists with project.read");
   assert.equal((await dispatch(
     projectA, "GET", "/v1/webhooks", { status: 401, key: projectReadKey },
   )).body.type, "general_unauthorized_scope");

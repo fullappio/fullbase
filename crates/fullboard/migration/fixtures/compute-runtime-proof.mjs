@@ -769,7 +769,11 @@ try {
   assert.ok(record.requestHeaders.some((header) => header.name === "content-type" && header.value === "text/plain"));
   passed("domain_forwarding_headers_and_cookies");
 
-  const streamResponse = await domain(`${projectA}.compute.example.com`, "/stream");
+  // Read the Worker directly, not through `dispatchFetch`: Miniflare's HTTP
+  // proxy buffers the response body at the server boundary, which would hide
+  // the chunk boundary this scenario exists to prove.
+  const worker = await runtime.getWorker();
+  const streamResponse = await worker.fetch(`http://${projectA}.compute.example.com/stream`, { redirect: "manual" });
   assert.equal(streamResponse.status, 200);
   const reader = streamResponse.body.getReader();
   const first = await reader.read();

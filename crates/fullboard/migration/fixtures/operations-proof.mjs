@@ -428,7 +428,10 @@ VALUES('ops-proof','files',${now - 60_000},5);
   assert.equal(usageVerify.events.rows, 2);
   assert.equal(usageVerify.events.metrics, 1);
   assert.equal(usageVerify.events.orphanProjects, 0);
-  assert.equal(usageVerify.gauges.projects, 1);
+  // `stats-resources` aggregates every project in the page, including the console
+  // project, and the scenario above asserts `gaugesWritten === projects * metrics`.
+  // Verification therefore reports the same project count, not the seeded subset.
+  assert.equal(usageVerify.gauges.projects, stats.projects);
   assert.ok(usageVerify.checks.every((check) => check.status !== "fail"));
   passed("usage_verify_clean");
 

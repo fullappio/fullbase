@@ -1650,6 +1650,16 @@ try {
       "WHEN NEW.project_id='vcs-project-a' AND NEW.event LIKE 'vcs.installations.%' " +
       "BEGIN SELECT RAISE(ABORT, 'forced outbox failure'); END;",
   );
+  // Successful callbacks keep their consumed claim until the retention sweep; the
+  // scenario below counts them (four providers). Capture the count so the failed
+  // callback is checked for leaving *its own* claim behind, not for clearing
+  // claims that earlier callbacks legitimately own.
+  const locksBeforeFailure = await db
+    .prepare(
+      "SELECT count(*) AS total FROM platform_vcs_state_locks WHERE project_id=?1 AND lock_key LIKE 'state-%'",
+    )
+    .bind(projectA)
+    .first();
   const forced = await request(receiptPath, { key: null, session: ownerSession });
   assert.equal(forced.status, 500, "the forced outbox failure fails the callback");
   const locksAfterFailure = await db
@@ -1658,7 +1668,7 @@ try {
     )
     .bind(projectA)
     .first();
-  assert.equal(locksAfterFailure.total, 0, "a failed batch releases the state claim");
+  assert.equal(locksAfterFailure.total, locksBeforeFailure.total, "a failed batch releases the state claim");
   const receiptsAfterFailure = await db
     .prepare(
       "SELECT count(*) AS total FROM platform_vcs_state_locks WHERE project_id=?1 AND lock_key LIKE 'receipt-%'",

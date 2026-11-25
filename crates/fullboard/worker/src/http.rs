@@ -452,7 +452,12 @@ pub(crate) mod request {
             });
         }
         let mut data = Vec::new();
-        let mut stream = request.stream()?;
+        // The runtime can refuse the stream itself when the framing headers do
+        // not match the bytes on the wire; that is a client error, not a 500.
+        let mut stream = match request.stream() {
+            Ok(stream) => stream,
+            Err(_) => return Ok(Err(BodyError::Unreadable.response()?)),
+        };
         while let Some(chunk) = stream.next().await {
             let chunk = match chunk {
                 Ok(chunk) => chunk,

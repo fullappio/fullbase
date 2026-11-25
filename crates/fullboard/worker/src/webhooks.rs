@@ -265,9 +265,9 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
     }
     let plan = http::format_plan(request, env)?;
 
-    // The project-scoped path is an alias of the same action, gated by the
-    // project scope for the API-mapping audit. `webhooks.*` remains the scope
-    // of the canonical `/v1/webhooks` surface.
+    // The project-scoped path is the Console API shape of the same action: it is
+    // gated by the project scope (`project.read`/`project.write`), while the
+    // canonical `/v1/webhooks` surface keeps the `webhooks.*` scopes.
     let scopes = if alias_project.is_some() { route.alias_scope_names() } else { route.scope_names() };
     let grant = match authorize(request, env, &db, &project, scopes).await? {
         Ok(grant) => grant,

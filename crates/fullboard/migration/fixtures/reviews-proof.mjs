@@ -25,6 +25,19 @@ if (!bundle || !dataDirectory) {
 
 const require = createRequire(new URL("../../worker/package.json", import.meta.url));
 const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
+
+// `setOptions` disposes the previous core. A background task it started (mail
+// maintenance, dispatch) can still reject during or after the swap with
+// ERR_DISPOSED. That is a Miniflare lifecycle artifact, not a review assertion,
+// so it is ignored for this proof; every other error still fails the process.
+const ignoreDisposed = (error) => {
+  if (error?.code === "ERR_DISPOSED") return;
+  console.error(error);
+  process.exit(1);
+};
+process.on("unhandledRejection", ignoreDisposed);
+process.on("uncaughtException", ignoreDisposed);
+
 const here = dirname(fileURLToPath(import.meta.url));
 const reviewSecret = "synthetic-reviews-secret";
 const projectA = "reviews-a";
@@ -60,7 +73,9 @@ function options(secret) {
     d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000000" },
     resourcePersistencePath: resolve(dataDirectory),
     queueProducers: { EVENTS: "reviews-proof-events" },
-    queueConsumers: { "reviews-proof-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
+    // No consumer: this proof asserts review state, not queue delivery, and an
+    // in-flight batch on the consumer races with the binding swap below.
+
     durableObjects: { REALTIME: "Realtime", MQTT: "MqttBroker" },
     r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS"],
     bindings,
@@ -804,16 +819,14 @@ try {
           " VALUES(?1,'insight-a1','report-a',(SELECT sequence FROM platform_reports WHERE project_id=?1 AND id='report-a')," +
           "'sitePerformance','warning','active','sites','home','Slow home page','Largest paint is late.',?2,?3,?3,?3)",
       )
-      .bind(projectA, JSON.stringify([{ label: "Open site", service: "sites", method: "get", params: { siteId: "home" } }]), at)
-      .run(),
+      .bind(projectA, JSON.stringify([{ label: "Open site", service: "sites", method: "get", params: { siteId: "home" } }]), at),
     db
       .prepare(
         "INSERT INTO platform_insights(project_id,id,report_id,report_sequence,type,severity,status,resource_type,resource_id,title,summary,analyzed_at,created_at,updated_at)" +
           " VALUES(?1,'insight-a2','report-a',(SELECT sequence FROM platform_reports WHERE project_id=?1 AND id='report-a')," +
           "'siteSeo','critical','active','sites','home','Missing description','No meta description.',?2,?2,?2)",
       )
-      .bind(projectA, at)
-      .run(),
+      .bind(projectA, at),
   ]);
 
   const reports = await request("GET", "/reports", admin);
@@ -880,7 +893,15 @@ try {
   // --- Reviews disabled without the secret --------------------------------
   // Replace the bindings in place: a second Miniflare on the same state
   // disposes the first while its queue consumer may still be dispatching.
+  // Give an in-flight batch time to finish, then wait for the swapped instance
+  // to be ready before the first request; otherwise Miniflare's response parser
+  // rejects asynchronously with ERR_DISPOSED and masks the assertions below.
+  await new Promise((done) => setTimeout(done, 2_000));
   await runtime.setOptions(options(null));
+  await runtime.ready;
+  // `setOptions` poisons the previous core's stubs, including the D1 handle
+  // obtained before the swap: re-acquire it for the disabled-service section.
+  db = await runtime.getD1Database("PLATFORM");
 
   const disabled = await request("POST", "/reviews/repositories", {
     ...admin,

@@ -641,6 +641,16 @@ try {
     status: 404,
   });
   assert.equal(removed.type, "project_not_found");
+  // The project's audits exist before it is deleted: SMTP and LDAP settings writes
+// each append one, as do the transfer and the deletion itself. They are scoped to
+// the project, so the deletion sweep below removes them with the rest of its rows;
+// counting them after the sweep would count another project's rows.
+  const auditBeforeDelete = await db
+    .prepare(
+      "SELECT count(*) AS total FROM platform_outbox WHERE audit_event IN ('project.delete','transfer.update','project.smtp.update','project.ldap.update')",
+    )
+    .first();
+  assert.equal(auditBeforeDelete.total >= 4, true, "SMTP, LDAP, transfer and delete audits are written");
   const first = await request("DELETE", "/projects/proj-a", { cookie: "owner-a", status: 204 });
   assert.equal(first, null);
   const hidden = await request("GET", "/organization/projects/proj-a", {
@@ -676,10 +686,10 @@ try {
     .first();
   assert.equal(done.stage, "done");
   await request("DELETE", "/projects/proj-a", { cookie: "owner-a", status: 404 });
-  const audit = await db
-    .prepare("SELECT count(*) AS total FROM platform_outbox WHERE audit_event IN ('project.delete','transfer.update','project.smtp.update','project.ldap.update')")
+  const auditAfterDelete = await db
+    .prepare("SELECT count(*) AS total FROM platform_outbox WHERE project_id='proj-a'")
     .first();
-  assert.equal(audit.total >= 4, true);
+  assert.equal(auditAfterDelete.total, 0, "project deletion removes the project's outbox rows");
   passed("project_deletion_and_audit");
 
   process.stdout.write(

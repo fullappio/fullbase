@@ -819,18 +819,21 @@ fn maintenance(args: &[String]) -> Result<()> {
 }
 
 fn eligible_counts(engine: &Engine, steps: &[&Step]) -> Result<BTreeMap<String, i64>> {
-    if steps.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let query = steps
-        .iter()
-        .map(|step| format!("SELECT {} AS name, COUNT(*) AS count FROM ({})", literal(step.name), step.selection))
-        .collect::<Vec<_>>()
-        .join(" UNION ALL ");
     let mut counts = BTreeMap::new();
-    for row in engine.run(&query)? {
-        if let Some(name) = row.get("name").and_then(Value::as_str) {
-            counts.insert(name.to_owned(), count(&row, "count"));
+    // The local D1 build accepts at most five terms in a compound SELECT (the
+    // sixth fails with "too many terms in compound SELECT"), so the families
+    // are counted in groups of four. Each group is independent; merging the
+    // rows keeps the report identical.
+    for group in steps.chunks(4) {
+        let query = group
+            .iter()
+            .map(|step| format!("SELECT {} AS name, COUNT(*) AS count FROM ({})", literal(step.name), step.selection))
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ");
+        for row in engine.run(&query)? {
+            if let Some(name) = row.get("name").and_then(Value::as_str) {
+                counts.insert(name.to_owned(), count(&row, "count"));
+            }
         }
     }
     Ok(counts)

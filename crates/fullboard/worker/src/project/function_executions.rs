@@ -187,11 +187,18 @@ const TIMED_OUT: &str = "json_extract(l.response,'$.status') IN ('waiting','proc
          WHERE (j.project_id,j.execution_id)=(l.project_id,l.id)),l.created_at_ms
     )>=p.request_timeout_seconds*1000";
 const EXACT: &str = "l.project_id=?1 AND l.function_id=?4 AND l.function_sequence=?5";
+/// What the queue consumer records when the invocation exceeds the resource timeout.
+/// The read-side projection uses the same fields so a timed-out row reads the same
+/// before and after the worker writes its result.
+const TIMEOUT_ERROR: &str = "Asynchronous function execution timed out.";
 
 async fn list(request: &Request, db: &D1Database, scope: &[&str], audience: &str) -> Result<Response> {
     let source = format!(
         "SELECT l.id AS cursor_key,l.source_order AS sequence,
-                json_set(({MASKED}),'$._fullboardTimedOut',({TIMED_OUT})) AS response,1 AS eligible
+                CASE WHEN {TIMED_OUT}
+                     THEN json_set(({MASKED}),'$._fullboardTimedOut',1,'$.status','failed',
+                                   '$.responseStatusCode',500,'$.errors','{TIMEOUT_ERROR}')
+                     ELSE json_set(({MASKED}),'$._fullboardTimedOut',0) END AS response,1 AS eligible
          FROM platform_function_executions l JOIN {PARENT} WHERE {EXACT} AND {audience}"
     );
     match catalog_page::read(request, db, Catalog::FunctionExecutions, &source, scope, "Execution").await? {
@@ -204,7 +211,8 @@ async fn get(db: &D1Database, scope: &[&str], audience: &str, id: &str) -> Resul
     let document = db
         .prepare(format!(
             "SELECT CASE WHEN {TIMED_OUT}
-                     THEN json_set(({MASKED}),'$.status','failed') ELSE ({MASKED}) END AS response
+                     THEN json_set(({MASKED}),'$.status','failed','$.responseStatusCode',500,
+                                   '$.errors','{TIMEOUT_ERROR}') ELSE ({MASKED}) END AS response
          FROM platform_function_executions l JOIN {PARENT} WHERE {EXACT} AND {audience} AND l.id=?6"
         ))
         .bind_refs(scope.iter().copied().chain([id]).map(D1Type::Text).collect::<Vec<_>>().iter())?

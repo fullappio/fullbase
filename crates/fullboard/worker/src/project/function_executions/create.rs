@@ -135,7 +135,10 @@ pub(super) async fn respond(
         .bind_refs([grant.project, function_id.as_ref()].map(D1Type::Text).iter())?
         .first::<Function>(None)
         .await?
-        .filter(|function| privileged || function.enabled == 1)
+        // Execution is gated by `enabled` for every caller, including a project
+        // key: a disabled function must not run. The privileged flag only
+        // bypasses the execute-role check below.
+        .filter(|function| function.enabled == 1)
     else {
         return http::error(404, "function_not_found", "Function with the requested ID could not be found.");
     };

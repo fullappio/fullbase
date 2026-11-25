@@ -934,7 +934,11 @@ async fn resolve_key(
             true
         }
         Some(("standard", _)) | None => false,
-        _ => return Ok(Err(Denial::UnsupportedCredentials)),
+        // An unknown `kind_` prefix is an unknown credential, not a disabled
+        // authentication method: the reference answers 401 `user_unauthorized`
+        // and only uses `user_auth_method_unsupported` for a method the project
+        // policy turned off.
+        _ => return Ok(Err(Denial::Unauthorized)),
     };
     let digest = format!("{:x}", Sha256::digest(secret.as_bytes()));
     let key = db
