@@ -605,8 +605,8 @@ async fn shaped_read(
     let predicate_values = plan.values.len();
     let conditions =
         std::iter::once("eligible").chain(plan.predicates.iter().map(String::as_str)).collect::<Vec<_>>().join(" AND ");
-    let (select, order) = if shaped {
-        let shape = match plan.shape_sql() {
+    let (select, order, tail) = if shaped {
+        let (shape, tail) = match plan.shape_sql() {
             Ok(shape) => shape,
             Err(error) => return Ok(shaped_error(error)),
         };
@@ -616,7 +616,7 @@ async fn shaped_read(
             Ok(None) => String::new(),
             Err(error) => return Ok(shaped_error(error)),
         };
-        (select, order)
+        (select, order, tail)
     } else {
         let distance = match plan.vector_distance() {
             Ok(distance) => distance,
@@ -633,7 +633,7 @@ async fn shaped_read(
         for item in &plan.order {
             order.push_str(&format!(", {} {}", item.field.sql(), if item.descending { "DESC" } else { "ASC" }));
         }
-        (format!("SELECT response, ({distance}) AS \"$distance\""), order)
+        (format!("SELECT response, ({distance}) AS \"$distance\""), order, String::new())
     };
     let mut page_args = bindings.iter().map(|value| D1Type::Text(value)).collect::<Vec<_>>();
     page_args.extend(plan.values.iter().map(|value| D1Type::Text(value)));
@@ -643,7 +643,7 @@ async fn shaped_read(
     page_args.push(D1Type::Integer(plan.offset));
     let page = db
         .prepare(format!(
-            "{select} FROM ({source}) WHERE {conditions}{order} LIMIT ?{limit_parameter} OFFSET ?{offset_parameter}"
+            "{select} FROM ({source}) WHERE {conditions}{tail}{order} LIMIT ?{limit_parameter} OFFSET ?{offset_parameter}"
         ))
         .bind_refs(page_args.iter())?;
     let count = include_total.then(|| {

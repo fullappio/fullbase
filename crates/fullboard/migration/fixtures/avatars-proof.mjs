@@ -946,12 +946,12 @@ try {
   /* 9. The historical /v1/teams/:teamId/photo alias. */
   {
     const neighbor = { id: "photo-neighbor", secret: "neighbor-session-secret" };
-    const uploaded = await upload("/v1/teams/photo-team/photo", logo, "logo.png", { session });
+    const uploaded = await upload("/teams/photo-team/photo", logo, "logo.png", { session });
     assert.equal(uploaded.status, 200);
     assert.equal(uploaded.body.$id, "photo-team");
     assert.equal(uploaded.body.name, "Photo Team");
 
-    const alias = await request("GET", "/v1/teams/photo-team/photo?width=0&height=0", { session });
+    const alias = await request("GET", "/teams/photo-team/photo?width=0&height=0", { session });
     const canonical = await request("GET", "/v1/avatars/teams/photo-team/photo?width=0&height=0", { session });
     assert.equal(alias.status, 200);
     assert.equal(alias.headers.get("cache-control"), "private, no-store");
@@ -960,16 +960,16 @@ try {
 
     // Team membership, not the project: a member of another team is refused,
     // and a plain member cannot replace the photo.
-    assert.equal((await request("GET", "/v1/teams/photo-team-two/photo", { session })).status, 401);
-    assert.equal((await upload("/v1/teams/photo-team-two/photo", logo, "logo.png", { session }, 401)).body.type, "user_unauthorized");
-    assert.equal((await upload("/v1/teams/photo-team-two/photo", logo, "logo.png", { session: neighbor }, 401)).body.type, "user_unauthorized");
-    assert.equal((await request("GET", "/v1/teams/photo-team-two/photo", { session: neighbor })).status, 200);
-    assert.equal((await request("GET", "/v1/teams/photo-team/photo")).status, 401, "guests are denied the team scope");
-    assert.equal((await request("GET", "/v1/teams/photo-team/photo", { project: other, session })).status, 401);
-    assert.equal((await request("GET", "/v1/teams/missing/photo", { session })).status, 404);
+    assert.equal((await request("GET", "/teams/photo-team-two/photo", { session })).status, 401);
+    assert.equal((await upload("/teams/photo-team-two/photo", logo, "logo.png", { session }, 401)).body.type, "user_unauthorized");
+    assert.equal((await upload("/teams/photo-team-two/photo", logo, "logo.png", { session: neighbor }, 401)).body.type, "user_unauthorized");
+    assert.equal((await request("GET", "/teams/photo-team-two/photo", { session: neighbor })).status, 200);
+    assert.equal((await request("GET", "/teams/photo-team/photo")).status, 401, "guests are denied the team scope");
+    assert.equal((await request("GET", "/teams/photo-team/photo", { project: other, session })).status, 401);
+    assert.equal((await request("GET", "/teams/missing/photo", { session })).status, 404);
     passed("team_photo_alias");
 
-    const removed = await request("DELETE", "/v1/teams/photo-team/photo", { session });
+    const removed = await request("DELETE", "/teams/photo-team/photo", { session });
     assert.equal(removed.status, 204);
     const placeholder = await request("GET", "/v1/avatars/teams/photo-team/photo?width=0&height=0", { session });
     assert.deepEqual(pngSize(placeholder.bytes), { width: 1024, height: 1024 });

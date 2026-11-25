@@ -1142,9 +1142,10 @@ impl<'a> QueryPlan<'a> {
         Ok(Aggregate { function, attribute: attribute.to_owned(), alias })
     }
 
-    /// The SQL select expressions and group clause of an aggregate or distinct
-    /// read. The caller appends the page and runs it over the same source.
-    pub fn shape_sql(&mut self) -> Result<String, QueryError> {
+    /// The SQL select expressions and the GROUP BY/HAVING tail of an aggregate
+    /// or distinct read. The caller places the select list after `SELECT` and
+    /// the tail after the source and predicates.
+    pub fn shape_sql(&mut self) -> Result<(String, String), QueryError> {
         if !self.aggregate_mode() && !self.distinct {
             return Err(QueryError::Invalid);
         }
@@ -1178,10 +1179,11 @@ impl<'a> QueryPlan<'a> {
         if selects.is_empty() {
             return Err(QueryError::Invalid);
         }
-        let mut sql = selects.join(", ");
+        let sql = selects.join(", ");
+        let mut tail = String::new();
         if !self.group_by.is_empty() {
             let groups = self.group_by.iter().map(|(field, _)| field.sql().to_owned()).collect::<Vec<_>>().join(", ");
-            sql.push_str(&format!(" GROUP BY {groups}"));
+            tail.push_str(&format!(" GROUP BY {groups}"));
         }
         if !self.having.is_empty() {
             let having = std::mem::take(&mut self.having);
@@ -1189,9 +1191,9 @@ impl<'a> QueryPlan<'a> {
             for condition in &having {
                 conditions.push(self.having_sql(condition)?);
             }
-            sql.push_str(&format!(" HAVING {}", conditions.join(" AND ")));
+            tail.push_str(&format!(" HAVING {}", conditions.join(" AND ")));
         }
-        Ok(sql)
+        Ok((sql, tail))
     }
 
     fn having_sql(&mut self, having: &Having) -> Result<String, QueryError> {
