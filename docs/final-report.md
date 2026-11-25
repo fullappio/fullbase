@@ -36,7 +36,7 @@ documents this report does not own.
 | Security verification | **16 fixed, 4 partial, 0 open** of 20 | [`security-verification.md`](security-verification.md) refreshed during this pass, 00:44Z — **verified from source at that date** |
 | Migrations | **131** files, `0001_platform.sql` → `0200_jobs_events.sql`, numbering unique; replay **22/22** with 233 tables, 183 triggers, 22 views, 224 indexes | `migrations-replay-proof.mjs`, exécuté le 2026-11-25 — **vérifié** |
 | Worker check | `cargo check -p fullboard-worker` **exit 0** at `edc2cb675d` (145 warnings, 0 errors) | `cargo +1.99.1 check -p fullboard-worker --offline`, 2026-11-25 — **vérifié** |
-| Candidate frozen | `e83bf3c436`, 144 artifacts, `verify-candidate` and `check-candidate` exit 0 | [`candidate-freeze.md`](candidate-freeze.md) — **vérifié** |
+| Candidate frozen | `bdd339f6`, 144 artifacts, bundle `fd5c2918…`, `verify-candidate` and `check-candidate` exit 0 | [`candidate-freeze.md`](candidate-freeze.md) — **vérifié** |
 | Worker bundle | **Frais** : `worker-build` sortie 0 à 04:22Z, `index_bg.wasm` 30 288 728 octets (SHA-256 `fd5c2918…`), `index.js` 44 439 octets ; aucun fichier `src/**/*.rs` ou migration plus récent | [`candidate-freeze.md`](candidate-freeze.md) — **vérifié** |
 | Not run | **A/B parity** (no PHP/Composer/Docker), **Cloudflare deployment** (no credentials/resources/ingress), **Console build** (no Bun/node_modules) | [`known-limitations.md`](known-limitations.md), [`deployment.md`](deployment.md) §16 — **verified** |
 
@@ -321,7 +321,7 @@ prose. LIM-85 and §13 are themselves behind the 00:44Z registry, the
 | Plan and beta entitlements | Bundle ~5.76 MiB gzip exceeds the free 3 MiB; Dynamic Workers needs an allowlist; Email Sending needs a verified sender; MQTT TCP needs Spectrum |
 | Bun and network dependencies absent | `apps/console` not installed, built or browser-tested; the Worker serves redirects/APIs, not the bundle |
 | Third-party services absent | OAuth/VCS/review providers, pwned-password lookup, SMTP/SMS/FCM/APNs, screenshots, certificate edge not contacted |
-| Candidate frozen | `e83bf3c436`, bundle SHA-256 `0e2a202a…`, 131 migrations, 144 artifacts; `verify-candidate` and `check-candidate` exit 0 |
+| Candidate frozen | `bdd339f6`, bundle SHA-256 `fd5c2918…`, 131 migrations, 144 artifacts; `verify-candidate` and `check-candidate` exit 0 |
 
 **A/B parity was not run: PHP, Composer and Docker are absent.** **Cloudflare
 deployment was not run: credentials and remote resources are absent.** **The
