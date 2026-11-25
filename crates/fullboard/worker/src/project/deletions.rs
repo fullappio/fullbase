@@ -257,7 +257,7 @@ async fn drained(db: &D1Database, project: &str) -> Result<bool> {
     }
     // D1 limits a compound SELECT to 100 terms; the catalog has more tenant
     // tables than that.
-    for chunk in tables.chunks(80) {
+    for chunk in tables.chunks(20) {
         let query = chunk
             .iter()
             .map(|table| format!("SELECT 1 FROM {} WHERE project_id=?1", quote(table)))

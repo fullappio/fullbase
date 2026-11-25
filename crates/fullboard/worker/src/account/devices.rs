@@ -428,7 +428,13 @@ async fn create(
     if policy.account_devices == Some(false) {
         return disabled();
     }
-    let proof = Device::new(identifiers::unique()?)?;
+    let proof = match Device::new(identifiers::unique()?) {
+        Ok(proof) => proof,
+        Err(error) => {
+            worker::console_error!("device proof creation failed: {error}");
+            return Err(error);
+        }
+    };
     let args = proof.args(project);
     let metadata = json!({
         "userAgent": request.headers().get("User-Agent")?.unwrap_or_else(|| "UNKNOWN".to_owned()),

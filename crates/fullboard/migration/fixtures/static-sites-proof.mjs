@@ -274,9 +274,10 @@ function header(response, name) {
   const etag = response.headers.get("etag") ?? "";
   if (etag.endsWith('-br"')) return "br";
   if (etag.endsWith('-gzip"')) return "gzip";
-  // Only fall back to the emulated header when the ETag carries no suffix: the
-  // edge labels an identity preview-banner body as compressed because the
-  // client accepted br, even though the worker sent plain bytes.
+  // An ETag without a representation suffix is identity, even when the edge
+  // labelled the preview-banner body as compressed because the client accepted
+  // br. Only responses with no ETag fall back to the emulated header.
+  if (etag !== "") return null;
   return response.headers.get("mf-content-encoding");
 }
 
