@@ -957,7 +957,7 @@ try {
     json: {},
     status: 201,
   });
-  const secondCookie = `a_session_${project}=${encodeURIComponent(secondSession.body.secret)}`;
+  const secondCookie = cookie("mfa-user", secondSession.body.secret);
   await request("GET", "/account", { cookie: secondCookie, status: 401 });
   await waitForStep(enrollmentStep);
   const totpChallenge = await request("POST", "/account/mfa/challenges", {

@@ -332,7 +332,7 @@ impl Target<'_> {
                 }
             }
         }
-        if creating && data.is_empty() && self.family != Family::Documents {
+        if creating && data.is_empty() && matches!(self.family, Family::Tables | Family::Vectors) {
             let message = format!("The {item} data is missing. Try again with {item} data populated");
             return http::error(400, &format!("{item}_missing_data"), &message);
         }

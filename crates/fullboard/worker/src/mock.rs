@@ -227,7 +227,7 @@ async fn create_api_key(request: &mut Request, env: &Env) -> Result<Response> {
     let secret = identifiers::random_hex::<128>()?;
     let digest = format!("{:x}", Sha256::digest(secret.as_bytes()));
     let sealed = auth_secrets::seal(env, &project_id, "", KEY_PURPOSE, &id, &secret)?;
-    let stamp = iso(Date::now().as_millis() as i64)?;
+    let stamp = iso(Date::now().as_millis() as i64)?.replace("+00:00", "Z");
     let scopes = SCOPES.as_slice();
     let scopes_json = Value::Array(scopes.to_vec()).to_string();
     let profile = json!({
@@ -352,7 +352,7 @@ async fn github_callback(request: &Request, env: &Env) -> Result<Response> {
         return http::error(404, "project_not_found", "Project with the ID from state could not be found.");
     }
 
-    let stamp = iso(Date::now().as_millis() as i64)?;
+    let stamp = iso(Date::now().as_millis() as i64)?.replace("+00:00", "Z");
     let id = installation_id(&db, &project, &installation, &stamp).await?;
     http::json_response(&json!({"installationId": id}))
 }

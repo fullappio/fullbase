@@ -291,7 +291,13 @@ impl<'a> Route<'a> {
         // (or a console admin), so this route owns the request first; the
         // signed event names its own project and the inbox verifies it.
         if matches!(self, Self::Compute(compute::Route::JobEvent)) {
-            return crate::jobs::respond(request, env).await;
+            return match crate::jobs::respond(request, env).await {
+                Ok(response) => Ok(response),
+                Err(error) => {
+                    worker::console_error!("jobs event failed: {error}");
+                    Err(error)
+                }
+            };
         }
         let (scope, target) = match self {
             Self::Get(target) => (Scope::ProjectRead, target),

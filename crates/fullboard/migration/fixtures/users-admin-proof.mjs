@@ -729,6 +729,9 @@ try {
   assert.equal(response.status, 201);
   const blockedSession = await request(project, writeKey, "/v1/users/proof-blocked/sessions", { method: "POST" });
   assert.equal(blockedSession.status, 201);
+  const blockedCredential = Buffer.from(
+    JSON.stringify({ id: "proof-blocked", secret: blockedSession.body.secret }),
+  ).toString("base64");
   response = await request(project, writeKey, "/v1/users/proof-blocked/status", {
     method: "PATCH",
     body: { status: false },
@@ -739,7 +742,7 @@ try {
   assert.equal(response.status, 403);
   assert.equal(response.body.type, "user_blocked");
   response = await request(project, undefined, "/v1/account", {
-    headers: { "x-appwrite-session": blockedSession.body.secret },
+    headers: { "x-appwrite-session": blockedCredential },
   });
   assert.equal(response.status, 403);
   assert.equal(response.body.type, "user_blocked");
@@ -752,7 +755,7 @@ try {
   assert.equal(
     (
       await request(project, undefined, "/v1/account", {
-        headers: { "x-appwrite-session": blockedSession.body.secret },
+        headers: { "x-appwrite-session": blockedCredential },
       })
     ).status,
     200,

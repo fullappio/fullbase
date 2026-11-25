@@ -260,7 +260,9 @@ pub(crate) async fn respond(request: &mut Request, env: &Env) -> Result<Response
     if secret.is_empty() || secret == PLACEHOLDER || signature.is_empty() {
         return unauthorized();
     }
-    let body = request.clone_mut()?.bytes().await?;
+    // The body is only read here; cloning a Request in workerd can mark the
+    // source body as used.
+    let body = request.text().await?.into_bytes();
     if body.len() > MAX_EVENT_BYTES {
         return http::error(400, "general_argument_invalid", "The job event is too large.");
     }

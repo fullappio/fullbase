@@ -496,7 +496,13 @@ async fn create(
     if !super::authenticate::inserted(&results)? {
         return Denial::Unauthorized.response();
     }
-    present(request, env, db, project, &proof, 201, Some(trusted)).await
+    match present(request, env, db, project, &proof, 201, Some(trusted)).await {
+        Ok(response) => Ok(response),
+        Err(error) => {
+            worker::console_error!("device creation response failed: {error}");
+            Err(error)
+        }
+    }
 }
 
 async fn switch(

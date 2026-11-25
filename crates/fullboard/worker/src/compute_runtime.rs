@@ -2,7 +2,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use worker::{
-    Date, Env, Headers, Method, Request, Response, Result, Url,
+    Date, Env, Headers, Method, Request, RequestInit, Response, Result, Url,
     d1::{D1Database, D1Type},
     js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array},
     wasm_bindgen::{JsCast, JsValue},
@@ -320,12 +320,33 @@ pub(crate) async fn run(
             return Err(error);
         }
     };
-    // The caller already built a fresh forwarded request; cloning it again
-    // disturbs a body-backed Request. Mutate the one we own.
-    if let Err(error) = request.headers_mut()?.set("x-appwrite-key", &key) {
+    // Header mutation reconstructs a workerd Request and marks a body-backed
+    // one as used before the dynamic worker sees it. Read the body first, then
+    // build one fresh request with the runtime key and that body.
+    let body = match request.text().await {
+        Ok(body) => body,
+        Err(error) => {
+            worker::console_error!("compute request body read failed: {error}");
+            String::new()
+        }
+    };
+    let mut headers = request.headers().clone();
+    if let Err(error) = headers.set("x-appwrite-key", &key) {
         worker::console_error!("compute request key injection failed: {error}");
         return Err(error);
     }
+    let mut config = RequestInit::new();
+    config.with_method(request.method()).with_headers(headers);
+    if !body.is_empty() {
+        config.with_body(Some(JsValue::from_str(&body)));
+    }
+    let authorized = match Request::new_with_init(request.url()?.as_str(), &config) {
+        Ok(authorized) => authorized,
+        Err(error) => {
+            worker::console_error!("compute request rebuild failed: {error}");
+            return Err(error);
+        }
+    };
     let Some(gateway) = Reflect::get(env, &JsValue::from_str("APPWRITE_RUNTIME_GATEWAY"))
         .ok()
         .and_then(|binding| binding.dyn_into::<Function>().ok())
@@ -335,7 +356,7 @@ pub(crate) async fn run(
         return executor_unavailable();
     };
     let outbound = gateway.call2(&JsValue::UNDEFINED, &origin.into(), &deployment.project.into())?;
-    match invoke(env, variables, bundle, request, outbound).await {
+    match invoke(env, variables, bundle, &authorized, outbound).await {
         Ok(response) => Ok(response),
         // The reference settles a thrown guest on a 500 and keeps the failure; it never reports success.
         Err(error) => {

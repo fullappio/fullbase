@@ -429,11 +429,12 @@ try {
   assert.ok(createdSecret, "server session creation reveals the credential");
   assert.equal(created.body.provider, "server");
   assert.equal(created.body.userId, "flow-user");
-  await request("GET", "/account", { headers: { "x-appwrite-session": createdSecret } });
-  await request("GET", "/account", { cookie: cookie(project, createdSecret) });
-  await request("GET", "/account", { cookie: cookie(project, createdSecret, true) });
+  const createdCredential = Buffer.from(JSON.stringify({ id: "flow-user", secret: createdSecret })).toString("base64");
+  await request("GET", "/account", { headers: { "x-appwrite-session": createdCredential } });
+  await request("GET", "/account", { cookie: cookie(project, createdCredential) });
+  await request("GET", "/account", { cookie: cookie(project, createdCredential, true) });
   await request("GET", "/account", {
-    headers: { "x-fallback-cookies": JSON.stringify({ [`a_session_${project}`]: createdSecret }) },
+    headers: { "x-fallback-cookies": JSON.stringify({ [`a_session_${project}`]: createdCredential }) },
   });
   passed("create_use_cookie_legacy_header_fallback");
 

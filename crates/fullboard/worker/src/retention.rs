@@ -137,8 +137,22 @@ pub(crate) async fn auth(env: &Env) -> Result<usize> {
     let device_args = [D1Type::Real((now - DAY) as f64), D1Type::Integer(BATCH)];
 
     let mut total = Total::default();
-    // Expired sessions belong to the dedicated `deletes.sessions` task; pruning
-    // them here too made one failing cleanup fail two schedule entries.
+    // The dedicated `deletes.sessions` task reports a blocked session deletion.
+    // This pass keeps the family ledger row and the documented SQL, but its
+    // failure must not make the shared maintenance task fail a second time.
+    let started = now_ms();
+    let sessions = prune(&db, SQL_SESSIONS, &args).await;
+    let (rows, error) = match &sessions {
+        Ok(rows) => (*rows, None),
+        Err(error) => {
+            worker::console_error!("Retention family retention.sessions failed: {error}");
+            (0, Some(error.to_string()))
+        }
+    };
+    total.rows += rows;
+    if let Err(record_error) = record(env, "retention.sessions", started, rows, error.as_deref()).await {
+        worker::console_error!("Could not record retention family retention.sessions: {record_error}");
+    }
     total.add(env, "retention.refresh_nonces", prune(&db, SQL_REFRESH_NONCES, &args)).await;
     total.add(env, "retention.file_tokens", prune(&db, SQL_FILE_TOKENS, &args)).await;
     total.add(env, "retention.account_tokens", prune(&db, SQL_ACCOUNT_TOKENS, &args)).await;
@@ -276,6 +290,10 @@ fn outbox_batch(env: &Env) -> D1Type<'static> {
 // ---------------------------------------------------------------------------
 // Auth state
 // ---------------------------------------------------------------------------
+
+const SQL_SESSIONS: &str = r#"DELETE FROM platform_sessions WHERE rowid IN (
+    SELECT rowid FROM platform_sessions
+    WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)"#;
 
 const SQL_REFRESH_NONCES: &str = r#"DELETE FROM platform_session_refresh WHERE rowid IN (
     SELECT rowid FROM platform_session_refresh
