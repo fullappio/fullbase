@@ -497,17 +497,6 @@ try {
   }
   await seedResource(projectA, "function", "worker-site", "1", { active: "site-active" });
   await seedResource(projectB, "function", "worker-site", "1", { active: "site-active" });
-  // A pending deployment gives domain resolution a reason to keep the active one.
-  await seedDeployment(projectA, "function", "worker-function", "2", "worker-next", "1", {
-    status: "building",
-    bundle: false,
-    document: { buildLogs: "Queued build.\n" },
-  });
-  await seedRule(projectA, "rule-compute-a", "compute-proof-a.compute.example.com", "function", "worker-function", {
-    deployment: "worker-next",
-    deploymentSequence: "2",
-    resourceSequence: "1",
-  });
   await seedRule(projectB, "rule-compute-b", "compute-proof-b.compute.example.com", "function", "worker-function", {
     deployment: "worker-active",
     deploymentSequence: "1",
@@ -701,6 +690,19 @@ try {
   passed("execution_isolation_and_delete");
 
   // --- Domain execution through the runtime gateway ---------------------------------------
+  // The build lifecycle tests cancel or replace building deployments for this
+  // resource, so the pending fallback deployment is seeded immediately before
+  // the domain checks that need it.
+  await seedDeployment(projectA, "function", "worker-function", "1", "worker-next", "2", {
+    status: "building",
+    bundle: false,
+    document: { buildLogs: "Queued build.\n" },
+  });
+  await seedRule(projectA, "rule-compute-a", "compute-proof-a.compute.example.com", "function", "worker-function", {
+    deployment: "worker-next",
+    deploymentSequence: "2",
+    resourceSequence: "1",
+  });
   const domain = await siteGet("compute-proof-a.compute.example.com", "/gateway-call?q=1");
   if (domain.status !== 200) {
     console.error("compute domain", domain.status, await domain.clone().text());
@@ -832,7 +834,7 @@ try {
 
   // --- Function and site template catalogs ------------------------------------------------
   const functionTemplates = await api(projectA, "GET", "/functions/templates");
-  assert.equal(functionTemplates.status, 200);
+  assert.equal(functionTemplates.response.status, 200);
   assert.equal(typeof functionTemplates.body.total, "number");
   assert.ok(functionTemplates.body.total >= 40);
   const starter = functionTemplates.body.templates.find((template) => template.id === "starter");
@@ -847,7 +849,7 @@ try {
   assert.equal(starter.runtimes[0].name, "node-22");
   assert.equal(starter.runtimes[0].providerRootDirectory, "node/starter");
   const filteredTemplates = await api(projectA, "GET", "/functions/templates?runtimes%5B%5D=node-22&limit=10");
-  assert.equal(filteredTemplates.status, 200);
+  assert.equal(filteredTemplates.response.status, 200);
   assert.ok(filteredTemplates.body.templates.length > 0 && filteredTemplates.body.templates.length <= 10);
   assert.ok(
     filteredTemplates.body.templates.every((template) =>
@@ -870,7 +872,7 @@ try {
   });
   assert.equal(publicTemplates.status, 200);
   const siteTemplates = await api(projectA, "GET", "/sites/templates");
-  assert.equal(siteTemplates.status, 200);
+  assert.equal(siteTemplates.response.status, 200);
   const documentation = siteTemplates.body.templates.find((template) => template.key === "template-for-documentation");
   assert.ok(documentation, "the documentation site template is listed");
   assert.deepEqual(Object.keys(documentation), [
@@ -880,7 +882,7 @@ try {
   assert.ok(documentation.screenshotDark.startsWith("http://127.0.0.1/images/sites/templates/"));
   assert.deepEqual(Object.keys(documentation.frameworks[0]), [
     "key", "name", "installCommand", "buildCommand", "outputDirectory", "providerRootDirectory",
-    "buildRuntime", "adapter",
+    "buildRuntime", "adapter", "fallbackFile",
   ]);
   const siteByKey = await api(projectA, "GET", "/sites/templates/template-for-documentation");
   assert.equal(siteByKey.body.key, "template-for-documentation");

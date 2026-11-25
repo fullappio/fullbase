@@ -218,12 +218,10 @@ impl Deployment<'_> {
         let mut response = run(env, db, self, bundle, &mut forwarded, &body).await?;
         if self.kind == "function" {
             match function_executions::append_domain(db, self, &id, &forwarded, &response, started).await {
-                Ok(true) => response.headers_mut().set("X-Appwrite-Execution-Id", &id)?,
-                Ok(false) => (),
+                Ok(_) => (),
                 Err(error) => worker::console_error!("Unable to store the function execution: {error}"),
             }
         }
-        response.headers_mut().set("CDN-Cache-Control", "no-store")?;
         Ok(response)
     }
 
@@ -478,15 +476,32 @@ async fn invoke(
     let entrypoint = method(&worker, "getEntrypoint")?.call0(&worker)?;
     let pending = method(&entrypoint, "fetch")?.call1(&entrypoint, request.inner())?;
     let returned = JsFuture::from(Promise::resolve(&pending)).await?;
-    let mut response = Response::from(returned.dyn_into::<web_sys::Response>().map_err(worker::Error::from)?);
-    // `with_headers` rebuilds the Response and can buffer a streamed body;
-    // mutate the headers in place so domain streaming stays incremental.
-    let headers = response.headers_mut();
-    let reserved = headers.keys().filter(|name| name.starts_with("x-appwrite-")).collect::<Vec<_>>();
-    for name in reserved {
-        headers.delete(&name);
+    let web = returned.dyn_into::<web_sys::Response>().map_err(worker::Error::from)?;
+    // A loader Response has immutable headers. Build one new web Response from
+    // the original body stream and a mutable header copy; this keeps domain
+    // streaming incremental and lets the worker add its routing headers.
+    let status = web.status();
+    let status_text = web.status_text();
+    let stream = web.body();
+    let original = Headers(web.headers());
+    let mut headers = Headers::new();
+    for (name, value) in original.entries() {
+        if name.starts_with("x-appwrite-") && name != "x-appwrite-execution-id" {
+            continue;
+        }
+        headers.append(&name, &value)?;
     }
-    Ok(response)
+    if let Some(execution) = request.headers().get("x-appwrite-execution-id")? {
+        headers.set("X-Appwrite-Execution-Id", &execution)?;
+    }
+    headers.set("CDN-Cache-Control", "no-store")?;
+    let init = web_sys::ResponseInit::new();
+    init.set_status(status);
+    init.set_status_text(&status_text);
+    init.set_headers(headers.0.as_ref());
+    let rebuilt = web_sys::Response::new_with_opt_readable_stream_and_init(stream.as_ref(), &init)
+        .map_err(worker::Error::from)?;
+    Ok(Response::from(rebuilt))
 }
 
 fn set(object: &Object, key: &str, value: &JsValue) -> Result<()> {
