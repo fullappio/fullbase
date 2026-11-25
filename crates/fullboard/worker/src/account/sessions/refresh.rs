@@ -144,7 +144,7 @@ impl Refresh {
             .prepare(format!(
                 r#"SELECT 1 AS current FROM platform_sessions
                    WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})
-                     AND response=?10 AND provider_credentials IS ?11
+                     AND response=?8 AND provider_credentials IS ?9
                      AND EXISTS ({lease})
                      AND EXISTS (SELECT 1 FROM platform_projects p
                        WHERE p.id=?1 AND p.auth_policy=?11 AND {provider})"#,
