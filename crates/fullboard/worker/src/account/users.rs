@@ -18,12 +18,13 @@ use crate::{
     catalog_page::{self, Page},
     collections::decode_id,
     database_queries::Catalog,
-    http,
+    http, project,
 };
 
-const KEY_ACTIVE: &str = "EXISTS (SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
-    WHERE k.project_id = ?1 AND k.secret_digest = ?2 AND s.value = ?3
-      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?4 AS INTEGER)))";
+/// The privileged gate of the admin Users statements: `project::GRANTED` with
+/// `?2` the credential proof (`{"key": digest}` for a project key, the console
+/// session proof for admin mode), `?3` the route scope and `?4` the request time.
+const KEY_ACTIVE: project::GrantedAt = project::GrantedAt { proof: "?2", scopes: "json_array(?3)", now: "?4" };
 
 /// Admin user projection. The verifier never leaves D1 (privacy finding P-01):
 /// `password`, `hash` and `hashOptions` stay in the model for SDK shape
@@ -61,7 +62,9 @@ pub(crate) enum Route<'a> {
 
 struct Grant {
     project: String,
-    key: String,
+    /// Empty for a caller without a privileged credential; otherwise the
+    /// JSON proof `KEY_ACTIVE` checks.
+    credential: String,
     scope: &'static str,
     now: String,
     show_credentials: bool,
@@ -69,7 +72,7 @@ struct Grant {
 
 impl Grant {
     fn args(&self) -> [&str; 4] {
-        [&self.project, &self.key, self.scope, &self.now]
+        [&self.project, &self.credential, self.scope, &self.now]
     }
 
     fn bindings(&self) -> [D1Type<'_>; 4] {
@@ -129,8 +132,11 @@ impl<'a> Route<'a> {
             Self::Passkey(_, passkeys::Operation::List | passkeys::Operation::Get(_)) => Scope::UsersRead,
             _ => Scope::UsersWrite,
         };
-        let (project, key) = match access::require(request, env, scope).await? {
-            Access::Granted { project, key_digest, .. } => (project, key_digest.unwrap_or_default()),
+        let (project, credential) = match access::require(request, env, scope).await? {
+            Access::Granted { project, session, key_digest } => {
+                let proof = project::granted_proof(request, &project, session.as_ref(), key_digest.as_deref())?;
+                (project, proof.unwrap_or_default())
+            }
             Access::Denied(denial) => return denial.response(),
         };
         let mut impersonating = false;
@@ -141,9 +147,14 @@ impl<'a> Route<'a> {
                 impersonating = true;
             }
         }
-        let show_credentials = !key.is_empty() && !impersonating;
-        let grant =
-            Grant { project, key, scope: scope.names()[0], now: Date::now().as_millis().to_string(), show_credentials };
+        let show_credentials = !credential.is_empty() && !impersonating;
+        let grant = Grant {
+            project,
+            credential,
+            scope: scope.names()[0],
+            now: Date::now().as_millis().to_string(),
+            show_credentials,
+        };
         let db = env.d1("PLATFORM")?;
         match self {
             Self::Create(format) => create::respond(request, env, &db, &grant, format).await,

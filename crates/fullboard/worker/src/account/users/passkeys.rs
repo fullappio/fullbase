@@ -11,14 +11,15 @@ use crate::{
     collections::decode_id,
     database_queries::Catalog,
     http,
+    project::GrantedAt,
 };
 
 const MODEL: &str = r#"json_object('$id',id,'$createdAt',json_extract(document,'$."$createdAt"'),
      '$updatedAt',json_extract(document,'$."$updatedAt"'),'name',coalesce(json_extract(document,'$.name'),''),
      'accessedAt',coalesce(json_extract(document,'$.accessedAt'),''))"#;
-const KEY: &str = "EXISTS (SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
-    WHERE k.project_id = ?1 AND k.secret_digest = ?3 AND s.value = ?4
-      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= ?5))";
+/// `project::GRANTED` with `?3` the caller's credential proof, `?4` the scope
+/// and `?5` the request time.
+const KEY: GrantedAt = GrantedAt { proof: "?3", scopes: "json_array(?4)", now: "?5" };
 
 // The reference exposes no admin create route: passkey registration is the
 // account self-service flow under `/v1/account/passkeys`.
@@ -101,7 +102,7 @@ fn bindings<'a>(grant: &'a Grant, user: &'a str) -> [D1Type<'a>; 5] {
     [
         D1Type::Text(&grant.project),
         D1Type::Text(user),
-        D1Type::Text(&grant.key),
+        D1Type::Text(&grant.credential),
         D1Type::Text(grant.scope),
         D1Type::Real(grant.now.parse::<i64>().unwrap_or_default() as f64),
     ]

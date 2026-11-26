@@ -107,6 +107,31 @@ pub(crate) const GRANTED: &str = r#"((EXISTS (
     SELECT 1 FROM platform_projects hidden
     WHERE hidden.id=?1 AND coalesce(json_extract(hidden.project_metadata,'$.status'),'active')='deleting'
 )"#;
+/// `GRANTED` for a statement that numbers its own parameters: `?1` stays the
+/// target project, while the credential proof (`{"key": digest}` or the console
+/// session proof), the JSON array of accepted scopes and the request clock in
+/// milliseconds are SQL expressions at the caller's positions. A console
+/// session still passes only through its confirmed organization membership.
+pub(crate) struct GrantedAt {
+    pub proof: &'static str,
+    pub scopes: &'static str,
+    pub now: &'static str,
+}
+
+impl std::fmt::Display for GrantedAt {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const CLOCK: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
+        let sql = GRANTED
+            .replace(CLOCK, "\u{0}now")
+            .replace("?2", "\u{0}proof")
+            .replace("?3", "\u{0}scopes")
+            .replace("\u{0}now", &format!("CAST(({}) AS INTEGER)", self.now))
+            .replace("\u{0}proof", self.proof)
+            .replace("\u{0}scopes", self.scopes);
+        write!(formatter, "({sql})")
+    }
+}
+
 const PASSKEYS_LIVE: &str = "EXISTS (SELECT 1 FROM platform_passkeys
     WHERE project_id=?1 AND (verified=1 OR created_at_ms>CAST(unixepoch('subsec')*1000 AS INTEGER)-300000))";
 
@@ -491,6 +516,26 @@ pub(crate) async fn console_session(
         return Ok(Err(Denial::MoreFactorsRequired));
     }
     Ok(Ok(user))
+}
+
+/// The credential proof `GRANTED` re-checks for a caller `access::require`
+/// already granted: `{"key": digest}` for a project key, the console session
+/// proof in admin mode, `None` for any other caller.
+pub(crate) fn granted_proof(
+    request: &Request,
+    project: &str,
+    session: Option<&SessionUser>,
+    key_digest: Option<&str>,
+) -> Result<Option<String>> {
+    if let Some(digest) = key_digest {
+        return Ok(Some(json!({"key": digest}).to_string()));
+    }
+    match session {
+        Some(user) if user.project_id == "console" && access::admin_mode(request, project)? => {
+            Ok(Some(json!({"user": user.user_id, "session": user.session_id, "digest": user.digest}).to_string()))
+        }
+        _ => Ok(None),
+    }
 }
 
 pub(crate) async fn console_proof(
