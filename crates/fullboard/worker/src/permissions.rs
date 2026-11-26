@@ -183,6 +183,27 @@ pub fn privileged(key_digest: Option<&str>) -> bool {
     key_digest.is_some()
 }
 
+/// The message of the 401 a REST write answers when the caller grants a role it does not hold.
+///
+/// The reference prints `Authorization::getRoles()` in insertion order: `app/http.php` adds
+/// `any`, `app/controllers/shared/api.php` then adds the request role (`users` for a signed-in
+/// user) before the user's own roles, so `users` precedes `user:<id>`. [`caller_roles`] keeps
+/// the `User::getRoles()` order the other surfaces use; only this message moves `users`.
+pub fn ungranted_roles_message(roles: &[String]) -> String {
+    let users = roles.iter().any(|role| role == ROLE_USERS);
+    let mut ordered: Vec<&str> = Vec::with_capacity(roles.len());
+    for role in roles {
+        if users && role == ROLE_USERS {
+            continue;
+        }
+        ordered.push(role);
+        if users && role == ROLE_ANY {
+            ordered.push(ROLE_USERS);
+        }
+    }
+    format!("Permissions must be one of: ({})", ordered.join(", "))
+}
+
 /// The ACL roles of a credential, or `None` when it is a privileged project key
 /// whose ACL checks the reference skips.
 #[allow(dead_code)] // callers read `Access::Granted.key_digest` themselves today
@@ -278,6 +299,17 @@ mod tests {
                 "label:admin",
             ]
         );
+    }
+
+    #[test]
+    fn the_ungranted_roles_message_lists_the_request_role_before_the_user_roles() {
+        let user = session(serde_json::json!({"emailVerification": true, "labels": ["admin"]}), &["team:team"]);
+        assert_eq!(
+            ungranted_roles_message(&caller_roles(Some(&user)).unwrap()),
+            "Permissions must be one of: (any, users, user:user, user:user/verified, users/verified, team:team, \
+             label:admin)"
+        );
+        assert_eq!(ungranted_roles_message(&caller_roles(None).unwrap()), "Permissions must be one of: (any, guests)");
     }
 
     #[test]

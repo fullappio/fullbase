@@ -1653,11 +1653,7 @@ impl Target<'_> {
         for raw in array {
             let (action, role) = raw.as_str().and_then(|raw| permissions::parse(raw, false)).ok_or_else(invalid)?;
             if !project_key && !self.roles.iter().any(|owned| owned == role) {
-                return Err(http::error(
-                    401,
-                    "user_unauthorized",
-                    &format!("Permissions must be one of: ({})", self.roles.join(", ")),
-                ));
+                return Err(http::error(401, "user_unauthorized", &permissions::ungranted_roles_message(self.roles)));
             }
             let actions: &[&str] = if action == "write" { &["update", "delete"] } else { &[action] };
             for action in actions {

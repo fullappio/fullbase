@@ -235,7 +235,7 @@ fn grant_error(error: GrantError, actor: &Actor) -> Result<Response> {
     match error {
         GrantError::Invalid => invalid_parameter("permissions"),
         GrantError::Forbidden => {
-            http::error(401, "user_unauthorized", &format!("Permissions must be one of: ({})", actor.roles.join(", ")))
+            http::error(401, "user_unauthorized", &permissions::ungranted_roles_message(&actor.roles))
         }
     }
 }

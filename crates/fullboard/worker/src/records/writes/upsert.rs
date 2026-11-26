@@ -36,10 +36,16 @@ impl Target<'_> {
                 Err(problem) => return problem.response(self.item()),
             };
             let Some(snapshot) = snapshot else {
+                let grants = permissions.clone().unwrap_or_else(|| self.default_grants());
+                if grants.is_empty() && !data.keys().any(|key| user_attribute(key)) {
+                    // Utopia's upsert drops a document that changes nothing against the (empty)
+                    // stored one before any authorization or structure check, so nothing is
+                    // written; Appwrite then reads the missing document back and answers `{}`.
+                    return http::json_response(&Map::new());
+                }
                 if let Err(problem) = schema::apply_operators(self.family, &schema.attributes, &mut next, None, &now) {
                     return problem.response(self.item());
                 }
-                let grants = permissions.clone().unwrap_or_else(|| self.default_grants());
                 if let Err(problem) = self.prepare_create(&mut next, id, grants, &now, schema) {
                     return problem.response(self.item());
                 }

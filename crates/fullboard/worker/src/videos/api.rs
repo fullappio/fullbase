@@ -9,7 +9,7 @@ use crate::{
     account::{input_with_limit, invalid_parameter},
     collections::decode_id,
     databases::valid_id,
-    http, identifiers,
+    http, identifiers, permissions,
 };
 
 use super::{
@@ -137,12 +137,10 @@ fn document_permissions(
             Err(model::GrantError::Invalid) => {
                 Err(argument_error("permissions", "Value must be a valid permissions array"))
             }
-            Err(model::GrantError::Forbidden) => Err(http::error(
-                401,
-                "user_unauthorized",
-                &format!("Permissions must be one of: ({})", actor.roles.join(", ")),
-            )
-            .expect("static error response")),
+            Err(model::GrantError::Forbidden) => {
+                Err(http::error(401, "user_unauthorized", &permissions::ungranted_roles_message(&actor.roles))
+                    .expect("static error response"))
+            }
         },
         _ => Err(argument_error("permissions", "Value must be an array")),
     }

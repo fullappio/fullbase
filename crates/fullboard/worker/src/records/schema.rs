@@ -229,11 +229,14 @@ pub(super) fn complete_upsert(
             continue;
         }
         if attribute.required {
-            if let Some(value) = current.get(&attribute.key) {
-                next.insert(attribute.key.clone(), value.clone());
-                continue;
+            // Utopia's upsert keeps only optional attributes from the stored document. A required
+            // one must be supplied again, unless the stored value is null (the attribute became
+            // required after the document was written), which Structure lets the document keep.
+            if current.get(&attribute.key).is_some_and(|value| !value.is_null()) {
+                return Err(Problem::Invalid(format!("Missing required attribute \"{}\"", attribute.key)));
             }
-            return Err(Problem::Invalid(format!("Missing required attribute \"{}\"", attribute.key)));
+            next.insert(attribute.key.clone(), Value::Null);
+            continue;
         }
         let value = current.get(&attribute.key).unwrap_or(&attribute.default);
         next.insert(attribute.key.clone(), value.clone());
@@ -506,6 +509,13 @@ impl Attribute {
             }
             _ => return Err(Problem::Unsupported("Writes for this attribute type have not been ported.")),
         };
+        if !valid && self.kind == "vector" {
+            // Utopia\Database\Validator\Vector::getDescription(), behind Structure's prefix.
+            return Err(Problem::Invalid(format!(
+                "Attribute \"{label}\" has invalid type. Value must be an array of {} numeric values",
+                self.size.unwrap_or(0)
+            )));
+        }
         if !valid {
             return Err(Problem::Invalid(format!("Attribute \"{label}\" has invalid type. Expected {}.", self.kind)));
         }

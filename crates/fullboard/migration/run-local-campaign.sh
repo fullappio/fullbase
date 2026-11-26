@@ -181,6 +181,7 @@ AUTO_MJS=(
   realtime-edges-proof
   record-relations-proof
   record-search-index-proof
+  record-upsert-reference-proof
   relation-integrity-proof
   retention-proof
   reviews-engine-proof
@@ -296,6 +297,7 @@ SELF_MIGRATING_MJS=(
   project-routes-proof
   project-scoped-ids-proof
   realtime-edges-proof
+  record-upsert-reference-proof
   session-refresh-proof
   worker-delivery-proof
   session-lifecycle-proof
@@ -388,7 +390,7 @@ inventory_mjs() {
       fi
       NEEDS_BINARY["$name"]=0
       case "$stem" in
-        account-auth-proof|account-flow-proof|auth-secrets-proof|importers-proof|media-objects-proof|session-refresh-proof|messaging-target-sequence-proof|operations-proof|passkey-device-proof|project-transfers-proof|realtime-edges-proof|record-relations-proof|services-proof|session-lifecycle-proof|users-alerts-unsubscribed-proof)
+        account-auth-proof|account-flow-proof|auth-secrets-proof|importers-proof|media-objects-proof|session-refresh-proof|messaging-target-sequence-proof|operations-proof|passkey-device-proof|project-transfers-proof|realtime-edges-proof|record-relations-proof|record-upsert-reference-proof|services-proof|session-lifecycle-proof|users-alerts-unsubscribed-proof)
           NEEDS_BINARY["$name"]=1
           ;;
       esac
@@ -520,7 +522,7 @@ build_argv() {
     account-auth-proof|account-flow-proof|passkey-device-proof|session-refresh-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_root" "$BINARY")
       ;;
-    realtime-edges-proof|session-lifecycle-proof)
+    realtime-edges-proof|record-upsert-reference-proof|session-lifecycle-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_root" "$BINARY")
       ;;
     abuse-proof|abuse-writes-proof|access-proof|catalog-schema-proof|account-router-proof|console-admin-proof|console-admin-access-proof|console-key-proof|cors-proof|impersonation-proof|jwt-jwks-proof|permissions-proof|worker-delivery-proof|messaging-delivery-hardening-proof|messaging-providers-proof|mock-routes-proof|origin-proof|presences-mqtt-proof|project-platform-proof|project-routes-proof|project-scoped-ids-proof|users-admin-proof|vcs-proof|worker-scheduler-proof)

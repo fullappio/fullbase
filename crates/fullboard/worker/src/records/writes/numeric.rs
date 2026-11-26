@@ -205,6 +205,8 @@ impl Target<'_> {
         {
             return Ok(rejected);
         }
+        // The reference answers with its mock document: no `$permissions`, and the model filter
+        // fills the three stored attributes it lacks with "".
         let parent = if self.tables() { "$tableId" } else { "$collectionId" };
         http::json_response(&json!({
             "$id": id,
@@ -213,7 +215,6 @@ impl Target<'_> {
             "$sequence": "",
             "$createdAt": "",
             "$updatedAt": "",
-            "$permissions": [],
             (change.field): change.amount,
         }))
     }
