@@ -1,4 +1,3 @@
-use serde::Deserialize;
 use serde_json::{Value, json};
 use worker::{
     Date, Env, Method, Request, Response, Result,
@@ -99,83 +98,34 @@ impl<'a> Route<'a> {
     }
 }
 
-#[derive(Deserialize)]
-struct Target {
-    id: String,
-    enabled: u8,
-    password_reset_required: u8,
-}
-
-async fn target(request: &Request, db: &D1Database, user: &SessionUser) -> Result<Option<Target>> {
-    if serde_json::from_str::<Value>(&user.account_profile)?["impersonator"] != true {
-        return Ok(None);
-    }
-    let url = request.url()?;
-    for (header, params, attribute) in [
-        ("x-appwrite-impersonate-user-id", ["impersonateuserid", "impersonateUserId"], "id"),
-        ("x-appwrite-impersonate-user-email", ["impersonateemail", "impersonateEmail"], "email"),
-        (
-            "x-appwrite-impersonate-user-phone",
-            ["impersonatephone", "impersonatePhone"],
-            "json_extract(account_profile,'$.phone')",
-        ),
-    ] {
-        let query = || {
-            params.iter().find_map(|param| {
-                url.query_pairs()
-                    .filter(|(key, value)| *param == key && !value.is_empty())
-                    .last()
-                    .map(|(_, value)| value.into_owned())
-            })
-        };
-        let Some(value) = request.headers().get(header)?.or_else(query).filter(|value| !value.is_empty()) else {
-            continue;
-        };
-        let value = if attribute == "email" { value.to_ascii_lowercase() } else { value };
-        return db.prepare(format!(
-            "SELECT id,enabled,password_reset_required FROM platform_users WHERE project_id=?1 AND {attribute}=?2 LIMIT 1",
-        )).bind_refs([&D1Type::Text(&user.project_id), &D1Type::Text(&value)])?.first::<Target>(None).await;
-    }
-    Ok(None)
-}
-
 async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant) -> Result<Response> {
-    let selected = match grant {
-        Grant::Owner(user) => target(request, db, user).await?,
-        Grant::Key { .. } => None,
-    };
+    // `access::require` has already substituted an impersonation target for the
+    // actor, after checking the actor's session, its `impersonator` flag and
+    // MFA, and the target's blocked and password-reset state. The target has
+    // no session of its own, so the active-account check cannot apply to it;
+    // the target row must still be active when the list is read.
+    let impersonated = matches!(grant, Grant::Owner(user) if user.impersonated_by.is_some());
     let mut bindings = grant.bindings(Date::now().as_millis());
-    let filter = match (grant, &selected) {
-        (Grant::Owner(user), Some(target)) => {
-            if !user.has_session() {
-                return Denial::MoreFactorsRequired.response();
-            }
-            if target.enabled == 0 {
-                return Denial::Blocked.response();
-            }
-            if target.password_reset_required != 0 {
-                return Denial::PasswordResetRequired.response();
-            }
-            bindings.push(D1Type::Text(&target.id));
-            format!(
-                "i.user_id=?7 AND EXISTS ({ACTIVE_ACCOUNT})
-                 AND EXISTS (SELECT 1 FROM platform_users WHERE project_id=?1 AND id=?2
-                    AND json_extract(account_profile,'$.impersonator')=1)
-                 AND EXISTS (SELECT 1 FROM platform_users WHERE project_id=?1 AND id=?7
-                    AND enabled=1 AND password_reset_required=0)"
-            )
-        }
-        (Grant::Owner(_), None) => format!("i.user_id=?2 AND EXISTS ({ACTIVE_ACCOUNT})"),
-        (Grant::Key { .. }, _) => format!("EXISTS ({KEY_ACTIVE})"),
+    if impersonated {
+        bindings.truncate(2);
+    }
+    let filter = match grant {
+        Grant::Owner(_) if impersonated => "i.user_id=?2 AND EXISTS (SELECT 1 FROM platform_users t
+                 JOIN platform_projects p ON p.id=t.project_id
+                 WHERE t.project_id=?1 AND t.id=?2 AND t.enabled=1 AND t.password_reset_required=0
+                   AND p.rest_enabled=1 AND p.account_enabled=1)"
+            .to_owned(),
+        Grant::Owner(_) => format!("i.user_id=?2 AND EXISTS ({ACTIVE_ACCOUNT})"),
+        Grant::Key { .. } => format!("EXISTS ({KEY_ACTIVE})"),
     };
     // Privacy finding P-02: provider credentials are sealed per identity record.
     // Only the owning account session may decrypt them. An admin key gets the
     // identity shape with empty token fields; the reference scope for third-party
     // tokens is account ownership, never a project key such as users.read.
-    let response = match (grant, selected.is_some()) {
+    // The reference hides the same fields from an impersonating actor.
+    let response = match (grant, impersonated) {
         (Grant::Owner(_), false) => "json_set(i.response,'$._sealed',i.credentials)",
-        (Grant::Owner(_), true) => "i.response",
-        (Grant::Key { .. }, _) => {
+        (Grant::Owner(_), true) | (Grant::Key { .. }, _) => {
             "json_set(i.response,'$.providerAccessToken','','$.providerRefreshToken','','$.providerIdToken','')"
         }
     };
