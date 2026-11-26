@@ -752,3 +752,46 @@ blocked scenarios must be re-read from a later run.
 
 Evidence: `/tmp/opencode/ab-integrated-2` (`report.json`, `report.md`, `seed-plan.txt`,
 seed logs, one JSONL per manifest), outside the repository.
+
+## 12. Storage-seeded targeted runs — 2026-11-26
+
+The plan `/tmp/opencode/plan-storage.plan` is the §11 plan (105 entries) plus ten
+`storage-sql` entries, in dependency order: `storage-acl-buckets`,
+`storage-policy-buckets`, `storage-compression-buckets`, `tokens-buckets`,
+`videos-buckets`, `graphql-storage`, `realtime-parity-storage`, `teams-storage`,
+`tokens-files`, `tokens-seed`. Both sides loaded every entry; the reference log warns
+that `tokens-files.jsonl` stores `key: "token-file"`, which the reference derives as
+`us.png` (§6). The candidate bundle was the one built for §11, so only the seed changed.
+
+| Manifest | §11 passed / failed / blocked | Storage seed |
+|---|---|---|
+| `storage-acl.json` (30) | 1 / 28 / 1 | 18 / 11 / 1 |
+| `storage-file-tokens.json` (10) | 4 / 6 / 0 | 9 / 1 / 0 |
+| `storage-upload-policy.json` (9) | 0 / 9 / 0 | 0 / 9 / 0, now 201 on both sides instead of 404 |
+| `videos.json` (11) | 3 / 8 / 0 | 6 / 5 / 0 |
+| `graphql.json` (22) | 16 / 6 / 0 | 18 / 4 / 0 |
+| `teams.json` (22) | 5 / 5 / 12 | 8 / 14 / 0 (with the client-address runner fix) |
+
+No scenario that passed in §11 failed with the storage seed. What remains:
+
+- **Candidate.** 401 messages differ (`storage-acl.json` denials,
+  `tokens_expire_in_past_refused`, `videos_read_only_key_refused`); a created file token
+  differs at `/expire`; in `teams.json` the candidate answers 401 to every request
+  carrying a session captured from `POST /v1/users/{id}/sessions`, so
+  `teams-role-opens-storage` is 200 on the reference (the seeded team file) and 404 on
+  the candidate.
+- **Manifest.** `storage-upload-policy.json` does not normalise `/$createdAt` and
+  `/$updatedAt` of files created during the run, so no scenario in it can match; both
+  sides refuse `storage_acl_file_update_owner_allowed` and `_delete_owner_allowed` with
+  401 where the manifest expects success.
+- **Not yet compared.** Upload-policy stripping (`/signature`, `/sizeOriginal`,
+  `/sizeActual` for JPEG, WebP and SVG) and the reference accepting `svg_doctype` and
+  `invalid_png` (201 where the manifest expects 400) need the response bodies.
+- **Reference adapter.** `videos.json` needs `videos-sql` rows, which the adapter does
+  not load.
+
+Evidence: `/tmp/opencode/storage-2` (six manifests) and `/tmp/opencode/storage-3`
+(storage-acl, storage-upload-policy, teams, storage-file-tokens, with the runner at
+`9e5b3001db`), outside the repository. Both runs served the prebuilt bundle with the
+worktree's `[build]` command removed for the run only: `wrangler dev` otherwise
+rebuilds the Worker in the checkout it is started from.
