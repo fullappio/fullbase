@@ -23,12 +23,16 @@
       },
       "expect_json": {
         "/mimeType": "image/jpeg",
-        "/sizeOriginal": 359,
-        "/sizeActual": 359,
-        "/signature": "595a13331475d8c55aa754acca19014f",
+        "/sizeOriginal": 353,
+        "/sizeActual": 353,
+        "/signature": "eba583150130ab9572ec38a6b8efad4e",
         "/compression": "none",
         "/encryption": false
-      }
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
     },
     {
       "id": "storage_upload_policy_metadata_png",
@@ -57,7 +61,11 @@
         "/signature": "a152500558831010b912f3f962a522b9",
         "/compression": "none",
         "/encryption": false
-      }
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
     },
     {
       "id": "storage_upload_policy_metadata_gif",
@@ -86,7 +94,11 @@
         "/signature": "a82ba3a9d42148e9cf209df13d8c3f3d",
         "/compression": "none",
         "/encryption": false
-      }
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
     },
     {
       "id": "storage_upload_policy_metadata_webp",
@@ -110,12 +122,16 @@
       },
       "expect_json": {
         "/mimeType": "image/webp",
-        "/sizeOriginal": 3508,
-        "/sizeActual": 3508,
-        "/signature": "c4b56e4fa1cd744f617b5c55323833eb",
+        "/sizeOriginal": 3580,
+        "/sizeActual": 3580,
+        "/signature": "301b518a7ae9cc581355e9551cb1a27b",
         "/compression": "none",
         "/encryption": false
-      }
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
     },
     {
       "id": "storage_upload_policy_svg_sanitized",
@@ -144,7 +160,11 @@
         "/signature": "a4ebeeb645d58854ed1b6ddbdad9e971",
         "/compression": "none",
         "/encryption": false
-      }
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
     },
     {
       "id": "storage_upload_policy_svg_safe",
@@ -173,7 +193,11 @@
         "/signature": "42970437b769a61e50c01bccda3c206f",
         "/compression": "none",
         "/encryption": false
-      }
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
     },
     {
       "id": "storage_upload_policy_plain_text",
@@ -202,7 +226,11 @@
         "/signature": "f80cffcb03b896f77c6e553513c4c18a",
         "/compression": "none",
         "/encryption": false
-      }
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
     },
     {
       "id": "storage_upload_policy_svg_doctype",

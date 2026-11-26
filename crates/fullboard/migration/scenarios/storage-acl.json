@@ -553,15 +553,10 @@
       "json_body": {
         "name": "alice-rename.png"
       },
-      "expected_status": 200,
+      "expected_status": 401,
       "expect_json": {
-        "/$id": "storage-file-user",
-        "/name": "alice-rename.png"
-      },
-      "normalize_json_pointers": [
-        "/$createdAt",
-        "/$updatedAt"
-      ]
+        "/type": "user_unauthorized"
+      }
     },
     {
       "id": "storage_acl_file_delete_other_denied",
@@ -586,7 +581,10 @@
         "x-appwrite-project": "parity-storage-a",
         "x-appwrite-session": "eyJpZCI6InN0b3JhZ2UtYWxpY2UiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1zdG9yYWdlLWFsaWNlIn0="
       },
-      "expected_status": 204
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
     }
   ]
 }

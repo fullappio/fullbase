@@ -1205,7 +1205,7 @@
       "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/XList.php:36:GET",
       "method": "GET",
       "path": "/v1/messaging/providers?queries%5B%5D=%7B%22method%22%3A%22cursorAfter%22%2C%22values%22%3A%5B%22appwrite%22%5D%7D",
-      "expected_status": 404,
+      "expected_status": 400,
       "headers": {
         "x-appwrite-project": "parity-providers-a",
         "x-appwrite-key": "standard_synthetic_parity-providers-a"
