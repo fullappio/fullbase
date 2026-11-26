@@ -343,8 +343,9 @@ adapter. The shell wrapper:
 3. compares only the SHA-256 of `PARITY_OPENSSL_KEY_V1` with the container's
    copy and refuses a mismatch;
 4. rejects any importer other than the supported set before writing;
-5. stages the plan and only the fixtures it names, then copies them and the PHP
-   loader into the container.
+5. stages the plan and only the fixtures it names, plus the `blob` of every
+   storage `file` record, then copies them and the PHP loader into the
+   container.
 
 The PHP loader runs under `Swoole\Coroutine\run` after `app/init.php`, like
 `app/cli.php`. It opens the platform database through the same
@@ -356,6 +357,7 @@ import. Supported importers:
 |---|---|
 | `projects-sql` | `projects` document, project namespace and metadata collections, audit collection, platforms, keys (fixed fixture secret, encrypted by the reference filter), project policy |
 | `teams-sql` | project or console teams with the fixture preference, labels and dates |
+| `storage-sql` | buckets (the `buckets` document and its `bucket_<sequence>` collection with the bucket permissions and file-security flag, as `Storage/Http/Buckets/Create.php`), completed plaintext files (bytes written to the project's storage device at the path `Files/Create.php` computes, document with the fixture sequence, dates, permissions, signature, MIME type, sizes and chunk counts) and file resource tokens (fresh secret, since fixtures carry none and the manifests normalise `/secret`) |
 | `users-sql` | project or console users with reference permissions (`read("any")` plus the user's update/delete roles), password hash fields, sessions, tokens, memberships, identities, targets, authenticators and challenges; child secrets are unwrapped from historical Appwrite envelopes and re-encrypted by the current filter |
 
 Sessions are stored with the fixture's SHA-256 digest, exactly like a reference
@@ -364,9 +366,30 @@ resolve the team sequence before creating the link. Every project record must
 appear before its teams and users; the loader groups the plan by importer and
 fails on an unknown project rather than skipping it.
 
+Storage fixtures are loaded after users in dependency order (buckets, files,
+then tokens) whatever their order in the plan. A file record's `blob` is a path
+relative to `crates/fullboard/migration`, the directory the runner executes
+importers from; it must resolve to a regular file inside the repository and is
+staged by the SHA-256 of the `blob` string. The loader refuses, rather than
+approximates, anything the reference cannot store as the fixture states:
+encrypted files (the reference keeps its own segmented cipher key in the file
+metadata), compressed files, multi-chunk files (the local device signs a
+chunked plaintext file with the whole-file MD5, not the multipart signature),
+multipart `part` records, object custom metadata, a non-zero bucket
+`totalSize`, a blob whose size or MD5 differs from the record, and a token whose
+`resourceInternalId` does not match the loaded bucket and file sequences. A
+fixture `key` that differs from `folder + name` is loaded with a warning,
+because the reference derives `key` and cannot store it.
+
+On the candidate, a `storage-sql` entry is applied as SQL and then expanded with
+`storage-objects`; each listed object is written to the local `FILES` R2 bucket
+with `wrangler r2 object put --local`, read back and checked against its size
+and SHA-256. An object that needs R2 custom metadata (the encryption envelope)
+blocks the seed, because `wrangler r2 object put` cannot write it.
+
 Importers outside that set are refused before any document is written. In
-particular, databases, collections, records, storage objects, messaging rows,
-compute resources and site logs still need reference adapters. Two user
+particular, messaging rows, video rows, compute resources and site logs still
+need reference adapters. Two user
 fixtures carry historical provider credentials that require old instance keys
 not configured here: `identities-users.jsonl` (version 7) and
 `session-provider-users.jsonl`; keep them out of a plan until those keys are

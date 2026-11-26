@@ -13,10 +13,22 @@
  *   PARITY_SEED_PLAN       plan copied into the container (required)
  *   PARITY_SEED_FIXTURES   directory holding the plan fixtures (required)
  *
+ *   PARITY_SEED_BLOBS      directory holding the staged file blobs, each named
+ *                          by the SHA-256 of the fixture's `blob` string
+ *                          (required only when a storage fixture has files)
+ *
  * Supported importers are `projects-sql`, `teams-sql`, `users-sql`,
- * `databases-sql`, `collections-sql` and `records-sql`. A plan that names any
- * other importer is rejected before a document is written, so the adapter
- * cannot silently load a subset of the shared plan.
+ * `databases-sql`, `collections-sql`, `records-sql` and `storage-sql`. A plan
+ * that names any other importer is rejected before a document is written, so
+ * the adapter cannot silently load a subset of the shared plan.
+ *
+ * Storage buckets, files and file tokens follow Storage/Http/Buckets/Create.php,
+ * Storage/Http/Buckets/Files/Create.php and Tokens/Http/Tokens/Buckets/Files/
+ * Create.php: the bucket document and its `bucket_<sequence>` collection, the
+ * plaintext object on the project's storage device at the reference path, and
+ * the file document with the fixture's sequence, dates, permissions,
+ * signature, MIME type, sizes and chunk counts. Encrypted, compressed and
+ * multi-chunk files and multipart part records are refused.
  *
  * Databases, collections and records are written through the same Utopia
  * database factory the API uses. The metadata documents keep the fixture
@@ -35,9 +47,12 @@ use Appwrite\Platform\Modules\Databases\Pool;
 use Swoole\Runtime;
 use Utopia\Audit\Adapter\Database as AdapterDatabase;
 use Utopia\Audit\Audit;
+use Utopia\Auth\Proofs\Token;
+use Utopia\Compression\Compression;
 use Utopia\Config\Config;
 use Utopia\Database\Attribute as DatabaseAttribute;
 use Utopia\Database\Collection;
+use Utopia\Database\Collection\Update as CollectionUpdate;
 use Utopia\Database\Database;
 use Utopia\Database\DateTime;
 use Utopia\Database\Document;
@@ -51,6 +66,7 @@ use Utopia\Database\RelationshipDeleteAction;
 use Utopia\Database\RelationshipType;
 use Utopia\Database\Role;
 use Utopia\Database\Validator\Authorization;
+use Utopia\Psr7\Stream;
 use Utopia\Query\OrderDirection;
 
 use function Swoole\Coroutine\run;
@@ -83,7 +99,13 @@ function decode_record(string $line, int $number, string $fixture): array
         ?? $record['collection']['$id']
         ?? $record['document']['$id']
         ?? $record['row']['$id']
+        ?? $record['bucket']['$id']
+        ?? $record['file']['$id']
+        ?? $record['token']['$id']
         ?? null;
+    if (($record['kind'] ?? null) === 'part') {
+        throw new SeedFailure("{$fixture} record {$number}: multipart part records are not representable; the reference local device stores the joined file");
+    }
     if (!\is_string($id) || $id === '') {
         throw new SeedFailure("{$fixture} record {$number}: missing \$id");
     }
@@ -1785,6 +1807,480 @@ function seed_record(
     echo "record {$context}: loaded\n";
 }
 
+/**
+ * The per-bucket files collection definition, the same one
+ * Storage/Http/Buckets/Create.php reads.
+ *
+ * @return array{attributes: array<mixed>, indexes: array<mixed>}
+ */
+function bucket_files_definition(): array
+{
+    $files = (Config::getParam('collections', [])['buckets'] ?? [])['files'] ?? null;
+    if (!\is_array($files) || !isset($files['attributes'], $files['indexes'])) {
+        throw new SeedFailure('files collection definition missing from collections.buckets');
+    }
+
+    return $files;
+}
+
+/**
+ * @return list<string>
+ */
+function seed_permissions(mixed $value, string $context): array
+{
+    if (!\is_array($value) || !\array_is_list($value)) {
+        throw new SeedFailure("{$context}: \$permissions must be a list");
+    }
+    foreach ($value as $permission) {
+        if (!\is_string($permission) || $permission === '') {
+            throw new SeedFailure("{$context}: \$permissions must hold non-empty strings");
+        }
+    }
+
+    // The create routes aggregate `write` into create/update/delete before storing.
+    return DbPermission::aggregate($value) ?? [];
+}
+
+function seed_bool(array $source, string $key, ?bool $default, string $context): bool
+{
+    $value = $source[$key] ?? $default;
+    if (!\is_bool($value)) {
+        throw new SeedFailure("{$context}: {$key} must be a boolean");
+    }
+
+    return $value;
+}
+
+/**
+ * Load a project database for a storage record. The console project's buckets
+ * live on the platform database and no fixture needs them, so they are refused.
+ *
+ * @param array<string, Database> $databases
+ * @return array{0: Database, 1: Document}
+ */
+function storage_database(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    mixed $projectId,
+    string $kind,
+): array {
+    if (!\is_string($projectId) || $projectId === '') {
+        throw new SeedFailure("{$kind} record has no projectId");
+    }
+    [$dbForProject, , $project] = load_project_database(
+        $dbForPlatform,
+        $databaseFactory,
+        $authorization,
+        $databases,
+        $projectId,
+    );
+    if ($project->isEmpty()) {
+        throw new SeedFailure("{$projectId}: the console project cannot own a storage {$kind}");
+    }
+
+    return [$dbForProject, $project];
+}
+
+/**
+ * Create a bucket the way Storage/Http/Buckets/Create.php does: the `buckets`
+ * document, then the `bucket_<sequence>` collection carrying the bucket
+ * permissions and file-security flag. The fixture sequence and dates are kept.
+ *
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ */
+function seed_bucket(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $record,
+): void {
+    [$dbForProject] = storage_database(
+        $dbForPlatform,
+        $databaseFactory,
+        $authorization,
+        $databases,
+        $record['projectId'] ?? null,
+        'bucket',
+    );
+    $projectId = (string) $record['projectId'];
+    $bucket = $record['bucket'] ?? null;
+    if (!\is_array($bucket)) {
+        throw new SeedFailure("{$projectId}: bucket record has no bucket object");
+    }
+
+    $id = assert_seed_id($bucket['$id'] ?? null, "{$projectId}: bucket");
+    $context = "{$projectId}/{$id}";
+    $sequence = source_sequence($bucket['$sequence'] ?? null, $context);
+    $name = $bucket['name'] ?? null;
+    if (!\is_string($name) || $name === '') {
+        throw new SeedFailure("{$context}: bucket name is required");
+    }
+    $description = $bucket['description'] ?? '';
+    if (!\is_string($description)) {
+        throw new SeedFailure("{$context}: description must be a string");
+    }
+    $maximumFileSize = $bucket['maximumFileSize'] ?? null;
+    if (!\is_int($maximumFileSize) || $maximumFileSize < 0) {
+        throw new SeedFailure("{$context}: maximumFileSize must be a non-negative integer");
+    }
+    $extensions = $bucket['allowedFileExtensions'] ?? [];
+    if (!\is_array($extensions) || !\array_is_list($extensions)) {
+        throw new SeedFailure("{$context}: allowedFileExtensions must be a list");
+    }
+    foreach ($extensions as $extension) {
+        if (!\is_string($extension)) {
+            throw new SeedFailure("{$context}: allowedFileExtensions must hold strings");
+        }
+    }
+    $compression = $bucket['compression'] ?? Compression::NONE;
+    if (!\in_array($compression, [Compression::NONE, Compression::GZIP, Compression::ZSTD], true)) {
+        throw new SeedFailure("{$context}: unsupported bucket compression " . \json_encode($compression));
+    }
+    $permissions = seed_permissions($bucket['$permissions'] ?? [], $context);
+    $fileSecurity = seed_bool($bucket, 'fileSecurity', null, $context);
+
+    $fields = [
+        '$id' => $id,
+        '$sequence' => (string) $sequence,
+        '$createdAt' => \is_string($bucket['$createdAt'] ?? null) ? $bucket['$createdAt'] : null,
+        '$updatedAt' => \is_string($bucket['$updatedAt'] ?? null) ? $bucket['$updatedAt'] : null,
+        '$permissions' => $permissions,
+        'name' => $name,
+        'description' => $description,
+        'maximumFileSize' => $maximumFileSize,
+        'allowedFileExtensions' => $extensions,
+        'fileSecurity' => $fileSecurity,
+        'enabled' => seed_bool($bucket, 'enabled', null, $context),
+        'compression' => $compression,
+        'encryption' => seed_bool($bucket, 'encryption', null, $context),
+        'antivirus' => seed_bool($bucket, 'antivirus', null, $context),
+        'transformations' => seed_bool($bucket, 'transformations', true, $context),
+        'stripMetadata' => seed_bool($bucket, 'stripMetadata', false, $context),
+        'search' => \implode(' ', [$id, $name, $description]),
+    ];
+    $totalSize = $bucket['totalSize'] ?? 0;
+    if ($totalSize !== 0) {
+        // The reference computes totalSize from its files; a stored total is not representable.
+        throw new SeedFailure("{$context}: totalSize {$totalSize} is not representable; the reference derives it from the bucket's files");
+    }
+
+    $existing = $authorization->skip(fn () => $dbForProject->getDocument('buckets', $id));
+    if (!$existing->isEmpty() && (string) $existing->getSequence() !== (string) $sequence) {
+        throw new SeedFailure(
+            "{$context}: already exists with sequence {$existing->getSequence()}, fixture says {$sequence}; use a fresh reference state",
+        );
+    }
+    if ($existing->isEmpty()) {
+        $created = $authorization->skip(fn () => $dbForProject->withPreserveSequence(
+            true,
+            fn () => $dbForProject->createDocument('buckets', document_fields($dbForProject, 'projects', 'buckets', $fields)),
+        ));
+    } else {
+        unset($fields['$sequence']);
+        $created = $authorization->skip(fn () => $dbForProject->updateDocument(
+            'buckets',
+            $id,
+            document_fields($dbForProject, 'projects', 'buckets', $fields),
+        ));
+    }
+
+    $definition = bucket_files_definition();
+    $collection = 'bucket_' . $created->getSequence();
+    try {
+        $authorization->skip(fn () => $dbForProject->createCollection(Collection::create(
+            id: $collection,
+            attributes: $definition['attributes'],
+            indexes: $definition['indexes'],
+            permissions: $permissions,
+            documentSecurity: $fileSecurity,
+        )));
+    } catch (DuplicateException) {
+        // A re-run keeps the schema and takes the fixture's access rules, as Buckets/Update.php does.
+        $authorization->skip(fn () => $dbForProject->updateCollection(
+            $collection,
+            new CollectionUpdate(permissions: $permissions, documentSecurity: $fileSecurity),
+        ));
+    }
+
+    purge($dbForProject, $authorization, 'buckets', $id);
+    echo "bucket {$context}: loaded\n";
+}
+
+/**
+ * Store a completed plaintext upload: the bytes go to the project's storage
+ * device at the path Storage/Http/Buckets/Files/Create.php computes, and the
+ * `bucket_<sequence>` document keeps the fixture ID, sequence, dates,
+ * permissions, signature, MIME type, sizes and chunk counts.
+ *
+ * Encrypted, compressed and multi-chunk files are refused: their stored form
+ * (segmented cipher key in the metadata, compressed bytes, multipart signature)
+ * cannot be reproduced from a plaintext fixture without changing what the
+ * reference would report.
+ *
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ */
+function seed_file(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    string $blobsDir,
+    array $record,
+): void {
+    [$dbForProject] = storage_database(
+        $dbForPlatform,
+        $databaseFactory,
+        $authorization,
+        $databases,
+        $record['projectId'] ?? null,
+        'file',
+    );
+    $projectId = (string) $record['projectId'];
+    $file = $record['file'] ?? null;
+    if (!\is_array($file)) {
+        throw new SeedFailure("{$projectId}: file record has no file object");
+    }
+
+    $id = assert_seed_id($file['$id'] ?? null, "{$projectId}: file");
+    $bucketId = assert_seed_id($file['bucketId'] ?? null, "{$projectId}/{$id}: bucket");
+    $context = "{$projectId}/{$bucketId}/{$id}";
+    $sequence = source_sequence($file['$sequence'] ?? null, $context);
+
+    $bucket = $authorization->skip(fn () => $dbForProject->getDocument('buckets', $bucketId));
+    if ($bucket->isEmpty()) {
+        throw new SeedFailure("{$context}: bucket {$bucketId} is not loaded; add its bucket record to a storage-sql fixture");
+    }
+
+    $name = $file['name'] ?? null;
+    if (!\is_string($name) || $name === '') {
+        throw new SeedFailure("{$context}: file name is required");
+    }
+    $folder = $file['folder'] ?? '';
+    if ($folder === false || $folder === null) {
+        $folder = '';
+    }
+    if (!\is_string($folder)) {
+        throw new SeedFailure("{$context}: folder must be a string or false");
+    }
+    $chunksTotal = $file['chunksTotal'] ?? null;
+    $chunksUploaded = $file['chunksUploaded'] ?? null;
+    if (!\is_int($chunksTotal) || $chunksTotal < 1 || $chunksUploaded !== $chunksTotal) {
+        throw new SeedFailure("{$context}: only completed uploads are importable (chunksUploaded must equal chunksTotal)");
+    }
+    if ($chunksTotal !== 1) {
+        throw new SeedFailure(
+            "{$context}: a {$chunksTotal}-chunk file is not representable; the reference local device signs a chunked plaintext file with the whole-file MD5, not the fixture's multipart signature",
+        );
+    }
+    if (($file['encryption'] ?? false) !== false) {
+        throw new SeedFailure("{$context}: encrypted files are not representable; the reference keeps its own segmented cipher key in the file metadata");
+    }
+    if (!\in_array($file['compression'] ?? Compression::NONE, ['', Compression::NONE], true)) {
+        throw new SeedFailure("{$context}: compressed files are not representable; export the plaintext with compression=none");
+    }
+    if (!empty($record['customMetadata'] ?? $record['custom_metadata'] ?? [])) {
+        throw new SeedFailure("{$context}: object custom metadata is not representable on the reference storage device");
+    }
+    $sizeOriginal = $file['sizeOriginal'] ?? null;
+    if (!\is_int($sizeOriginal) || $sizeOriginal < 0 || ($file['sizeActual'] ?? null) !== $sizeOriginal) {
+        throw new SeedFailure("{$context}: sizeOriginal and sizeActual must be the same plaintext size");
+    }
+    $mimeType = $file['mimeType'] ?? null;
+    if (!\is_string($mimeType) || !\str_contains($mimeType, '/') || \preg_match('/[\x00-\x1f\x7f]/', $mimeType) === 1) {
+        throw new SeedFailure("{$context}: invalid mimeType");
+    }
+    $signature = $file['signature'] ?? null;
+    if (!\is_string($signature) || \preg_match('/^[a-f0-9]{32}$/i', $signature) !== 1) {
+        throw new SeedFailure("{$context}: signature must be the MD5 of a single-chunk plaintext file");
+    }
+
+    $blob = $record['blob'] ?? null;
+    if (!\is_string($blob) || $blob === '') {
+        throw new SeedFailure("{$context}: missing blob path");
+    }
+    $staged = $blobsDir . '/' . \hash('sha256', $blob);
+    if (!\is_file($staged)) {
+        throw new SeedFailure("{$context}: blob {$blob} was not staged into the container");
+    }
+    $data = \file_get_contents($staged);
+    if (!\is_string($data)) {
+        throw new SeedFailure("{$context}: cannot read the staged blob");
+    }
+    if (\strlen($data) !== $sizeOriginal) {
+        throw new SeedFailure("{$context}: blob has " . \strlen($data) . " bytes, fixture says {$sizeOriginal}");
+    }
+    $digest = \md5($data);
+    if (\strtolower($signature) !== $digest) {
+        throw new SeedFailure("{$context}: signature does not match the blob MD5");
+    }
+    $key = $file['key'] ?? null;
+    if (\is_string($key) && $key !== $folder . $name) {
+        // File::filter() derives key from folder and name; a different stored key is not representable.
+        echo "file {$context}: warning: fixture key {$key} is not representable; the reference reports " . $folder . $name . "\n";
+    }
+
+    // Same root and path rule as the deviceForFiles resource and Files/Create.php.
+    $device = getDevice(APP_STORAGE_UPLOADS . '/app-' . $projectId);
+    $path = $device->getPath($id . '.' . \pathinfo($name, PATHINFO_EXTENSION));
+    $path = \str_ireplace($device->getRoot(), $device->getRoot() . DIRECTORY_SEPARATOR . $bucket->getId(), $path);
+
+    $collection = 'bucket_' . $bucket->getSequence();
+    $existing = $authorization->skip(fn () => $dbForProject->getDocument($collection, $id));
+    if (!$existing->isEmpty() && (string) $existing->getSequence() !== (string) $sequence) {
+        throw new SeedFailure(
+            "{$context}: already exists with sequence {$existing->getSequence()}, fixture says {$sequence}; use a fresh reference state",
+        );
+    }
+
+    $etag = $device->write($path, new Stream($data), $mimeType);
+    if ($etag !== '' && \strtolower(\trim($etag, '"')) !== $digest) {
+        throw new SeedFailure("{$context}: storage device reported ETag {$etag} after writing the blob");
+    }
+
+    $fields = [
+        '$id' => $id,
+        '$sequence' => (string) $sequence,
+        '$createdAt' => \is_string($file['$createdAt'] ?? null) ? $file['$createdAt'] : null,
+        '$updatedAt' => \is_string($file['$updatedAt'] ?? null) ? $file['$updatedAt'] : null,
+        '$permissions' => seed_permissions($file['$permissions'] ?? [], $context),
+        'bucketId' => $bucket->getId(),
+        'bucketInternalId' => (string) $bucket->getSequence(),
+        'name' => $name,
+        'folder' => $folder,
+        'path' => $path,
+        'signature' => $signature,
+        'mimeType' => $mimeType,
+        'sizeOriginal' => $sizeOriginal,
+        'sizeActual' => $sizeOriginal,
+        'algorithm' => Compression::NONE,
+        'comment' => '',
+        'chunksTotal' => $chunksTotal,
+        'chunksUploaded' => $chunksUploaded,
+        'openSSLVersion' => null,
+        'openSSLCipher' => null,
+        'openSSLTag' => null,
+        'openSSLIV' => null,
+        'search' => \implode(' ', [$id, $name]),
+        'metadata' => ['content_type' => $mimeType],
+    ];
+
+    try {
+        $authorization->skip(fn () => $dbForProject->withPreserveDates(true, fn () => $existing->isEmpty()
+            ? $dbForProject->withPreserveSequence(true, fn () => $dbForProject->createDocument($collection, new Document($fields)))
+            : $dbForProject->updateDocument($collection, $id, new Document(\array_diff_key($fields, ['$sequence' => true])))));
+    } catch (\Throwable $error) {
+        throw new SeedFailure("{$context}: " . $error->getMessage(), 0, $error);
+    }
+
+    purge($dbForProject, $authorization, $collection, $id);
+    echo "file {$context}: loaded ({$sizeOriginal} bytes at {$path})\n";
+}
+
+/**
+ * A file resource token as Tokens/Http/Tokens/Buckets/Files/Create.php writes
+ * it. Fixtures carry no secret (the candidate signs a JWT from the token row),
+ * so the reference gets a fresh one exactly as its create route would; the
+ * manifests normalise `/secret`.
+ *
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ */
+function seed_file_token(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $record,
+): void {
+    [$dbForProject] = storage_database(
+        $dbForPlatform,
+        $databaseFactory,
+        $authorization,
+        $databases,
+        $record['projectId'] ?? null,
+        'token',
+    );
+    $projectId = (string) $record['projectId'];
+    $token = $record['token'] ?? null;
+    if (!\is_array($token)) {
+        throw new SeedFailure("{$projectId}: file_token record has no token object");
+    }
+    $orphaned = $record['orphaned'] ?? false;
+    if (!\is_bool($orphaned)) {
+        throw new SeedFailure("{$projectId}: orphaned must be a boolean");
+    }
+
+    $id = assert_seed_id($token['$id'] ?? null, "{$projectId}: token");
+    $context = "{$projectId}/{$id}";
+    $sequence = source_sequence($token['$sequence'] ?? null, $context);
+    if (($token['resourceType'] ?? null) !== TOKENS_RESOURCE_TYPE_FILES) {
+        throw new SeedFailure("{$context}: only files resource tokens are supported");
+    }
+    $resourceId = $token['resourceId'] ?? null;
+    $parts = \is_string($resourceId) ? \explode(':', $resourceId) : [];
+    if (\count($parts) !== 2) {
+        throw new SeedFailure("{$context}: resourceId must be <bucketId>:<fileId>");
+    }
+    [$bucketId, $fileId] = [assert_seed_id($parts[0], "{$context}: bucket"), assert_seed_id($parts[1], "{$context}: file")];
+    $internal = $token['resourceInternalId'] ?? null;
+    if (!\is_string($internal) || \preg_match('/^[1-9][0-9]*:[1-9][0-9]*$/', $internal) !== 1) {
+        throw new SeedFailure("{$context}: resourceInternalId must be <bucketSequence>:<fileSequence>");
+    }
+    if (!$orphaned) {
+        $bucket = $authorization->skip(fn () => $dbForProject->getDocument('buckets', $bucketId));
+        $file = $bucket->isEmpty()
+            ? new Document()
+            : $authorization->skip(fn () => $dbForProject->getDocument('bucket_' . $bucket->getSequence(), $fileId));
+        if ($file->isEmpty()) {
+            throw new SeedFailure("{$context}: file {$bucketId}/{$fileId} is not loaded; add it to a storage-sql fixture or mark the token orphaned");
+        }
+        $actual = $bucket->getSequence() . ':' . $file->getSequence();
+        if ($actual !== $internal) {
+            throw new SeedFailure("{$context}: resourceInternalId {$internal} does not match the loaded file {$actual}");
+        }
+    }
+    $date = function (string $key) use ($token, $context): ?string {
+        $value = $token[$key] ?? null;
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if (!\is_string($value)) {
+            throw new SeedFailure("{$context}: {$key} must be a date string");
+        }
+
+        return $value;
+    };
+
+    $fields = [
+        '$id' => $id,
+        '$sequence' => (string) $sequence,
+        '$createdAt' => $date('$createdAt'),
+        '$updatedAt' => $date('$updatedAt'),
+        '$permissions' => [],
+        'resourceId' => $bucketId . ':' . $fileId,
+        'resourceInternalId' => $internal,
+        'resourceType' => TOKENS_RESOURCE_TYPE_FILES,
+        'secret' => (new Token(128))->generate(),
+        'expire' => $date('expire'),
+        'accessedAt' => $date('accessedAt'),
+    ];
+    $existing = $authorization->skip(fn () => $dbForProject->getDocument('resourceTokens', $id));
+    if (!$existing->isEmpty()) {
+        throw new SeedFailure("{$context}: token already exists; use a fresh reference state");
+    }
+    $authorization->skip(fn () => $dbForProject->withPreserveSequence(
+        true,
+        fn () => $dbForProject->createDocument('resourceTokens', document_fields($dbForProject, 'projects', 'resourceTokens', $fields)),
+    ));
+    purge($dbForProject, $authorization, 'resourceTokens', $id);
+    echo "token {$context}: loaded\n";
+}
+
 $failure = null;
 
 run(function () use (&$failure): void {
@@ -1805,6 +2301,7 @@ run(function () use (&$failure): void {
             'databases-sql' => [],
             'collections-sql' => [],
             'records-sql' => [],
+            'storage-sql' => [],
         ];
         $lines = \file($planPath, FILE_IGNORE_NEW_LINES);
         if ($lines === false) {
@@ -1953,14 +2450,43 @@ run(function () use (&$failure): void {
             seed_user($dbForPlatform, $databaseFactory, $authorization, $databases, $teams, $record);
         }
 
+        // Storage in dependency order whatever the fixture order: every bucket,
+        // then every file, then every file token.
+        $storage = ['bucket' => [], 'file' => [], 'file_token' => []];
+        foreach ($entries['storage-sql'] as $entry) {
+            $kind = $entry['record']['kind'] ?? null;
+            if (!\is_string($kind) || !isset($storage[$kind])) {
+                throw new SeedFailure("{$entry['fixture']} record {$entry['number']}: unsupported storage kind " . \json_encode($kind));
+            }
+            $storage[$kind][] = $entry;
+        }
+        $blobsDir = (string) (\getenv('PARITY_SEED_BLOBS') ?: '');
+        if ($storage['file'] !== [] && ($blobsDir === '' || !\is_dir($blobsDir))) {
+            throw new SeedFailure('the plan has storage files but PARITY_SEED_BLOBS is not a directory');
+        }
+        foreach ($storage as $kind => $kindEntries) {
+            foreach ($kindEntries as ['record' => $record, 'fixture' => $fixture, 'number' => $number]) {
+                try {
+                    match ($kind) {
+                        'bucket' => seed_bucket($dbForPlatform, $databaseFactory, $authorization, $databases, $record),
+                        'file' => seed_file($dbForPlatform, $databaseFactory, $authorization, $databases, $blobsDir, $record),
+                        'file_token' => seed_file_token($dbForPlatform, $databaseFactory, $authorization, $databases, $record),
+                    };
+                } catch (\Throwable $error) {
+                    throw new SeedFailure("{$fixture} record {$number}: " . $error->getMessage(), 0, $error);
+                }
+            }
+        }
+
         $projectCount = $dbForPlatform->count('projects');
         $keyCount = $dbForPlatform->count('keys');
         echo 'loaded ', \count($entries['projects-sql']), ' project, ',
             \count($entries['teams-sql']), ' team, ',
             \count($entries['users-sql']), ' user, ',
             \count($entries['databases-sql']), ' database, ',
-            \count($entries['collections-sql']), ' collection and ',
-            \count($entries['records-sql']), ' record fixture record(s); platform now has ',
+            \count($entries['collections-sql']), ' collection, ',
+            \count($entries['records-sql']), ' record and ',
+            \count($entries['storage-sql']), ' storage fixture record(s); platform now has ',
             "{$projectCount} project(s), {$keyCount} key(s)\n";
     } catch (\Throwable $error) {
         $failure = $error;

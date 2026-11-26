@@ -558,6 +558,35 @@ load_seed_entries() {
   done <"$file"
 }
 
+# Run one seed importer with the parity key, fixture on stdin. Importers run
+# from the migration crate directory: a storage-sql `file` record names its
+# bytes with a `blob` path relative to it, and the reference adapter
+# (seed-reference.sh) resolves the same path from the same directory.
+run_seed_importer() {
+  local importer="$1"
+  local fixture="$2"
+  local binary="$BINARY"
+  case "$binary" in
+    /*) ;;
+    */*) binary="$PWD/$binary" ;;
+  esac
+  (
+    cd "$MIGRATION_DIR" || exit 1
+    _APP_OPENSSL_KEY_V1="$PARITY_KEY" _APP_OPENSSL_KEY_CURRENT=1 "$binary" "$importer" <"$FIXTURES_DIR/$fixture"
+  )
+}
+
+# The R2 bucket name bound to a Worker binding in wrangler.toml.
+parse_r2_bucket() {
+  awk -v binding="$1" '
+    /^\[\[r2_buckets\]\]/ { r2 = 1; name = ""; bucket = ""; next }
+    /^\[/ { r2 = 0 }
+    r2 && /^binding[[:space:]]*=/ { value = $3; gsub(/["[:space:]]/, "", value); name = value }
+    r2 && /^bucket_name[[:space:]]*=/ { value = $3; gsub(/["[:space:]]/, "", value); bucket = value }
+    r2 && name == binding && bucket != "" { print bucket; exit }
+  ' "$WRANGLER_CONFIG" 2>/dev/null
+}
+
 validate_seed_importers() {
   local file="$1"
   local line importer fixture ok=0 failed=0
@@ -575,8 +604,7 @@ validate_seed_importers() {
     importer="${line%%:*}"
     fixture="${line#*:}"
     : >"$error_file"
-    if _APP_OPENSSL_KEY_V1="$PARITY_KEY" _APP_OPENSSL_KEY_CURRENT=1 "$BINARY" "$importer" \
-      <"$FIXTURES_DIR/$fixture" >/dev/null 2>"$error_file"; then
+    if run_seed_importer "$importer" "$fixture" >/dev/null 2>"$error_file"; then
       ok=$((ok + 1))
     else
       failed=$((failed + 1))
@@ -1204,7 +1232,7 @@ seed_candidate() {
     fixture="${entry#*:}"
     sql="$OUT_DIR_ABS/seed/candidate-$index.sql"
     printf '# %s %s\n' "$importer" "$fixture" >>"$OUT_DIR_ABS/seed/candidate-commands.txt"
-    if ! _APP_OPENSSL_KEY_V1="$PARITY_KEY" _APP_OPENSSL_KEY_CURRENT=1 "$BINARY" "$importer" <"$FIXTURES_DIR/$fixture" >"$sql" 2>>"$log"; then
+    if ! run_seed_importer "$importer" "$fixture" >"$sql" 2>>"$log"; then
       ABORT_REASON="seed importer $importer failed for $fixture; see seed/candidate.log"
       write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
       exit 1
@@ -1221,8 +1249,71 @@ seed_candidate() {
     fi
     index=$((index + 1))
     printf 'applied %s:%s\n' "$importer" "$fixture" >>"$log"
+    if [ "$importer" = "storage-sql" ]; then
+      seed_candidate_objects "$fixture" "$log"
+    fi
   done
   note "seed: candidate complete"
+}
+
+# storage-sql writes file rows that point at R2 keys; storage-objects lists the
+# objects those rows need. Each object is written to the local R2 state with
+# Wrangler and read back, and any object the local tooling cannot reproduce
+# (custom metadata, which carries the encryption envelope) blocks the seed.
+seed_candidate_objects() {
+  local fixture="$1"
+  local log="$2"
+  local plan="$OUT_DIR_ABS/seed/candidate-objects-${fixture%.*}.jsonl"
+  local object binding bucket key path size sha mime count=0 readback
+  if ! run_seed_importer storage-objects "$fixture" >"$plan" 2>>"$log"; then
+    ABORT_REASON="seed importer storage-objects failed for $fixture; see seed/candidate.log"
+    write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+    exit 1
+  fi
+  readback="$TMP_DIR/r2-readback"
+  while IFS= read -r object; do
+    [ -n "$object" ] || continue
+    binding=$(jq -r '.bucket // empty' <<<"$object")
+    key=$(jq -r '.object_key // empty' <<<"$object")
+    path=$(jq -r '.path // empty' <<<"$object")
+    size=$(jq -r '.size // empty' <<<"$object")
+    sha=$(jq -r '.sha256 // empty' <<<"$object")
+    mime=$(jq -r '.mime_type // empty' <<<"$object")
+    bucket=$(parse_r2_bucket "$binding")
+    if [ -z "$binding" ] || [ -z "$key" ] || [ -z "$path" ] || [ -z "$sha" ] || [ -z "$bucket" ]; then
+      ABORT_REASON="storage-objects for $fixture lists an object without a bound bucket, key, path or digest"
+      write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+      exit 1
+    fi
+    if [ "$(jq -r '(.custom_metadata // {}) | length' <<<"$object")" != "0" ]; then
+      ABORT_REASON="storage object $key from $fixture needs R2 custom metadata, which wrangler r2 object put cannot write"
+      write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+      exit 1
+    fi
+    case "$path" in
+      /*) ;;
+      *) path="$MIGRATION_DIR/$path" ;;
+    esac
+    printf '# r2 put %s/%s <- %s\n' "$bucket" "$key" "$path" >>"$OUT_DIR_ABS/seed/candidate-commands.txt"
+    if ! run_wrangler r2 object put "$bucket/$key" --file "$path" --content-type "$mime" \
+      --local --persist-to "$CANDIDATE_STATE_ABS" --config "$WRANGLER_CONFIG" >>"$log" 2>&1; then
+      ABORT_REASON="wrangler r2 object put failed for $key from $fixture; see seed/candidate.log"
+      write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+      exit 1
+    fi
+    rm -f -- "$readback"
+    if ! run_wrangler r2 object get "$bucket/$key" --file "$readback" \
+      --local --persist-to "$CANDIDATE_STATE_ABS" --config "$WRANGLER_CONFIG" >>"$log" 2>&1 \
+      || [ "$(wc -c <"$readback" | tr -d ' ')" != "$size" ] \
+      || [ "$(sha256sum "$readback" | cut -d' ' -f1)" != "$sha" ]; then
+      ABORT_REASON="local R2 object $key from $fixture does not read back with the expected size and SHA-256"
+      write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+      exit 1
+    fi
+    count=$((count + 1))
+  done <"$plan"
+  rm -f -- "$readback"
+  printf 'stored %d R2 object(s) for storage-sql:%s\n' "$count" "$fixture" >>"$log"
 }
 
 seed_reference() {
@@ -1778,10 +1869,14 @@ print_plan() {
       case "$entry" in
         ''|'#'*) continue ;;
       esac
-      printf '_APP_OPENSSL_KEY_V1="$FULLBOARD_PARITY_OPENSSL_KEY" _APP_OPENSSL_KEY_CURRENT=1 %s %s < %s/%s > %s/seed/candidate-%d.sql\n' \
-        "$BINARY" "${entry%%:*}" "$FIXTURES_DIR" "${entry#*:}" "$out_display" "$index"
+      printf 'cd %s && _APP_OPENSSL_KEY_V1="$FULLBOARD_PARITY_OPENSSL_KEY" _APP_OPENSSL_KEY_CURRENT=1 %s %s < %s/%s > %s/seed/candidate-%d.sql\n' \
+        "$MIGRATION_DIR" "$BINARY" "${entry%%:*}" "$FIXTURES_DIR" "${entry#*:}" "$out_display" "$index"
       printf 'cd %s && %s d1 execute %s --local --persist-to %s/candidate-state --config %s --file %s/seed/candidate-%d.sql\n' \
         "$WORKER_DIR" "$WRANGLER" "${CANDIDATE_DATABASE:-fullboard-platform-local}" "$out_display" "$WRANGLER_CONFIG" "$out_display" "$index"
+      if [ "${entry%%:*}" = "storage-sql" ]; then
+        printf 'cd %s && _APP_OPENSSL_KEY_V1="$FULLBOARD_PARITY_OPENSSL_KEY" _APP_OPENSSL_KEY_CURRENT=1 %s storage-objects < %s/%s   # then, per object: %s r2 object put <bucket>/<object_key> --file <path> --content-type <mime_type> --local --persist-to %s/candidate-state, read back and SHA-256 checked\n' \
+          "$MIGRATION_DIR" "$BINARY" "$FIXTURES_DIR" "${entry#*:}" "$WRANGLER" "$out_display"
+      fi
       index=$((index + 1))
     done < <(if [ -n "$SEED_PLAN" ] && [ -f "$SEED_PLAN" ]; then cat "$SEED_PLAN"; else generate_default_seed_plan /dev/stdout; fi)
     printf '\n# --- 5. seed the reference with the same plan ---\n'

@@ -17,6 +17,12 @@
 #   PARITY_COMPOSE_PROJECT  compose project holding the `appwrite` service
 #   PARITY_OPENSSL_KEY_V1   shared key; only its digest leaves the container
 #
+# A storage-sql `file` record names its bytes with `blob`, a path relative to
+# this directory (crates/fullboard/migration), the same directory the
+# candidate runner executes the storage importers from. Each blob must resolve
+# to a regular file inside the repository; it is staged as
+# `blobs/<sha256 of the blob string>` and only those files enter the container.
+#
 # Exit status: 0 every plan entry loaded; 1 any missing input, unsupported
 # importer, container failure or loader failure.
 #
@@ -84,7 +90,7 @@ fi
 unsupported="$(
   python3 - "$PLAN" <<'PY'
 import sys
-supported = {"projects-sql", "teams-sql", "users-sql", "databases-sql", "collections-sql", "records-sql"}
+supported = {"projects-sql", "teams-sql", "users-sql", "databases-sql", "collections-sql", "records-sql", "storage-sql"}
 seen = []
 with open(sys.argv[1], encoding="utf-8") as handle:
     for raw in handle:
@@ -98,7 +104,7 @@ print(" ".join(seen))
 PY
 )"
 if [ -n "$unsupported" ]; then
-  fail "unsupported reference importer(s): $unsupported (this adapter loads projects-sql, teams-sql, users-sql, databases-sql, collections-sql and records-sql)"
+  fail "unsupported reference importer(s): $unsupported (this adapter loads projects-sql, teams-sql, users-sql, databases-sql, collections-sql, records-sql and storage-sql)"
 fi
 
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/seed-reference.XXXXXX")" || fail "cannot create a temporary directory"
@@ -109,22 +115,54 @@ trap cleanup EXIT INT TERM HUP
 
 # Copy only the fixtures named by the plan, so a large fixture directory does
 # not cross the container boundary and a stray file cannot be loaded.
-python3 - "$PLAN" "$FIXTURES" "$tmp_dir" <<'PY' || fail "cannot stage the plan fixtures"
+python3 - "$PLAN" "$FIXTURES" "$tmp_dir" "$SCRIPT_DIR" <<'PY' || fail "cannot stage the plan fixtures"
+import hashlib
+import json
 import os
 import shutil
 import sys
 
-plan, fixtures, stage = sys.argv[1], sys.argv[2], sys.argv[3]
+plan, fixtures, stage, base = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+repository = os.path.realpath(os.path.join(base, "..", "..", ".."))
 target = os.path.join(stage, "fixtures")
+blobs = os.path.join(stage, "blobs")
 os.makedirs(target, exist_ok=True)
+os.makedirs(blobs, exist_ok=True)
 seen = set()
+staged_blobs = 0
+
+
+def stage_blobs(fixture, source):
+    global staged_blobs
+    with open(source, encoding="utf-8") as records:
+        for number, raw in enumerate(records, 1):
+            if not raw.strip():
+                continue
+            try:
+                record = json.loads(raw)
+            except ValueError as error:
+                sys.exit(f"{fixture} record {number}: invalid JSON: {error}")
+            if not isinstance(record, dict) or record.get("kind") != "file":
+                continue
+            blob = record.get("blob")
+            if not isinstance(blob, str) or not blob or os.path.isabs(blob):
+                sys.exit(f"{fixture} record {number}: blob must be a relative path")
+            resolved = os.path.realpath(os.path.join(base, blob))
+            if os.path.commonpath([resolved, repository]) != repository or not os.path.isfile(resolved):
+                sys.exit(f"{fixture} record {number}: blob {blob} is not a regular file inside the repository")
+            name = hashlib.sha256(blob.encode("utf-8")).hexdigest()
+            destination = os.path.join(blobs, name)
+            if not os.path.exists(destination):
+                shutil.copyfile(resolved, destination)
+                staged_blobs += 1
+
 with open(plan, encoding="utf-8") as handle:
     for raw in handle:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
         importer, _, fixture = line.partition(":")
-        if importer not in {"projects-sql", "teams-sql", "users-sql", "databases-sql", "collections-sql", "records-sql"} or not fixture:
+        if importer not in {"projects-sql", "teams-sql", "users-sql", "databases-sql", "collections-sql", "records-sql", "storage-sql"} or not fixture:
             sys.exit(f"invalid plan line: {line}")
         if "/" in fixture or "\\" in fixture or ".." in fixture:
             sys.exit(f"fixture must be a plain file name: {fixture}")
@@ -135,10 +173,12 @@ with open(plan, encoding="utf-8") as handle:
         if not os.path.isfile(source):
             sys.exit(f"fixture not found: {source}")
         shutil.copyfile(source, os.path.join(target, fixture))
+        if importer == "storage-sql":
+            stage_blobs(fixture, source)
 with open(os.path.join(stage, "plan.txt"), "w", encoding="utf-8") as out:
     with open(plan, encoding="utf-8") as handle:
         out.write(handle.read())
-print(f"staged {len(seen)} fixture(s)")
+print(f"staged {len(seen)} fixture(s) and {staged_blobs} blob(s)")
 PY
 
 docker cp "$tmp_dir/plan.txt" "$container:/tmp/parity-seed-plan.txt" >/dev/null \
@@ -147,10 +187,15 @@ docker cp "$tmp_dir/fixtures/." "$container:/tmp/parity-seed-fixtures/" >/dev/nu
   || fail "cannot copy the fixtures into the container"
 docker cp "$PROGRAM" "$container:/tmp/parity-seed-reference.php" >/dev/null \
   || fail "cannot copy the loader into the container"
+docker exec "$container" sh -c 'rm -rf /tmp/parity-seed-blobs && mkdir -p /tmp/parity-seed-blobs' \
+  || fail "cannot prepare the blob directory in the container"
+docker cp "$tmp_dir/blobs/." "$container:/tmp/parity-seed-blobs/" >/dev/null \
+  || fail "cannot copy the file blobs into the container"
 
 docker exec \
   -e PARITY_SEED_PLAN=/tmp/parity-seed-plan.txt \
   -e PARITY_SEED_FIXTURES=/tmp/parity-seed-fixtures \
+  -e PARITY_SEED_BLOBS=/tmp/parity-seed-blobs \
   "$container" php /tmp/parity-seed-reference.php
 status=$?
 if [ "$status" -ne 0 ]; then
