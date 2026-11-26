@@ -307,7 +307,7 @@ fn verify_contracts(records: &[Value]) -> Result<()> {
         if record["entrypoint"].as_str().is_none_or(str::is_empty) {
             return Err(format!("runtime contract {id} has no entrypoint").into());
         }
-        if !record["specs"].is_object() {
+        if record["specs"].as_object().is_none_or(serde_json::Map::is_empty) {
             return Err(format!("runtime contract {id} has no specifications").into());
         }
         if record["name"].as_str().is_none_or(str::is_empty) || record["version"].as_str().is_none_or(str::is_empty) {
@@ -378,7 +378,7 @@ mod tests {
     #[test]
     fn catalog_export_matches_the_committed_catalog() {
         let generated = render_catalog(&versions());
-        assert_eq!(generated, include_str!("../../../runtime_catalog.jsonl"));
+        assert_eq!(generated, include_str!("../../runtime_catalog.jsonl"));
         validate_catalog(&generated).unwrap();
     }
 
@@ -414,7 +414,7 @@ mod tests {
     fn check_rejects_a_tampered_catalog() {
         let root = tempfile::tempdir().unwrap();
         let catalog = root.path().join("runtime_catalog.jsonl");
-        let source = include_str!("../../../runtime_catalog.jsonl").replacen("Node.js", "Node", 1);
+        let source = include_str!("../../runtime_catalog.jsonl").replacen("Node.js", "Node", 1);
         fs::write(&catalog, source).unwrap();
         let args = ["--check".to_owned(), path().display().to_string(), catalog.display().to_string()];
         let error = run(&args, Vec::new(), Export::Catalog).unwrap_err().to_string();

@@ -474,7 +474,7 @@ mod tests {
 
     #[test]
     fn loopback_serves_requests_and_receives_webhooks_concurrently() -> Result<()> {
-        let received = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::new(Mutex::new(Vec::<Value>::new()));
         let server = Server::start({
             let received = Arc::clone(&received);
             move |request, stream| {
@@ -493,7 +493,9 @@ mod tests {
         let mut webhooks = Vec::new();
         for index in 0..4 {
             let url = server.url("/hook");
-            webhooks.push(std::thread::spawn(move || post(&url, &json!({"event": index}))));
+            webhooks.push(std::thread::spawn(move || {
+                post(&url, &json!({"event": index})).map_err(|error| error.to_string())
+            }));
         }
         for webhook in webhooks {
             assert_eq!(webhook.join().expect("webhook client")?, 202);
@@ -526,7 +528,7 @@ mod tests {
             let barrier = Arc::clone(&barrier);
             clients.push(std::thread::spawn(move || {
                 let _ = barrier.wait();
-                get(&url)
+                get(&url).map_err(|error| error.to_string())
             }));
         }
         for client in clients {

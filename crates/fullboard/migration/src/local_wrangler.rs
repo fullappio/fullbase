@@ -774,30 +774,59 @@ fn wait_healthy(child: &mut Child, port: u16, path: &str, timeout: Duration, log
     }
 }
 
-/// Kill the Wrangler process group so the workerd child stops with it, then
+/// Kill the Wrangler process group so the workerd children stop with it, then
 /// escalate to SIGKILL when teardown outlives the deadline.
+///
+/// The spawned leader is Wrangler's `bin/wrangler.js` shim. It forwards the
+/// signal to the real `cli.js` and exits at once, while `cli.js` and its
+/// `workerd` children (same process group, now reparented) keep serving the
+/// port during their own teardown. The leader's exit therefore proves nothing:
+/// teardown is complete only when no member of the group is left.
 fn terminate(child: &mut Child) -> Result<()> {
-    if child.try_wait()?.is_some() {
-        return Ok(());
-    }
     let pid = child.id();
     let group = format!("-{pid}");
-    let signalled =
-        Command::new("kill").args(["-TERM", &group]).status().map(|status| status.success()).unwrap_or(false);
-    if !signalled {
+    if child.try_wait()?.is_some() && !group_alive(&group) {
+        return Ok(());
+    }
+    if !signal_group("-TERM", &group) {
         let _ = child.kill();
     }
-    let deadline = Instant::now() + DEFAULT_TEARDOWN_TIMEOUT;
-    while Instant::now() < deadline {
-        if child.try_wait()?.is_some() {
-            return Ok(());
+    if wait_group(child, &group, DEFAULT_TEARDOWN_TIMEOUT)? {
+        return Ok(());
+    }
+    signal_group("-KILL", &group);
+    let _ = child.kill();
+    if wait_group(child, &group, DEFAULT_TEARDOWN_TIMEOUT)? {
+        return Ok(());
+    }
+    Err(format!("local worker process group {pid} survived SIGKILL").into())
+}
+
+fn signal_group(signal: &str, group: &str) -> bool {
+    Command::new("kill")
+        .args([signal, "--", group])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn group_alive(group: &str) -> bool {
+    signal_group("-0", group)
+}
+
+/// Reap the leader and wait until its whole process group is gone.
+fn wait_group(child: &mut Child, group: &str, timeout: Duration) -> Result<bool> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if child.try_wait()?.is_some() && !group_alive(group) {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
         }
         thread::sleep(Duration::from_millis(50));
     }
-    let _ = Command::new("kill").args(["-KILL", &group]).status();
-    let _ = child.kill();
-    let _ = child.wait();
-    Ok(())
 }
 
 fn run_logged(log: &Path, label: &str, mut command: Command) -> Result<()> {
@@ -1034,7 +1063,7 @@ mod tests {
         let (bundle, config, migrations) = fixture_project(fixtures.path());
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
-        let error = builder(&bundle, &config, &migrations)?.port(port).build().unwrap_err();
+        let error = builder(&bundle, &config, &migrations)?.port(port).build().err().expect("build must fail");
         assert!(error.to_string().contains("already in use"), "unexpected error: {error}");
         drop(listener);
         Ok(())
@@ -1045,7 +1074,11 @@ mod tests {
         let fixtures = tempfile::tempdir()?;
         let (bundle, config, migrations) = fixture_project(fixtures.path());
         let root = fixtures.path().join("harness");
-        let error = builder(&bundle.join("missing"), &config, &migrations)?.root(root.clone()).build().unwrap_err();
+        let error = builder(&bundle.join("missing"), &config, &migrations)?
+            .root(root.clone())
+            .build()
+            .err()
+            .expect("build must fail");
         assert!(error.to_string().contains("worker bundle"), "unexpected error: {error}");
         assert!(!root.exists(), "a missing bundle created the harness root");
         Ok(())
@@ -1058,12 +1091,18 @@ mod tests {
         fs::write(migrations.join("0001_harness.sql"), "CREATE TABLE broken (;\n")?;
 
         let cleaned = fixtures.path().join("cleaned");
-        let error = builder(&bundle, &config, &migrations)?.root(cleaned.clone()).build().unwrap_err();
+        let error =
+            builder(&bundle, &config, &migrations)?.root(cleaned.clone()).build().err().expect("build must fail");
         assert!(error.to_string().contains("migrations apply"), "unexpected error: {error}");
         assert!(!cleaned.exists(), "a failed migration left its state directory behind");
 
         let kept = fixtures.path().join("kept");
-        let error = builder(&bundle, &config, &migrations)?.root(kept.clone()).keep(true).build().unwrap_err();
+        let error = builder(&bundle, &config, &migrations)?
+            .root(kept.clone())
+            .keep(true)
+            .build()
+            .err()
+            .expect("build must fail");
         assert!(error.to_string().contains("harness state kept at"), "unexpected error: {error}");
         assert!(kept.is_dir(), "--keep did not retain the state directory");
         let log = fs::read_to_string(kept.join("harness.log"))?;

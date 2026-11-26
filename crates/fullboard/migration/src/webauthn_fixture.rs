@@ -268,6 +268,8 @@ impl TestKey {
     fn cose(&self, buffer: &mut Vec<u8>) -> Result<()> {
         match self {
             Self::Es256(signing) => {
+                // COSE_Key (RFC 9052 §7, RFC 9053 §7.1.1): {1 kty: 2 EC2, 3 alg: -7 ES256,
+                // -1 crv: 1 P-256, -2 x: bstr, -3 y: bstr}. A negative label n is CBOR major 1, -1 - n.
                 let point = signing.verifying_key().to_encoded_point(false);
                 encode_head(buffer, 5, 5);
                 encode_head(buffer, 0, 1);
@@ -276,8 +278,9 @@ impl TestKey {
                 encode_head(buffer, 1, 6);
                 encode_head(buffer, 1, 0);
                 encode_head(buffer, 0, 1);
-                encode_bytes(buffer, point.x().ok_or("missing P-256 x coordinate")?);
                 encode_head(buffer, 1, 1);
+                encode_bytes(buffer, point.x().ok_or("missing P-256 x coordinate")?);
+                encode_head(buffer, 1, 2);
                 encode_bytes(buffer, point.y().ok_or("missing P-256 y coordinate")?);
             }
             Self::Rs256(key) => {
@@ -582,7 +585,7 @@ mod tests {
         tail: &'a [u8],
     }
 
-    fn parse_auth_data(input: &[u8], expected: &Expected, attested: bool) -> Result<AuthData<'_>> {
+    fn parse_auth_data<'a>(input: &'a [u8], expected: &Expected, attested: bool) -> Result<AuthData<'a>> {
         if input.len() < 37 || input[..32] != Sha256::digest(expected.rp_id.as_bytes())[..] {
             return Err("WebAuthn relying party hash did not match".into());
         }
@@ -863,10 +866,11 @@ mod tests {
         let credential = fixture.credential(&captures()).expect("assertion");
         let registered = registration(false).credential(&captures()).expect("registration");
         let key = verify_registration(&registered, &EXPECTED).expect("valid registration");
+        let authenticator = URL_SAFE_NO_PAD
+            .decode(credential["response"]["authenticatorData"].as_str().expect("authenticatorData"))
+            .expect("base64");
         let data = parse_auth_data(
-            &URL_SAFE_NO_PAD
-                .decode(credential["response"]["authenticatorData"].as_str().expect("authenticatorData"))
-                .expect("base64"),
+            &authenticator,
             &EXPECTED,
             false,
         )

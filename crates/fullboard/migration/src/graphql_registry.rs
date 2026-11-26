@@ -452,14 +452,14 @@ mod tests {
     #[test]
     fn duplicate_operation_names_are_rejected() {
         let duplicated = MANIFEST.replace("accountUpdateName", "accountGet");
-        let error = build(manifest(&duplicated)).unwrap_err().to_string();
+        let error = build(manifest(&duplicated)).err().expect("duplicate names must fail").to_string();
         assert!(error.contains("repeats the field accountGet"), "{error}");
     }
 
     #[test]
     fn unknown_route_models_are_rejected() {
         let unknown = MANIFEST.replace("\"model\": \"User\"", "\"model\": \"Session\"");
-        let error = build(manifest(&unknown)).unwrap_err().to_string();
+        let error = build(manifest(&unknown)).err().expect("unknown model must fail").to_string();
         assert!(error.contains("unknown model Session"), "{error}");
     }
 }

@@ -126,10 +126,14 @@ fn permission_string(value: &str) -> bool {
     else {
         return false;
     };
+    // The database grammar quotes the role: `read("any")`, `write("team:one/member")`.
+    let Some(role) = role.strip_prefix('"').and_then(|role| role.strip_suffix('"')) else {
+        return false;
+    };
     matches!(kind, "read" | "update" | "delete" | "write")
         && !role.is_empty()
         && role.len() <= 256
-        && !role.contains(['\0', '\n', '\r'])
+        && !role.contains(['"', '\0', '\n', '\r'])
 }
 
 /// Presence projection shared by the reference and candidate parity harness.

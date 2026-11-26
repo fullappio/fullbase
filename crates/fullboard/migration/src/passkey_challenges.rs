@@ -71,8 +71,8 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         let statement = match (kind.as_str(), user_id) {
             ("passkeyAuthentication", None) if binding_empty(&passkey.binding) => {
                 format!(
-                    "INSERT INTO platform_passkey_challenges(project_id,id,configuration,challenge,expires_at_ms)
-                 VALUES ({project},{id},{configuration},{proof},{expires}) ON CONFLICT DO NOTHING;"
+                    "INSERT INTO platform_passkey_challenges(project_id,id,configuration,challenge,expires_at_ms) \
+                     VALUES ({project},{id},{configuration},{proof},{expires}) ON CONFLICT DO NOTHING;"
                 )
             }
             ("passkeyRegistration", Some(user)) if valid_id(&user) => {
@@ -86,13 +86,13 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                 let user = literal(&user);
                 let [session, passkey, handle] = [session, passkey, handle].map(literal);
                 format!(
-                    "INSERT INTO platform_passkey_challenges
-                     (project_id,id,user_id,session_id,passkey_id,configuration,challenge,user_handle,expires_at_ms)
-                     SELECT {project},{id},{user},{session},{passkey},{configuration},{proof},{handle},{expires}
-                     WHERE EXISTS (SELECT 1 FROM platform_passkeys WHERE project_id={project} AND user_id={user}
-                                   AND id={passkey} AND verified=0 AND challenge_id={id})
-                     AND EXISTS (SELECT 1 FROM platform_sessions WHERE project_id={project}
-                                  AND user_id={user} AND id={session}) ON CONFLICT DO NOTHING;"
+                    "INSERT INTO platform_passkey_challenges \
+                     (project_id,id,user_id,session_id,passkey_id,configuration,challenge,user_handle,expires_at_ms) \
+                     SELECT {project},{id},{user},{session},{passkey},{configuration},{proof},{handle},{expires} \
+                     WHERE EXISTS (SELECT 1 FROM platform_passkeys WHERE project_id={project} AND user_id={user} \
+                     AND id={passkey} AND verified=0 AND challenge_id={id}) \
+                     AND EXISTS (SELECT 1 FROM platform_sessions WHERE project_id={project} \
+                     AND user_id={user} AND id={session}) ON CONFLICT DO NOTHING;"
                 )
             }
             _ => return Err(invalid().into()),
@@ -189,7 +189,7 @@ mod tests {
         assert!(sql.contains("INSERT INTO platform_passkey_challenges(project_id,id,configuration,challenge,expires_at_ms)"));
         assert!(sql.contains("'parity-passkeys-a'"));
         assert!(sql.contains("'historic-passkey-challenge'"));
-        assert!(sql.contains(&format!("'{proof(32)}'")));
+        assert!(sql.contains(&format!("'{}'", proof(32))));
         assert!(sql.contains(RP));
         assert!(sql.contains("4070908800000"));
         assert!(!sql.contains("user_id"));

@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn decode_connack_and_suback() {
-        let decoded = decode(&Frame { header: 0x20, body: vec![0, 0, 2, 0x13, 0, 60] }, 5).unwrap();
+        let decoded = decode(&Frame { header: 0x20, body: vec![0, 0, 3, 0x13, 0, 60] }, 5).unwrap();
         assert_eq!(decoded["type"], json!("connack"));
         assert_eq!(decoded["keep_alive"], json!(60));
         let decoded = decode(&Frame { header: 0x90, body: vec![0, 1, 0, 0, 1] }, 5).unwrap();
