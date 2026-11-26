@@ -14,8 +14,11 @@
 //
 // It reads the fixture directory it lives in and writes
 // `campaign-projects.json` next to itself. `project-oauth2-projects.jsonl` is
-// excluded because its historical provider keys are not configured for the
-// campaign.
+// excluded because its second project carries an envelope sealed with a
+// synthetic historical key that the campaign does not configure;
+// `project-oauth2-campaign-projects.jsonl` carries the same settings in clear
+// and is merged instead. The OAuth2 start fixtures use a singular file name
+// (`oauth2-*-project.jsonl`) and are merged explicitly.
 
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,9 +26,10 @@ import { fileURLToPath } from "node:url";
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const excluded = new Set(["project-oauth2-projects.jsonl", "campaign-projects.json"]);
+const included = new Set(["oauth2-fixed-project.jsonl", "oauth2-provider-project.jsonl"]);
 
 const files = readdirSync(directory)
-  .filter((name) => name.endsWith("-projects.jsonl") && !excluded.has(name))
+  .filter((name) => (name.endsWith("-projects.jsonl") || included.has(name)) && !excluded.has(name))
   .sort();
 
 const projects = new Map();
@@ -87,7 +91,12 @@ for (const file of files) {
         merged.keys.set(key.secret, structuredClone(key));
       }
     }
-    for (const platform of record.platforms ?? []) {
+    for (const source of record.platforms ?? []) {
+      // A platform without a type is a web hostname: seed-reference.php
+      // defaults it to `web`, while the D1 importer would store an empty type
+      // that the candidate's registered-hosts view ignores. Make the default
+      // explicit so both sides accept the same redirect hosts.
+      const platform = { type: "web", ...source };
       const identity = [platform.$id, platform.type, platform.hostname, platform.key].join("\u0000");
       if (!merged.platforms.has(identity)) {
         merged.platforms.set(identity, structuredClone(platform));

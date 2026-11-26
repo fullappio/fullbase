@@ -1346,10 +1346,31 @@ seed_reference() {
   note "seed: reference complete"
 }
 
+# The reference signs its development-only mock OIDC id-tokens with a key it
+# generates on first use (Mock/.../OAuth2/IdToken/Get.php, SigningKey). The
+# candidate reads the same role from `_APP_MOCK_OIDC_PRIVATE_JWK`; without it
+# the id-token, JWKS and native-audience mock routes answer 404. Generate a
+# throwaway RSA key per run, in the private temporary directory, so it never
+# reaches argv, the evidence directory or `.dev.vars`.
+write_candidate_mock_env() {
+  local file="$1"
+  (umask 077 && node -e '
+const { generateKeyPairSync } = require("node:crypto");
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+process.stdout.write(`_APP_MOCK_OIDC_PRIVATE_JWK=\x27${JSON.stringify(privateKey.export({ format: "jwk" }))}\x27\n`);
+' >"$file")
+}
+
 boot_candidate() {
   ABORT_STAGE="boot-candidate"
   note "boot: candidate (wrangler dev, port $CANDIDATE_PORT, state $CANDIDATE_STATE_ABS)"
   : >"$OUT_DIR_ABS/candidate.log"
+  local mock_env="$TMP_DIR/candidate-mock.env"
+  if ! write_candidate_mock_env "$mock_env"; then
+    ABORT_REASON="could not generate the candidate mock OIDC signing key (node is required)"
+    write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+    exit 1
+  fi
   (
     cd "$WORKER_DIR" || exit 1
     exec env \
@@ -1368,12 +1389,15 @@ boot_candidate() {
       --persist-to "$CANDIDATE_STATE_ABS" \
       --test-scheduled \
       --show-interactive-dev-session false \
+      --env-file "$DEV_VARS" \
+      --env-file "$mock_env" \
       --var _APP_ENV:development \
       --var _APP_DOMAIN:127.0.0.1 \
       --var _APP_CONSOLE_DOMAIN:127.0.0.1 \
       --var _APP_MIGRATION_HOST:localhost \
       --var _APP_CONSOLE_URL:"http://127.0.0.1:$CANDIDATE_PORT" \
-      --var _APP_OPTIONS_FORCE_HTTPS:disabled
+      --var _APP_OPTIONS_FORCE_HTTPS:disabled \
+      --var _APP_OPTIONS_ABUSE:disabled
   ) >>"$OUT_DIR_ABS/candidate.log" 2>&1 &
   CANDIDATE_PID=$!
   if ! wait_for_http "candidate" "$CANDIDATE_URL" "$OUT_DIR_ABS/candidate-health.log" "$CANDIDATE_PID"; then
@@ -1885,11 +1909,14 @@ print_plan() {
     printf '  %s\n' "${REFERENCE_SEED_COMMAND:-<reference-seed-command>}"
     printf '\n# --- 6. boot the local Worker ---\n'
     printf '# candidate-cf.json: request.cf without client geolocation (see the usage header)\n'
+    printf '# <tmp>/candidate-mock.env holds a fresh _APP_MOCK_OIDC_PRIVATE_JWK generated per run\n'
     printf 'cd %s && CLOUDFLARE_CF_FETCH_PATH=%s/candidate-cf.json %s dev --local --ip 127.0.0.1 --port %s --persist-to %s/candidate-state \\\n' \
       "$WORKER_DIR" "$out_display" "$WRANGLER" "$CANDIDATE_PORT" "$out_display"
-    printf '  --test-scheduled --show-interactive-dev-session false --var _APP_ENV:development \\\n'
+    printf '  --test-scheduled --show-interactive-dev-session false \\\n'
+    printf '  --env-file %s --env-file <tmp>/candidate-mock.env \\\n' "$DEV_VARS"
+    printf '  --var _APP_ENV:development \\\n'
     printf '  --var _APP_DOMAIN:127.0.0.1 --var _APP_CONSOLE_DOMAIN:127.0.0.1 --var _APP_MIGRATION_HOST:localhost \\\n'
-    printf '  --var _APP_CONSOLE_URL:%s --var _APP_OPTIONS_FORCE_HTTPS:disabled\n' "$candidate_display"
+    printf '  --var _APP_CONSOLE_URL:%s --var _APP_OPTIONS_FORCE_HTTPS:disabled --var _APP_OPTIONS_ABUSE:disabled\n' "$candidate_display"
     printf 'curl -fsS %s/v1/health/version   # poll until 200\n' "$candidate_display"
   fi
   printf '\n# --- 7. parity-http for every selected manifest ---\n'

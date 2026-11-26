@@ -753,6 +753,41 @@ function ensure_project_team(
  * @param array<string, Database> $databases
  * @param array<string, Document> $teams
  */
+/**
+ * The permissions the reference writes on a user's child document when the
+ * API creates it: read/update/delete for the owner (Account Sessions, Tokens,
+ * Recovery, Identities, Targets, MFA and Passkeys create actions) and, for a
+ * membership, read("any") plus the team owner's update/delete
+ * (Teams/Http/Memberships/Create.php). Account routes update and delete these
+ * documents without skipping authorization, so a child seeded without them
+ * fails with `user_unauthorized`. A fixture's own `$permissions` wins.
+ *
+ * @param array<string, mixed> $child
+ * @return array<string, mixed>
+ */
+function with_owner_permissions(array $child, string $userId, ?string $teamId = null): array
+{
+    if (\array_key_exists('$permissions', $child) && \is_array($child['$permissions'])) {
+        return $child;
+    }
+    $user = Role::user(Id::custom($userId));
+    $child['$permissions'] = $teamId === null
+        ? [
+            DbPermission::read($user),
+            DbPermission::update($user),
+            DbPermission::delete($user),
+        ]
+        : [
+            DbPermission::read(Role::any()),
+            DbPermission::update($user),
+            DbPermission::update(Role::team(Id::custom($teamId), 'owner')),
+            DbPermission::delete($user),
+            DbPermission::delete(Role::team(Id::custom($teamId), 'owner')),
+        ];
+
+    return $child;
+}
+
 function seed_user(
     Database $dbForPlatform,
     Provisioner $databaseFactory,
@@ -872,6 +907,10 @@ function seed_user(
         if (\array_key_exists('secret', $membership)) {
             $child['secret'] = open_legacy($membership['secret']);
         }
+        if (\array_key_exists('$permissions', $membership)) {
+            $child['$permissions'] = $membership['$permissions'];
+        }
+        $child = with_owner_permissions($child, $id, $team->getId());
         $authorization->skip(fn () => $db->createDocument('memberships', document_fields($db, $group, 'memberships', $child)));
     }
 
@@ -883,6 +922,7 @@ function seed_user(
             '$id' => $session['$id'],
             'secret' => open_legacy($session['secret'] ?? ''),
         ]);
+        $child = with_owner_permissions($child, $id);
         $authorization->skip(fn () => $db->createDocument('sessions', document_fields($db, $group, 'sessions', $child)));
     }
 
@@ -894,6 +934,7 @@ function seed_user(
             '$id' => $token['$id'],
             'secret' => open_legacy($token['secret'] ?? ''),
         ]);
+        $child = with_owner_permissions($child, $id);
         $authorization->skip(fn () => $db->createDocument('tokens', document_fields($db, $group, 'tokens', $child)));
     }
 
@@ -901,7 +942,7 @@ function seed_user(
         if (!\is_array($identity) || !\is_string($identity['$id'] ?? null)) {
             throw new SeedFailure("{$projectId}/{$id}: invalid identity");
         }
-        $child = \array_merge($internal, decode_secrets($identity), ['$id' => $identity['$id']]);
+        $child = with_owner_permissions(\array_merge($internal, decode_secrets($identity), ['$id' => $identity['$id']]), $id);
         $authorization->skip(fn () => $db->createDocument('identities', document_fields($db, $group, 'identities', $child)));
     }
 
@@ -909,7 +950,7 @@ function seed_user(
         if (!\is_array($target) || !\is_string($target['$id'] ?? null)) {
             throw new SeedFailure("{$projectId}/{$id}: invalid target");
         }
-        $child = \array_merge($internal, $target, ['$id' => $target['$id']]);
+        $child = with_owner_permissions(\array_merge($internal, $target, ['$id' => $target['$id']]), $id);
         $authorization->skip(fn () => $db->createDocument('targets', document_fields($db, $group, 'targets', $child)));
     }
 
@@ -917,7 +958,7 @@ function seed_user(
         if (!\is_array($authenticator) || !\is_string($authenticator['$id'] ?? null)) {
             throw new SeedFailure("{$projectId}/{$id}: invalid authenticator");
         }
-        $child = \array_merge($internal, $authenticator, ['$id' => $authenticator['$id']]);
+        $child = with_owner_permissions(\array_merge($internal, $authenticator, ['$id' => $authenticator['$id']]), $id);
         $authorization->skip(fn () => $db->createDocument('authenticators', document_fields($db, $group, 'authenticators', $child)));
     }
 
@@ -925,7 +966,7 @@ function seed_user(
         if (!\is_array($challenge) || !\is_string($challenge['$id'] ?? null)) {
             throw new SeedFailure("{$projectId}/{$id}: invalid challenge");
         }
-        $child = \array_merge($internal, $challenge, ['$id' => $challenge['$id']]);
+        $child = with_owner_permissions(\array_merge($internal, $challenge, ['$id' => $challenge['$id']]), $id);
         $authorization->skip(fn () => $db->createDocument('challenges', document_fields($db, $group, 'challenges', $child)));
     }
 
