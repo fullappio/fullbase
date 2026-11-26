@@ -992,6 +992,12 @@ fn compare<'a>(
     if differences.is_empty() {
         captures_a.extend(next_a);
         captures_b.extend(next_b);
+    } else {
+        trace_failure(
+            scenario,
+            &differences,
+            [(reference_status, a.headers(), &data_a), (candidate_status, b.headers(), &data_b)],
+        )?;
     }
     Ok(Report {
         id: &scenario.id,
@@ -1001,6 +1007,34 @@ fn compare<'a>(
         candidate_status,
         differences,
     })
+}
+
+/// Writes both sides of a failed scenario to `$FULLBOARD_PARITY_TRACE_DIR/<id>.json`
+/// when that variable names a directory. The report stores no bodies; this is a
+/// local diagnostic for synthetic fixtures and is off unless the operator opts in.
+fn trace_failure(scenario: &Scenario, differences: &[String], sides: [(u16, &HeaderMap, &Vec<u8>); 2]) -> Result<()> {
+    let Some(dir) = std::env::var_os("FULLBOARD_PARITY_TRACE_DIR") else { return Ok(()) };
+    let side = |(status, headers, body): (u16, &HeaderMap, &Vec<u8>)| {
+        let headers = headers
+            .iter()
+            .map(|(name, value)| Value::from(format!("{name}: {}", String::from_utf8_lossy(value.as_bytes()))))
+            .collect::<Vec<_>>();
+        let body = serde_json::from_slice::<Value>(body)
+            .unwrap_or_else(|_| Value::from(String::from_utf8_lossy(&body[..body.len().min(4096)]).into_owned()));
+        serde_json::json!({"status": status, "headers": headers, "body": body})
+    };
+    let [reference, candidate] = sides;
+    let trace = serde_json::json!({
+        "id": scenario.id,
+        "differences": differences,
+        "reference": side(reference),
+        "candidate": side(candidate),
+    });
+    let name: String =
+        scenario.id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(std::path::Path::new(&dir).join(format!("{name}.json")), serde_json::to_vec_pretty(&trace)?)?;
+    Ok(())
 }
 
 fn exchange(
