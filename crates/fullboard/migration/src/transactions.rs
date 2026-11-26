@@ -25,7 +25,11 @@ use chrono::DateTime;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::{Result, projects::literal};
+use crate::{
+    Result,
+    projects::literal,
+    records::{Scope, complete},
+};
 
 const STATUSES: &[&str] = &["pending", "committing", "committed", "failed"];
 const TYPES: &[&str] = &["legacy", "tablesdb", "documentsdb", "vectorsdb"];
@@ -155,14 +159,18 @@ fn emit(record: Record, output: &mut impl Write) -> Result<()> {
         for field in ["$sequence", "$collection", "$tenant", "$tableId", "$createdAt", "$updatedAt"] {
             payload.remove(field);
         }
-        // The journal payload is the document the Worker stages for a create.
+        // The journal payload is the document the Worker stages for a create, which carries every
+        // attribute (`records/schema.rs` fills the defaults before staging). The reference reaches
+        // the same document at commit: `createDocument` applies the defaults and `decode` answers
+        // `null` for the rest.
         payload.insert("$id".to_owned(), Value::String(log.document_id.clone()));
         payload.insert("$databaseId".to_owned(), Value::String(log.database_id.clone()));
         payload.insert("$collectionId".to_owned(), Value::String(log.collection_id.clone()));
-        let payload = literal(&serde_json::to_string(&payload)?);
         let database = literal(&log.database_id);
         let collection = literal(&log.collection_id);
         let document = literal(&log.document_id);
+        let scope = Scope { project: &project, database: &database, collection: &collection };
+        let payload = complete(&scope, &literal(&serde_json::to_string(&payload)?));
         // The family the operation was staged through: the transaction's own, or for a
         // historical transaction without a type, the type of the database it targets.
         let family = kind.map_or_else(
@@ -234,6 +242,9 @@ mod tests {
         assert!(sql.contains("position > 1;"), "{sql}");
         assert!(sql.contains("('p', 't-1', 1, 'import-1', 'd', 'c', 'r', (SELECT type FROM platform_database_catalog WHERE project_id = 'p' AND id = 'd'), (SELECT coalesce(source_sequence, rowid) || ':' || schema_revision FROM platform_collection_catalog WHERE project_id = 'p' AND database_id = 'd' AND id = 'c'), 'create', "), "{sql}");
         assert!(sql.contains(r#""tag":"it''s","$databaseId":"d","$collectionId":"c"}'"#), "{sql}");
+        // The payload is completed from the collection schema, like a create the Worker stages.
+        assert!(sql.contains("WITH RECURSIVE missing(step, path, value)"), "{sql}");
+        assert!(sql.contains("s.collection_id = 'c' AND s.kind = 'attribute'"), "{sql}");
     }
 
     #[test]

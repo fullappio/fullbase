@@ -218,10 +218,10 @@ fn emit(prepared: &Prepared, output: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-struct Scope<'a> {
-    project: &'a str,
-    database: &'a str,
-    collection: &'a str,
+pub(crate) struct Scope<'a> {
+    pub(crate) project: &'a str,
+    pub(crate) database: &'a str,
+    pub(crate) collection: &'a str,
 }
 
 /// Wraps `document` (an SQL expression yielding the record JSON) so that every available,
@@ -234,7 +234,7 @@ struct Scope<'a> {
 /// virtual here and are left to the read path. A member already present is never touched.
 ///
 /// The schema rows come from `collections-sql`, so a collection must be imported first.
-fn complete(scope: &Scope<'_>, document: &str) -> String {
+pub(crate) fn complete(scope: &Scope<'_>, document: &str) -> String {
     let Scope { project, database, collection } = scope;
     format!(
         r#"(WITH RECURSIVE missing(step, path, value) AS (

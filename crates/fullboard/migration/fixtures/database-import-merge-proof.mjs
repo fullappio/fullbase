@@ -22,7 +22,9 @@
 //   * `database-transactions-transactions.jsonl` and
 //     `database-transaction-bulk-creates-transactions.jsonl` load exactly the transactions and
 //     journal rows of `database-transactions-state.sql` and
-//     `database-transaction-bulk-creates-state.sql` (the journal token is the importer's own);
+//     `database-transaction-bulk-creates-state.sql` (the journal token is the importer's own),
+//     and a journal payload carries every attribute of its collection, null without a default,
+//     as a create the Worker stages itself does;
 //   * `database-transaction-bulk-upserts-records.jsonl` and
 //     `database-transaction-upserts-records.jsonl` load together under `unique-tag`; the one row
 //     they cannot share (`bulk-tables/batch-change`, `tag: before`, against `upsert-existing`)
@@ -264,6 +266,21 @@ scenario("transactions-sql loads the rows of the hand-written transaction seeds"
     .replace(/"logs":\[.*\]\}/, '"logs":[]}');
   imported.exec(importText("transactions-sql", emptied));
   assert.equal(journal(imported).length, 0);
+
+  // The staged payload carries every attribute of the collection, as a create the Worker
+  // stages itself does: with the merged schema, `count` and `phase` are null.
+  const merged = fresh();
+  for (const name of collectionFixtures) merged.exec(importFile("collections-sql", name));
+  merged.exec(importFile("transactions-sql", "database-transaction-bulk-creates-transactions.jsonl"));
+  assert.deepEqual(journal(merged)[0].payload, {
+    $id: "bulk-create-historical",
+    $permissions: ['read("any")'],
+    tag: "historical",
+    $databaseId: "bulk-legacy",
+    $collectionId: "bulk-items",
+    count: null,
+    phase: null,
+  });
 
   // A log whose collection was never imported fails instead of being dropped.
   const orphan = fresh();
