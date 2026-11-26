@@ -271,12 +271,15 @@ async fn list(request: &Request, env: &Env, db: &D1Database, team: &str, owner: 
     let (field, integer) = plan.order.first().map_or(("t.rowid", true), |(field, _)| (*field, *field == "t.rowid"));
     let cursor_sql = match plan.cursor() {
         Some((id, after)) => {
+            // `fixed` owns ?1..?3; the cursor id goes last so every binding is
+            // consumed exactly once (a leading ?1 duplicated the team filter and
+            // left one bound value unused, which D1 rejects).
             let row = db
                 .prepare(format!(
                     "SELECT t.rowid AS seq, {field} AS value FROM platform_project_transfers t
-                     WHERE t.id=?1 AND {fixed}"
+                     WHERE {fixed} AND t.id=?4"
                 ))
-                .bind_refs([id, team, &sequence, &project].map(D1Type::Text).iter())?
+                .bind_refs([team, &sequence, &project, id].map(D1Type::Text).iter())?
                 .first::<CursorRow>(None)
                 .await?;
             let Some(row) = row else {

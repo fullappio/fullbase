@@ -110,6 +110,7 @@ impl<'a> Route<'a> {
 }
 
 const FIELDS: &[Field] = &[
+    field("name", "name", false),
     field("search", "name", false),
     field("$id", "id", false),
     field("$createdAt", "created_at", false),
