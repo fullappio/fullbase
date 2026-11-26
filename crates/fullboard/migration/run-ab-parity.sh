@@ -59,6 +59,20 @@
 #                                 <out>/candidate-state.
 #   --only NAME[,NAME...]         Run only these manifests (filename or unique
 #                                 stem; repeatable).
+#   --partitions FILE             Run the manifests in the groups of FILE
+#                                 (`ab-partitions.json`), each group against a
+#                                 freshly seeded reference and candidate, and
+#                                 merge every group into one report. Managed
+#                                 mode only.
+#   --reference-reset MODE        How a partition gets a fresh reference:
+#                                 `reseed` (default: down -v, up, run the
+#                                 reference seed again) or `snapshot` (seed
+#                                 once, snapshot every compose volume, restore
+#                                 and fingerprint-verify them per partition).
+#   --skip-candidate-build        Serve the existing crates/fullboard/worker/build
+#                                 bundle without running the wrangler.toml
+#                                 [build] command. Partitioned runs build at
+#                                 most once and reuse the bundle afterwards.
 #   --fail-fast                   Stop after the first failing manifest.
 #   --manifest-timeout SECONDS    Per-manifest timeout (1800).
 #   --health-timeout SECONDS      Boot health-wait budget per side (300).
@@ -150,6 +164,10 @@ FORCE=0
 KEEP_REFERENCE=0
 KEEP_CANDIDATE=0
 COMPOSE_PROJECT="${FULLBOARD_PARITY_COMPOSE_PROJECT:-fullboard-parity}"
+PARTITIONS_FILE=""
+REFERENCE_RESET="reseed"
+SKIP_CANDIDATE_BUILD=0
+PARTITIONS_SCRIPT="$MIGRATION_DIR/ab-partitions.mjs"
 PARITY_KEY="${FULLBOARD_PARITY_OPENSSL_KEY:-}"
 REFERENCE_HTTPS_PORT=8443
 
@@ -173,6 +191,16 @@ REFERENCE_COMMIT=""
 CANDIDATE_DATABASE=""
 WRANGLER_VERSION=""
 COMPOSE_DISPLAY="docker compose"
+# Partitioned runs write each group's boot, seed and health logs under
+# <out>/partitions/<id>/; a single-state run keeps them at the top level.
+LOG_DIR=""
+PARTITION_ID=""
+CANDIDATE_BUILT=0
+CANDIDATE_DERIVED_CONFIG=""
+REFERENCE_HELPER_IMAGE=""
+SNAPSHOT_TAKEN=0
+PARTITIONS_SHA=""
+CANDIDATE_EVER_BOOTED=0
 
 declare -a COMPOSE=()
 declare -a COMPOSE_FILES=()
@@ -185,10 +213,42 @@ declare -a WARNS=()
 declare -a SEED_ENTRIES=()
 declare -a PARITY_COMMANDS=()
 declare -a REPORT_ARGS=()
+declare -a PARTITION_IDS=()
+declare -a PARTITION_MEMBERS=()
+declare -a SNAPSHOT_VOLUMES=()
+declare -A SNAPSHOT_DIGESTS=()
 
 TMP_DIR="$(mktemp -d)" || {
   printf 'error: cannot create a temporary directory\n' >&2
   exit 2
+}
+
+# Stop the local Worker: SIGTERM, then SIGKILL after 15 seconds.
+stop_candidate() {
+  local waited=0
+  if [ -n "$CANDIDATE_PID" ] && kill -0 "$CANDIDATE_PID" 2>/dev/null; then
+    kill -TERM "$CANDIDATE_PID" 2>/dev/null || true
+    while kill -0 "$CANDIDATE_PID" 2>/dev/null && [ "$waited" -lt 15 ]; do
+      sleep 1
+      waited=$((waited + 1))
+    done
+    if kill -0 "$CANDIDATE_PID" 2>/dev/null; then
+      kill -KILL "$CANDIDATE_PID" 2>/dev/null || true
+    fi
+  fi
+  if [ -n "$CANDIDATE_PID" ]; then
+    wait "$CANDIDATE_PID" 2>/dev/null || true
+  fi
+}
+
+# Snapshot volumes are named after the compose project and carry a label, so
+# teardown can find every one of them even after an interrupted run.
+remove_snapshot_volumes() {
+  local volume
+  have docker || return 0
+  while IFS= read -r volume; do
+    [ -n "$volume" ] && docker volume rm -f "$volume" >/dev/null 2>&1 || true
+  done < <(docker volume ls -q --filter "label=fullboard.ab-parity.snapshot=$COMPOSE_PROJECT" 2>/dev/null)
 }
 
 cleanup() {
@@ -198,16 +258,7 @@ cleanup() {
     if [ "$KEEP_CANDIDATE" -eq 1 ]; then
       printf 'candidate left running (pid %s); stop it with: kill %s\n' "$CANDIDATE_PID" "$CANDIDATE_PID" >&2
     else
-      kill -TERM "$CANDIDATE_PID" 2>/dev/null || true
-      local waited=0
-      while kill -0 "$CANDIDATE_PID" 2>/dev/null && [ "$waited" -lt 15 ]; do
-        sleep 1
-        waited=$((waited + 1))
-      done
-      if kill -0 "$CANDIDATE_PID" 2>/dev/null; then
-        kill -KILL "$CANDIDATE_PID" 2>/dev/null || true
-      fi
-      wait "$CANDIDATE_PID" 2>/dev/null || true
+      stop_candidate
     fi
   fi
   if [ "$REFERENCE_BOOTED" -eq 1 ]; then
@@ -217,6 +268,9 @@ cleanup() {
     elif [ "${#COMPOSE[@]}" -gt 0 ] && [ -n "$REFERENCE_DIR_ABS" ]; then
       compose_cmd down -v --remove-orphans >>"${OUT_DIR_ABS:-$TMP_DIR}/teardown.log" 2>&1 || true
     fi
+  fi
+  if [ "$SNAPSHOT_TAKEN" -eq 1 ] && [ "$KEEP_REFERENCE" -eq 0 ]; then
+    remove_snapshot_volumes
   fi
   if [ "$REPORT_WRITTEN" -eq 0 ] && [ -n "$OUT_DIR_ABS" ] && [ -d "$OUT_DIR_ABS" ] && [ "$MODE" = "run" ]; then
     write_blocked_report "${ABORT_STAGE:-cleanup}" "${ABORT_REASON:-campaign ended before a report was written}" || true
@@ -1100,7 +1154,19 @@ check_managed() {
     finding skip "seeding: disabled by --skip-seed"
   fi
 
+  if [ "$SKIP_CANDIDATE_BUILD" -eq 1 ]; then
+    if [ -f "$WORKER_DIR/build/index.js" ] && [ -f "$WORKER_DIR/build/index_bg.wasm" ]; then
+      finding ok "candidate bundle: $WORKER_DIR/build (served as is, --skip-candidate-build)"
+      if [ -n "$(find "$WORKER_DIR/src" -name '*.rs' -newer "$WORKER_DIR/build/index_bg.wasm" -print -quit 2>/dev/null)" ]; then
+        add_warn "candidate bundle is older than crates/fullboard/worker/src; the run tests older code (rebuild or drop --skip-candidate-build)"
+      fi
+    else
+      add_missing "--skip-candidate-build needs $WORKER_DIR/build/index.js and index_bg.wasm (run worker-build first)"
+    fi
+  fi
+
   validate_manifest_files
+  validate_partitions
   check_output_dir
   if [ "${#SELECTED[@]}" -eq 0 ]; then
     add_missing "no manifest selected"
@@ -1162,20 +1228,30 @@ wait_for_http() {
 boot_reference() {
   ABORT_STAGE="boot-reference"
   note "boot: reference ($COMPOSE_DISPLAY, profile $COMPOSE_PROFILE, port $REFERENCE_PORT)"
-  compose_cmd up -d --remove-orphans >>"$OUT_DIR_ABS/reference.log" 2>&1 || {
-    compose_cmd logs --no-color --tail=200 >>"$OUT_DIR_ABS/reference.log" 2>&1 || true
-    ABORT_REASON="docker compose up failed; see reference.log"
+  compose_cmd up -d --remove-orphans >>"$LOG_DIR/reference.log" 2>&1 || {
+    compose_cmd logs --no-color --tail=200 >>"$LOG_DIR/reference.log" 2>&1 || true
+    ABORT_REASON="docker compose up failed; see $(log_path reference.log)"
     write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
     exit 1
   }
   REFERENCE_BOOTED=1
-  if ! wait_for_http "reference" "$REFERENCE_URL" "$OUT_DIR_ABS/reference-health.log"; then
-    compose_cmd logs --no-color --tail=200 >>"$OUT_DIR_ABS/reference.log" 2>&1 || true
-    ABORT_REASON="reference did not become healthy at $REFERENCE_URL/v1/health/version within ${HEALTH_TIMEOUT}s; see reference.log and reference-health.log"
+  wait_for_reference
+}
+
+wait_for_reference() {
+  if ! wait_for_http "reference" "$REFERENCE_URL" "$LOG_DIR/reference-health.log"; then
+    compose_cmd logs --no-color --tail=200 >>"$LOG_DIR/reference.log" 2>&1 || true
+    ABORT_REASON="reference did not become healthy at $REFERENCE_URL/v1/health/version within ${HEALTH_TIMEOUT}s; see $(log_path reference.log) and $(log_path reference-health.log)"
     write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
     exit 1
   fi
   note "boot: reference healthy"
+}
+
+# A log file's path relative to the output directory, for report messages.
+log_path() {
+  local path="$LOG_DIR/$1"
+  printf '%s' "${path#"$OUT_DIR_ABS"/}"
 }
 
 run_wrangler() {
@@ -1317,13 +1393,14 @@ seed_candidate_objects() {
 }
 
 seed_reference() {
-  local log="$OUT_DIR_ABS/seed/reference.log"
+  local log="$LOG_DIR/seed/reference.log"
   ABORT_STAGE="seed-reference"
   if [ "$SKIP_SEED" -eq 1 ]; then
     note "seed: reference skipped (--skip-seed)"
     return 0
   fi
   note "seed: reference ($REFERENCE_SEED_COMMAND)"
+  mkdir -p "$LOG_DIR/seed"
   : >"$log"
   (
     cd "$REPO_ROOT" || exit 1
@@ -1339,7 +1416,7 @@ seed_reference() {
     PARITY_REFERENCE_PASSWORD="${FULLBOARD_PARITY_REFERENCE_PASSWORD:-}" \
     "$REFERENCE_SEED_COMMAND"
   ) >>"$log" 2>&1 || {
-    ABORT_REASON="reference seed command failed; see seed/reference.log"
+    ABORT_REASON="reference seed command failed; see $(log_path seed/reference.log)"
     write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
     exit 1
   }
@@ -1361,10 +1438,39 @@ process.stdout.write(`_APP_MOCK_OIDC_PRIVATE_JWK=\x27${JSON.stringify(privateKey
 ' >"$file")
 }
 
+# wrangler.toml without its [build] table, with absolute paths, so `wrangler
+# dev` serves the bundle already in build/ instead of running worker-build.
+# It lives in the output directory; `.dev.vars` is passed with --env-file
+# because Wrangler only looks for it next to the configuration file.
+write_derived_wrangler_config() {
+  local target="$OUT_DIR_ABS/wrangler.prebuilt.toml"
+  case "$WORKER_DIR" in
+    *'"'*|*'\'*) die "Worker directory contains a quote or a backslash: $WORKER_DIR" ;;
+  esac
+  awk -v dir="$WORKER_DIR" '
+    /^\[/ { skip = ($0 == "[build]") }
+    skip { next }
+    /^main[[:space:]]*=/ { match($0, /"[^"]*"/); print "main = \"" dir "/" substr($0, RSTART + 1, RLENGTH - 2) "\""; next }
+    /^migrations_dir[[:space:]]*=/ { match($0, /"[^"]*"/); print "migrations_dir = \"" dir "/" substr($0, RSTART + 1, RLENGTH - 2) "\""; next }
+    { print }
+  ' "$WRANGLER_CONFIG" >"$target" || die "cannot write $target"
+  if grep -q '^\[build\]' "$target" || ! grep -q "^main = \"$WORKER_DIR/" "$target"; then
+    die "cannot derive a prebuilt Wrangler configuration from $WRANGLER_CONFIG"
+  fi
+  CANDIDATE_DERIVED_CONFIG="$target"
+}
+
 boot_candidate() {
+  local -a config_args=()
+  local build_note="runs the wrangler.toml [build] command"
   ABORT_STAGE="boot-candidate"
-  note "boot: candidate (wrangler dev, port $CANDIDATE_PORT, state $CANDIDATE_STATE_ABS)"
-  : >"$OUT_DIR_ABS/candidate.log"
+  if [ "$SKIP_CANDIDATE_BUILD" -eq 1 ] || [ "$CANDIDATE_BUILT" -eq 1 ]; then
+    [ -n "$CANDIDATE_DERIVED_CONFIG" ] || write_derived_wrangler_config
+    config_args=(--config "$CANDIDATE_DERIVED_CONFIG")
+    build_note="prebuilt bundle, no [build] step"
+  fi
+  note "boot: candidate (wrangler dev, port $CANDIDATE_PORT, state $CANDIDATE_STATE_ABS, $build_note)"
+  printf '%s boot: wrangler dev (%s)\n' "$(now_iso)" "$build_note" >>"$LOG_DIR/candidate.log"
   local mock_env="$TMP_DIR/candidate-mock.env"
   if ! write_candidate_mock_env "$mock_env"; then
     ABORT_REASON="could not generate the candidate mock OIDC signing key (node is required)"
@@ -1383,6 +1489,7 @@ boot_candidate() {
       CLOUDFLARE_ACCOUNT_ID= \
       CLOUDFLARE_CF_FETCH_PATH="$CANDIDATE_CF_ABS" \
       "$WRANGLER" dev \
+      "${config_args[@]}" \
       --local \
       --ip 127.0.0.1 \
       --port "$CANDIDATE_PORT" \
@@ -1398,17 +1505,18 @@ boot_candidate() {
       --var _APP_CONSOLE_URL:"http://127.0.0.1:$CANDIDATE_PORT" \
       --var _APP_OPTIONS_FORCE_HTTPS:disabled \
       --var _APP_OPTIONS_ABUSE:disabled
-  ) >>"$OUT_DIR_ABS/candidate.log" 2>&1 &
+  ) >>"$LOG_DIR/candidate.log" 2>&1 &
   CANDIDATE_PID=$!
-  if ! wait_for_http "candidate" "$CANDIDATE_URL" "$OUT_DIR_ABS/candidate-health.log" "$CANDIDATE_PID"; then
+  if ! wait_for_http "candidate" "$CANDIDATE_URL" "$LOG_DIR/candidate-health.log" "$CANDIDATE_PID"; then
     if ! kill -0 "$CANDIDATE_PID" 2>/dev/null; then
-      ABORT_REASON="wrangler dev exited before becoming healthy; see candidate.log"
+      ABORT_REASON="wrangler dev exited before becoming healthy; see $(log_path candidate.log)"
     else
-      ABORT_REASON="candidate did not become healthy at $CANDIDATE_URL/v1/health/version within ${HEALTH_TIMEOUT}s; see candidate.log and candidate-health.log"
+      ABORT_REASON="candidate did not become healthy at $CANDIDATE_URL/v1/health/version within ${HEALTH_TIMEOUT}s; see $(log_path candidate.log) and $(log_path candidate-health.log)"
     fi
     write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
     exit 1
   fi
+  CANDIDATE_BUILT=1
   note "boot: candidate healthy"
 }
 
@@ -1465,6 +1573,7 @@ record_manifest() {
       --arg stdout "manifests/$name.jsonl" \
       --arg stderr "manifests/$name.stderr.log" \
       --arg note "$note_text" \
+      --arg partition "$PARTITION_ID" \
       '{
         name: $name,
         command: $command,
@@ -1479,7 +1588,7 @@ record_manifest() {
         states: {passed: 0, failed: 0, blocked: 0},
         classifications: {},
         diffs: []
-      }')
+      } + (if $partition == "" then {} else {partition: $partition} end)')
   else
     entry=$(jq -cs \
       --arg name "$name" \
@@ -1490,6 +1599,7 @@ record_manifest() {
       --arg stdout "manifests/$name.jsonl" \
       --arg stderr "manifests/$name.stderr.log" \
       --arg note "$note_text" \
+      --arg partition "$PARTITION_ID" \
       '
       def classify($d):
         if ($d | test("^expected HTTP|^concurrent request expected HTTP")) then "status"
@@ -1536,23 +1646,19 @@ record_manifest() {
                 differences
               }
           ]
-        }' "$stdout")
+        } + (if $partition == "" then {} else {partition: $partition} end)' "$stdout")
   fi
   printf '%s\n' "$entry" >>"$OUT_DIR_ABS/manifests.jsonl"
 }
 
-run_campaign() {
+# Run the named manifests against the current pair of origins, appending one
+# summary per manifest to manifests.jsonl. Sets FAIL_FAST_STOPPED when
+# --fail-fast stopped the loop; returns the number of failing manifests.
+FAIL_FAST_STOPPED=0
+run_manifests() {
   local name command started start_ms end_ms duration exit_code
-  local remaining=0
   local failed_manifests=0
-  local index=0
-  ABORT_STAGE="run-campaign"
-  : >"$OUT_DIR_ABS/manifests.jsonl"
-  PARITY_COMMANDS=()
-  note ""
-  note "campaign: ${#SELECTED[@]} manifest(s)"
-  for name in "${SELECTED[@]}"; do
-    index=$((index + 1))
+  for name in "$@"; do
     command=$(parity_command_string "$name")
     PARITY_COMMANDS+=("$command")
     started=$(now_iso)
@@ -1577,18 +1683,351 @@ run_campaign() {
     fi
     record_manifest "$name" "$exit_code" "$started" "$duration" ""
     if [ "$FAIL_FAST" -eq 1 ] && [ "$exit_code" -ne 0 ]; then
-      remaining=$((${#SELECTED[@]} - index))
+      FAIL_FAST_STOPPED=1
       break
     fi
   done
-
-  if [ "$remaining" -gt 0 ]; then
-    for name in "${SELECTED[@]:$index}"; do
-      started=$(now_iso)
-      record_manifest "$name" 0 "$started" 0 "not run: --fail-fast after the previous manifest failed"
-    done
-  fi
   return "$failed_manifests"
+}
+
+# Record manifests that --fail-fast prevented from running.
+record_not_run() {
+  local name
+  for name in "$@"; do
+    record_manifest "$name" 0 "$(now_iso)" 0 "not run: --fail-fast after the previous manifest failed"
+  done
+}
+
+run_campaign() {
+  local name failed=0 ran=0
+  local -a remaining=()
+  ABORT_STAGE="run-campaign"
+  : >"$OUT_DIR_ABS/manifests.jsonl"
+  PARITY_COMMANDS=()
+  note ""
+  note "campaign: ${#SELECTED[@]} manifest(s)"
+  run_manifests "${SELECTED[@]}" || failed=$?
+  if [ "$FAIL_FAST_STOPPED" -eq 1 ]; then
+    ran=$(jq -s 'length' "$OUT_DIR_ABS/manifests.jsonl")
+    remaining=("${SELECTED[@]:$ran}")
+    record_not_run "${remaining[@]}"
+  fi
+  return "$failed"
+}
+
+# ---------------------------------------------------------------------------
+# Partitions
+# ---------------------------------------------------------------------------
+#
+# Manifests assume a freshly seeded state and several write shared fixtures
+# without cleaning up. `ab-partitions.json` groups the manifests so that no
+# manifest in a group writes what another one in the same group reads or
+# writes; each group then runs against its own fresh pair of states:
+#
+#   candidate  migrated and seeded once into a golden state, copied per group;
+#   reference  `reseed`: down -v, up and the reference seed command again;
+#              `snapshot`: seeded once, every compose volume copied into a
+#              labelled snapshot volume, then restored and fingerprinted
+#              before each later group.
+
+selected_contains() {
+  local wanted="$1" name
+  for name in "${SELECTED[@]}"; do
+    [ "$name" = "$wanted" ] && return 0
+  done
+  return 1
+}
+
+validate_partitions() {
+  local error_file="$TMP_DIR/partitions.err" first name count listed
+  if [ -z "$PARTITIONS_FILE" ]; then
+    return 0
+  fi
+  if [ ! -f "$PARTITIONS_FILE" ]; then
+    add_missing "partition file not found: $PARTITIONS_FILE"
+    return 0
+  fi
+  if ! jq -e '
+      .schema == "fullboard.ab-partitions/1"
+      and (.partitions | type == "array" and length > 0)
+      and all(.partitions[]; (.id | type == "string" and test("^[A-Za-z0-9_-]+$"))
+                             and (.manifests | type == "array" and all(.[]; type == "string")))
+      and ([.partitions[].id] | length == (unique | length))
+    ' "$PARTITIONS_FILE" >/dev/null 2>&1; then
+    add_missing "partition file is not a fullboard.ab-partitions/1 document with unique ids: $PARTITIONS_FILE"
+    return 0
+  fi
+  for name in "${SELECTED[@]}"; do
+    count=$(jq --arg n "$name" '[.partitions[].manifests[] | select(. == $n)] | length' "$PARTITIONS_FILE")
+    if [ "$count" -eq 0 ]; then
+      add_missing "partition file does not place selected manifest $name in any partition"
+    elif [ "$count" -gt 1 ]; then
+      add_missing "partition file places $name in $count partitions"
+    fi
+  done
+  while IFS= read -r listed; do
+    if ! printf '%s\n' "${MANIFESTS[@]}" | grep -Fxq -- "$listed"; then
+      add_missing "partition file names an unregistered manifest: $listed"
+    fi
+  done < <(jq -r '.partitions[].manifests[]' "$PARTITIONS_FILE")
+  if ! have node; then
+    add_missing "node is required to verify the partition file ($PARTITIONS_SCRIPT --verify)"
+    return 0
+  fi
+  if node "$PARTITIONS_SCRIPT" --verify "$PARTITIONS_FILE" >/dev/null 2>"$error_file"; then
+    finding ok "partitions: $(jq '.partitions | length' "$PARTITIONS_FILE") group(s), no conflicting manifests share a group ($PARTITIONS_FILE)"
+  else
+    first=$(grep -m1 '^error:' "$error_file" | sed 's/^error: //')
+    add_missing "partition file groups conflicting manifests or is invalid: ${first:-see $PARTITIONS_SCRIPT --verify $PARTITIONS_FILE}"
+  fi
+  if grep -q '^stale:' "$error_file" 2>/dev/null; then
+    add_warn "partition file was generated from other manifests or fixtures; regenerate with node $PARTITIONS_SCRIPT"
+  fi
+  if [ "$REFERENCE_RESET" = "snapshot" ] && [ "${COMPOSE[0]:-}" != "docker" ]; then
+    add_missing "--reference-reset snapshot needs the docker compose plugin (compose config --format json)"
+  fi
+}
+
+# Groups of the partition file restricted to the selected manifests, in file
+# order; a group left empty by --only is dropped.
+load_partitions() {
+  local id members name
+  local -a kept=()
+  PARTITION_IDS=()
+  PARTITION_MEMBERS=()
+  while IFS=$'\t' read -r id members; do
+    kept=()
+    for name in $members; do
+      if selected_contains "$name"; then
+        kept+=("$name")
+      fi
+    done
+    if [ "${#kept[@]}" -gt 0 ]; then
+      PARTITION_IDS+=("$id")
+      PARTITION_MEMBERS+=("${kept[*]}")
+    fi
+  done < <(jq -r '.partitions[] | [.id, (.manifests | join(" "))] | @tsv' "$PARTITIONS_FILE")
+}
+
+# Volumes the reference stack mounts, as Compose resolves their names. This
+# includes volumes with a pinned name (appwrite-builds) that carry no project
+# prefix.
+reference_volumes() {
+  compose_cmd config --format json 2>/dev/null | jq -r '.volumes // {} | to_entries[] | .value.name // empty' | sort -u
+}
+
+snapshot_name() {
+  printf '%s-abparity-snapshot--%s' "$COMPOSE_PROJECT" "$1"
+}
+
+helper() {
+  # helper <script> <volume-spec>...
+  local script="$1"
+  shift
+  local -a mounts=()
+  local spec
+  for spec in "$@"; do
+    mounts+=(-v "$spec")
+  done
+  docker run --rm --network none --user 0:0 --entrypoint sh "${mounts[@]}" "$REFERENCE_HELPER_IMAGE" -c "$script"
+}
+
+# Content fingerprint of a volume: every path with its type, mode and owner
+# (symlinks with their target), then every regular file's SHA-256.
+volume_digest() {
+  helper '
+    cd /v || exit 1
+    {
+      find . -mindepth 1 -print0 | sort -z | xargs -0 -r stat -c "%N|%F|%a|%u|%g"
+      find . -mindepth 1 -type f -print0 | sort -z | xargs -0 -r sha256sum
+    } | sha256sum | cut -d" " -f1
+  ' "$1:/v:ro"
+}
+
+stop_reference_keep_volumes() {
+  # Remove containers and their anonymous volumes; named volumes stay.
+  compose_cmd stop --timeout 60 >>"$LOG_DIR/reference.log" 2>&1 \
+    && compose_cmd rm --force -v >>"$LOG_DIR/reference.log" 2>&1 \
+    && compose_cmd down --remove-orphans >>"$LOG_DIR/reference.log" 2>&1
+}
+
+partition_abort() {
+  ABORT_REASON="$1"
+  write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+  exit 1
+}
+
+snapshot_reference() {
+  local volume snapshot digest
+  local -a volumes=()
+  ABORT_STAGE="snapshot-reference"
+  note "snapshot: stop the seeded reference and copy its volumes"
+  REFERENCE_HELPER_IMAGE=$(compose_cmd config --format json 2>/dev/null | jq -r '.services.appwrite.image // empty')
+  [ -n "$REFERENCE_HELPER_IMAGE" ] || partition_abort "cannot resolve the appwrite image for the volume helper"
+  stop_reference_keep_volumes || partition_abort "cannot stop the reference before the snapshot; see $(log_path reference.log)"
+  mapfile -t volumes < <(reference_volumes)
+  [ "${#volumes[@]}" -gt 0 ] || partition_abort "compose declares no volume to snapshot"
+  remove_snapshot_volumes
+  SNAPSHOT_TAKEN=1
+  SNAPSHOT_VOLUMES=()
+  : >"$OUT_DIR_ABS/reference-snapshot.txt"
+  for volume in "${volumes[@]}"; do
+    if ! docker volume inspect "$volume" >/dev/null 2>&1; then
+      # Declared but never created by this stack (an unused profile).
+      printf '%s absent\n' "$volume" >>"$OUT_DIR_ABS/reference-snapshot.txt"
+      continue
+    fi
+    snapshot=$(snapshot_name "$volume")
+    docker volume create --label "fullboard.ab-parity.snapshot=$COMPOSE_PROJECT" "$snapshot" >/dev/null \
+      || partition_abort "cannot create snapshot volume $snapshot"
+    helper 'cp -a /from/. /to/' "$volume:/from:ro" "$snapshot:/to" >>"$LOG_DIR/reference.log" 2>&1 \
+      || partition_abort "cannot copy volume $volume into $snapshot"
+    digest=$(volume_digest "$snapshot") && [ -n "$digest" ] \
+      || partition_abort "cannot fingerprint snapshot volume $snapshot"
+    SNAPSHOT_DIGESTS[$volume]="$digest"
+    SNAPSHOT_VOLUMES+=("$volume")
+    printf '%s %s\n' "$volume" "$digest" >>"$OUT_DIR_ABS/reference-snapshot.txt"
+  done
+  verify_reference_volumes
+}
+
+restore_reference() {
+  local volume
+  ABORT_STAGE="restore-reference"
+  note "reset: restore the reference volumes from the snapshot"
+  stop_reference_keep_volumes || partition_abort "cannot stop the reference; see $(log_path reference.log)"
+  if [ "$(reference_volumes)" != "$(awk '{ print $1 }' "$OUT_DIR_ABS/reference-snapshot.txt" | sort -u)" ]; then
+    partition_abort "the reference declares other volumes than the snapshot holds"
+  fi
+  # A declared volume that was absent at snapshot time and exists now was
+  # created by the previous partition: remove it so it starts empty again.
+  while IFS= read -r volume; do
+    docker volume rm -f "$volume" >>"$LOG_DIR/reference.log" 2>&1 || partition_abort "cannot remove volume $volume created after the snapshot"
+  done < <(awk '$2 == "absent" { print $1 }' "$OUT_DIR_ABS/reference-snapshot.txt")
+  for volume in "${SNAPSHOT_VOLUMES[@]}"; do
+    docker volume inspect "$volume" >/dev/null 2>&1 || partition_abort "reference volume $volume disappeared"
+    helper 'find /v -mindepth 1 -delete && cp -a /s/. /v/' "$volume:/v" "$(snapshot_name "$volume"):/s:ro" >>"$LOG_DIR/reference.log" 2>&1 \
+      || partition_abort "cannot restore volume $volume"
+  done
+  verify_reference_volumes
+}
+
+# Every snapshotted volume must hold exactly the snapshot again: same tree,
+# modes, owners and file contents. A mismatch stops the run fail-closed.
+verify_reference_volumes() {
+  local volume digest log="$LOG_DIR/reference-restore.log"
+  for volume in "${SNAPSHOT_VOLUMES[@]}"; do
+    digest=$(volume_digest "$volume") || partition_abort "cannot fingerprint volume $volume"
+    if [ "$digest" != "${SNAPSHOT_DIGESTS[$volume]}" ]; then
+      printf '%s %s MISMATCH (snapshot %s)\n' "$volume" "$digest" "${SNAPSHOT_DIGESTS[$volume]}" >>"$log"
+      partition_abort "volume $volume does not match its snapshot after restore; see $(log_path reference-restore.log)"
+    fi
+    printf '%s %s verified\n' "$volume" "$digest" >>"$log"
+  done
+  note "reset: ${#SNAPSHOT_VOLUMES[@]} reference volume(s) match the snapshot"
+}
+
+prepare_partition_candidate() {
+  local golden="$1"
+  local state="$LOG_DIR/candidate-state"
+  ABORT_STAGE="candidate-state"
+  rm -rf -- "$state"
+  mkdir -p "$state" && cp -a "$golden/." "$state/" || partition_abort "cannot copy the seeded candidate state into $state"
+  CANDIDATE_STATE_ABS="$state"
+}
+
+run_partitioned() {
+  local index id golden failed=0 status count total
+  local reference_start reference_end candidate_end manifests_end
+  local -a group=() later=()
+  ABORT_STAGE="partition-setup"
+  : >"$OUT_DIR_ABS/manifests.jsonl"
+  : >"$OUT_DIR_ABS/partitions.jsonl"
+  PARITY_COMMANDS=()
+  total="${#PARTITION_IDS[@]}"
+  note "partitions: $total group(s) from $PARTITIONS_FILE (reference reset: $REFERENCE_RESET)"
+
+  # The candidate is migrated and seeded once; every group gets a copy.
+  LOG_DIR="$OUT_DIR_ABS"
+  reset_candidate_state
+  apply_candidate_migrations
+  seed_candidate
+  golden="$CANDIDATE_STATE_ABS"
+
+  for index in "${!PARTITION_IDS[@]}"; do
+    id="${PARTITION_IDS[$index]}"
+    read -r -a group <<<"${PARTITION_MEMBERS[$index]}"
+    PARTITION_ID="$id"
+    LOG_DIR="$OUT_DIR_ABS/partitions/$id"
+    mkdir -p "$LOG_DIR/seed" || die "cannot create $LOG_DIR"
+    note ""
+    note "partition $id ($((index + 1))/$total): ${#group[@]} manifest(s)"
+
+    reference_start=$(now_ms)
+    if [ "$index" -eq 0 ]; then
+      boot_reference
+      seed_reference
+      if [ "$REFERENCE_RESET" = "snapshot" ]; then
+        snapshot_reference
+        ABORT_STAGE="boot-reference"
+        boot_reference
+      fi
+    elif [ "$REFERENCE_RESET" = "snapshot" ]; then
+      restore_reference
+      ABORT_STAGE="boot-reference"
+      boot_reference
+    else
+      ABORT_STAGE="reset-reference"
+      note "reset: reference down -v, up, reseed"
+      compose_cmd down -v --remove-orphans >>"$LOG_DIR/reference.log" 2>&1 \
+        || partition_abort "docker compose down -v failed; see $(log_path reference.log)"
+      boot_reference
+      seed_reference
+    fi
+    reference_end=$(now_ms)
+
+    prepare_partition_candidate "$golden"
+    boot_candidate
+    candidate_end=$(now_ms)
+
+    ABORT_STAGE="run-campaign"
+    count=$(jq -s 'length' "$OUT_DIR_ABS/manifests.jsonl")
+    status=0
+    run_manifests "${group[@]}" || status=$?
+    failed=$((failed + status))
+    manifests_end=$(now_ms)
+    stop_candidate
+    CANDIDATE_PID=""
+
+    jq -cn \
+      --arg id "$id" \
+      --arg reset "$([ "$index" -eq 0 ] && printf 'initial' || printf '%s' "$REFERENCE_RESET")" \
+      --argjson reference_ms "$((reference_end - reference_start))" \
+      --argjson candidate_ms "$((candidate_end - reference_end))" \
+      --argjson manifests_ms "$((manifests_end - candidate_end))" \
+      --arg candidate_state "${CANDIDATE_STATE_ABS#"$OUT_DIR_ABS"/}" \
+      --arg logs "partitions/$id" \
+      '{id: $id, manifests: $ARGS.positional, reference: $reset, reference_ms: $reference_ms,
+        candidate_ms: $candidate_ms, manifests_ms: $manifests_ms, candidate_state: $candidate_state, logs: $logs}' \
+      --args "${group[@]}" >>"$OUT_DIR_ABS/partitions.jsonl"
+
+    if [ "$FAIL_FAST_STOPPED" -eq 1 ]; then
+      count=$(( $(jq -s 'length' "$OUT_DIR_ABS/manifests.jsonl") - count ))
+      later=("${group[@]:$count}")
+      local rest
+      for rest in "${PARTITION_MEMBERS[@]:$((index + 1))}"; do
+        read -r -a group <<<"$rest"
+        later+=("${group[@]}")
+      done
+      record_not_run "${later[@]}"
+      break
+    fi
+  done
+  PARTITION_ID=""
+  LOG_DIR="$OUT_DIR_ABS"
+  CANDIDATE_STATE_ABS="$golden"
+  CANDIDATE_EVER_BOOTED=1
+  return "$failed"
 }
 
 # ---------------------------------------------------------------------------
@@ -1598,7 +2037,7 @@ run_campaign() {
 report_metadata_args() {
   local candidate_booted=0
   local seeded=1
-  if [ -n "$CANDIDATE_PID" ]; then
+  if [ -n "$CANDIDATE_PID" ] || [ "$CANDIDATE_EVER_BOOTED" -eq 1 ]; then
     candidate_booted=1
   fi
   if [ "$SKIP_SEED" -eq 1 ]; then
@@ -1626,7 +2065,22 @@ report_metadata_args() {
     --arg migration_binary "$BINARY"
     --argjson health_timeout "$HEALTH_TIMEOUT"
     --argjson manifest_timeout "$MANIFEST_TIMEOUT"
+    --argjson partitioned "$([ -n "$PARTITIONS_FILE" ] && printf 1 || printf 0)"
+    --arg partitions_file "$PARTITIONS_FILE"
+    --arg partitions_sha "${PARTITIONS_SHA:-unavailable}"
+    --arg reference_reset "$REFERENCE_RESET"
+    --slurpfile partition_groups "$(existing_or_empty "$OUT_DIR_ABS/partitions.jsonl")"
+    --slurpfile completed "$(existing_or_empty "$OUT_DIR_ABS/manifests.jsonl")"
   )
+}
+
+existing_or_empty() {
+  if [ -n "$OUT_DIR_ABS" ] && [ -f "$1" ]; then
+    printf '%s' "$1"
+  else
+    : >"$TMP_DIR/empty.jsonl"
+    printf '%s' "$TMP_DIR/empty.jsonl"
+  fi
 }
 
 write_report() {
@@ -1673,6 +2127,12 @@ write_report() {
         health_timeout_seconds: $health_timeout,
         manifest_timeout_seconds: $manifest_timeout
       },
+      partitions: (if $partitioned == 1 then {
+        file: $partitions_file,
+        sha256: $partitions_sha,
+        reference_reset: $reference_reset,
+        groups: $partition_groups
+      } else null end),
       manifests: .,
       totals: {
         manifests: length,
@@ -1699,8 +2159,23 @@ write_report() {
     printf -- '- Candidate: `%s` (state `%s`)\n' "$CANDIDATE_URL" "$CANDIDATE_STATE_ABS"
     printf -- '- Seed plan: `seed-plan.txt` (%s entries, SHA-256 `%s`)\n' "${#SEED_ENTRIES[@]}" "${SEED_PLAN_SHA:-unavailable}"
     printf -- '- Comparator: `%s parity-http` from `%s`\n' "$BINARY" "$MIGRATION_DIR"
+    if [ -n "$PARTITIONS_FILE" ]; then
+      printf -- '- Partitions: `%s` (SHA-256 `%s`), %s group(s), reference reset `%s`\n' "$PARTITIONS_FILE" "${PARTITIONS_SHA:-unavailable}" "$(jq '.partitions.groups | length' "$result")" "$REFERENCE_RESET"
+    fi
     printf '\n## Method\n\n'
     printf 'Each registered HTTP manifest was executed once with the frozen reference as the first origin and the candidate as the second. `parity-http` compares both responses to the manifest expectations, the selected headers, the JSON bodies after documented normalization, and the timing assertions. A non-zero comparator exit or a non-passing scenario makes the campaign fail; no manifest is skipped except under `--fail-fast`.\n\n'
+    if [ -n "$PARTITIONS_FILE" ]; then
+      printf 'The manifests ran in the groups of the partition file. Each group started from a fresh state on both sides: the candidate from a copy of one migrated and seeded D1 state, the reference from %s. No manifest in a group writes a resource another manifest of the same group reads or writes (`ab-partitions.mjs --verify`).\n\n' \
+        "$([ "$REFERENCE_RESET" = "snapshot" ] && printf 'a restore of its seeded volumes, verified against the snapshot fingerprint' || printf 'down -v, up and the same seed plan')"
+      printf '## Partitions\n\n'
+      printf '| Partition | Manifests | Reference | Reference s | Candidate s | Manifests s |\n'
+      printf '|---|---|---|---:|---:|---:|\n'
+      jq -r '
+        .partitions.groups[]
+        | "| \(.id) | \(.manifests | join(", ")) | \(.reference) | \(.reference_ms / 1000 | floor) | \(.candidate_ms / 1000 | floor) | \(.manifests_ms / 1000 | floor) |"
+      ' "$result"
+      printf '\n'
+    fi
     printf '## Results\n\n'
     printf '| Manifest | Scenarios | Passed | Failed | Blocked | Classes | Exit |\n'
     printf '|---|---:|---:|---:|---:|---|---:|\n'
@@ -1736,6 +2211,13 @@ write_report() {
     printf -- '- `manifests/<name>.stderr.log`: comparator diagnostics.\n'
     printf -- '- `reference.log`, `reference-health.log`, `candidate.log`, `candidate-health.log`.\n'
     printf -- '- `seed/candidate.log`, `seed/candidate-commands.txt`, `seed/reference.log`.\n'
+    if [ -n "$PARTITIONS_FILE" ]; then
+      printf -- '- `partitions.jsonl`: one object per group with its timings.\n'
+      printf -- '- `partitions/<id>/`: that group'"'"'s reference, candidate, health and seed logs and its candidate state.\n'
+      if [ "$REFERENCE_RESET" = "snapshot" ]; then
+        printf -- '- `reference-snapshot.txt` and `partitions/<id>/reference-restore.log`: volume fingerprints at snapshot time and after every restore.\n'
+      fi
+    fi
     printf '\n## Limits\n\n'
     printf 'A passing report means the two local systems agreed on every registered scenario under this seed plan and these environment variables. It does not prove remote-provider delivery, Cloudflare network behaviour, untested profiles, or parity for manifests outside the HTTP registry. See `docs/ab-parity.md`.\n'
   } >"$markdown"
@@ -1792,8 +2274,23 @@ write_blocked_report() {
         entries: $seed_entries,
         reference_command: $seed_command
       },
-      manifests: [],
-      totals: {manifests: 0, scenarios: 0, passed: 0, failed: 0, blocked: 0, fatal_manifests: 0, classifications: {}}
+      partitions: (if $partitioned == 1 then {
+        file: $partitions_file,
+        sha256: $partitions_sha,
+        reference_reset: $reference_reset,
+        groups: $partition_groups
+      } else null end),
+      manifests: $completed,
+      totals: {
+        manifests: ($completed | length),
+        scenarios: ($completed | map(.scenarios) | add // 0),
+        passed: ($completed | map(.states.passed) | add // 0),
+        failed: ($completed | map(.states.failed) | add // 0),
+        blocked: ($completed | map(.states.blocked) | add // 0),
+        fatal_manifests: ($completed | map(select(.fatal)) | length),
+        classifications: (reduce ($completed[] | .classifications | to_entries[]) as $e
+                           ({}; .[$e.key] = ((.[$e.key] // 0) + $e.value)))
+      }
     }' >"$result" 2>/dev/null || {
     printf 'A/B parity campaign blocked.\n\nStage: %s\nReason: %s\n' "$stage" "$reason" >"$markdown"
     REPORT_WRITTEN=1
@@ -1839,6 +2336,56 @@ print_compose_boot_command() {
     printf ' --profile separate'
   fi
   printf ' up -d --remove-orphans\n'
+}
+
+print_parity_command() {
+  if [ "${#COMPARATOR_FLAGS[@]}" -gt 0 ]; then
+    printf '%s parity-http %s %s %s %s\n' "$BINARY" "$1" "$2" "$SCENARIOS_DIR/$3" "${COMPARATOR_FLAGS[0]}"
+  else
+    printf '%s parity-http %s %s %s\n' "$BINARY" "$1" "$2" "$SCENARIOS_DIR/$3"
+  fi
+}
+
+print_partition_plan() {
+  local reference_display="$1" candidate_display="$2" out_display="$3"
+  local index id name
+  local -a group=()
+  printf '\n# --- 7. partitions: %s (reference reset: %s) ---\n' "$PARTITIONS_FILE" "$REFERENCE_RESET"
+  printf '# Steps 4 (candidate migrations and seed) run once into %s/candidate-state;\n' "$out_display"
+  printf '# steps 3 and 5 run for the first group; step 6 and the comparisons run per group.\n'
+  if [ ! -f "$PARTITIONS_FILE" ] || ! jq -e '.partitions | type == "array"' "$PARTITIONS_FILE" >/dev/null 2>&1; then
+    printf '# partition file not readable: %s (run --check)\n' "$PARTITIONS_FILE"
+    return 0
+  fi
+  load_partitions
+  printf 'node %s --verify %s\n' "$PARTITIONS_SCRIPT" "$PARTITIONS_FILE"
+  for index in "${!PARTITION_IDS[@]}"; do
+    id="${PARTITION_IDS[$index]}"
+    read -r -a group <<<"${PARTITION_MEMBERS[$index]}"
+    printf '\n# partition %s: %d manifest(s)\n' "$id" "${#group[@]}"
+    if [ "$index" -eq 0 ]; then
+      printf '#   reference: boot (step 3) and seed (step 5)\n'
+      if [ "$REFERENCE_RESET" = "snapshot" ]; then
+        printf '%s --project-name %s stop --timeout 60 && ... rm --force -v && ... down --remove-orphans\n' "$COMPOSE_DISPLAY" "$COMPOSE_PROJECT"
+        printf '# for every volume in `compose config --format json`.volumes: docker volume create %s, cp -a, fingerprint\n' "$(snapshot_name '<volume>')"
+        printf '#   reference: boot again on the snapshotted volumes\n'
+      fi
+    elif [ "$REFERENCE_RESET" = "snapshot" ]; then
+      printf '%s --project-name %s stop --timeout 60 && ... rm --force -v && ... down --remove-orphans\n' "$COMPOSE_DISPLAY" "$COMPOSE_PROJECT"
+      printf '# for every snapshotted volume: find /v -mindepth 1 -delete && cp -a /snapshot/. /v/, then verify its fingerprint\n'
+      printf '#   reference: boot (step 3)\n'
+    else
+      printf 'cd %s && %s --project-name %s down -v --remove-orphans\n' "$REFERENCE_DIR_ABS" "$COMPOSE_DISPLAY" "$COMPOSE_PROJECT"
+      printf '#   reference: boot (step 3) and seed (step 5)\n'
+    fi
+    printf 'cp -a %s/candidate-state/. %s/partitions/%s/candidate-state/\n' "$out_display" "$out_display" "$id"
+    printf '#   candidate: wrangler dev (step 6) with --persist-to %s/partitions/%s/candidate-state%s\n' "$out_display" "$id" \
+      "$([ "$SKIP_CANDIDATE_BUILD" -eq 1 ] || [ "$index" -gt 0 ] && printf ' --config %s/wrangler.prebuilt.toml --env-file %s' "$out_display" "$DEV_VARS")"
+    for name in "${group[@]}"; do
+      print_parity_command "$reference_display" "$candidate_display" "$name"
+    done
+    printf 'kill %%CANDIDATE_PID\n'
+  done
 }
 
 print_plan() {
@@ -1919,14 +2466,14 @@ print_plan() {
     printf '  --var _APP_CONSOLE_URL:%s --var _APP_OPTIONS_FORCE_HTTPS:disabled --var _APP_OPTIONS_ABUSE:disabled\n' "$candidate_display"
     printf 'curl -fsS %s/v1/health/version   # poll until 200\n' "$candidate_display"
   fi
-  printf '\n# --- 7. parity-http for every selected manifest ---\n'
-  for name in "${SELECTED[@]}"; do
-    if [ "${#COMPARATOR_FLAGS[@]}" -gt 0 ]; then
-      printf '%s parity-http %s %s %s %s\n' "$BINARY" "$reference_display" "$candidate_display" "$SCENARIOS_DIR/$name" "${COMPARATOR_FLAGS[0]}"
-    else
-      printf '%s parity-http %s %s %s\n' "$BINARY" "$reference_display" "$candidate_display" "$SCENARIOS_DIR/$name"
-    fi
-  done
+  if [ -n "$PARTITIONS_FILE" ]; then
+    print_partition_plan "$reference_display" "$candidate_display" "$out_display"
+  else
+    printf '\n# --- 7. parity-http for every selected manifest ---\n'
+    for name in "${SELECTED[@]}"; do
+      print_parity_command "$reference_display" "$candidate_display" "$name"
+    done
+  fi
   printf '\n# --- 8. write %s/report.json and %s/report.md ---\n' "$out_display" "$out_display"
   printf '# --- 9. teardown ---\n'
   if [ "$COMPARE_ONLY" -eq 1 ]; then
@@ -2086,6 +2633,31 @@ while [ "$#" -gt 0 ]; do
       ONLY_RAW+=("${1#--only=}")
       shift
       ;;
+    --partitions)
+      [ "$#" -ge 2 ] || die "--partitions needs a value"
+      PARTITIONS_FILE="$2"
+      shift 2
+      ;;
+    --partitions=*)
+      PARTITIONS_FILE="${1#--partitions=}"
+      [ -n "$PARTITIONS_FILE" ] || die "--partitions needs a non-empty value"
+      shift
+      ;;
+    --reference-reset)
+      [ "$#" -ge 2 ] || die "--reference-reset needs a value"
+      REFERENCE_RESET="$2"
+      REFERENCE_RESET_SET=1
+      shift 2
+      ;;
+    --reference-reset=*)
+      REFERENCE_RESET="${1#--reference-reset=}"
+      REFERENCE_RESET_SET=1
+      shift
+      ;;
+    --skip-candidate-build)
+      SKIP_CANDIDATE_BUILD=1
+      shift
+      ;;
     --fail-fast)
       FAIL_FAST=1
       shift
@@ -2163,6 +2735,13 @@ case "$REFERENCE_ENV" in
   development|production) ;;
   *) die "--reference-env must be development or production" ;;
 esac
+case "$REFERENCE_RESET" in
+  reseed|snapshot) ;;
+  *) die "--reference-reset must be reseed or snapshot" ;;
+esac
+if [ "${REFERENCE_RESET_SET:-0}" -eq 1 ] && [ -z "$PARTITIONS_FILE" ]; then
+  die "--reference-reset only applies to a partitioned run (--partitions FILE)"
+fi
 
 COMPARATOR_FLAGS=()
 if [ "$REFERENCE_ENV" = "development" ]; then
@@ -2177,6 +2756,17 @@ if [ -n "$REFERENCE_URL" ] || [ -n "$CANDIDATE_URL" ]; then
 fi
 if [ "$COMPARE_ONLY" -eq 1 ] && [ "$SKIP_SEED" -eq 1 ]; then
   die "--skip-seed is only meaningful in managed mode (compare-only never seeds)"
+fi
+if [ "$COMPARE_ONLY" -eq 1 ] && [ -n "$PARTITIONS_FILE" ]; then
+  die "--partitions needs managed mode: compare-only cannot give each group a fresh state"
+fi
+if [ "$COMPARE_ONLY" -eq 1 ] && [ "$SKIP_CANDIDATE_BUILD" -eq 1 ]; then
+  die "--skip-candidate-build is only meaningful in managed mode"
+fi
+if [ -n "$PARTITIONS_FILE" ]; then
+  resolved=$(find_existing_path "$PARTITIONS_FILE")
+  [ -n "$resolved" ] || die "partition file not found: $PARTITIONS_FILE"
+  PARTITIONS_FILE="$resolved"
 fi
 if [ -z "$OUT_DIR" ] && [ "$MODE" = "run" ]; then
   die "--out is required to run the campaign"
@@ -2295,7 +2885,17 @@ else
 fi
 SEED_PLAN_SHA="$(sha256_file "$OUT_DIR_ABS/seed-plan.txt")"
 
-if [ "$COMPARE_ONLY" -eq 0 ]; then
+LOG_DIR="$OUT_DIR_ABS"
+if [ -n "$PARTITIONS_FILE" ]; then
+  PARTITIONS_SHA="$(sha256_file "$PARTITIONS_FILE")"
+  cp "$PARTITIONS_FILE" "$OUT_DIR_ABS/partitions.json"
+  load_partitions
+  [ "${#PARTITION_IDS[@]}" -gt 0 ] || die "no partition holds a selected manifest"
+fi
+
+if [ -n "$PARTITIONS_FILE" ]; then
+  : # Boot, seed and comparisons run per group in run_partitioned.
+elif [ "$COMPARE_ONLY" -eq 0 ]; then
   boot_reference
   reset_candidate_state
   apply_candidate_migrations
@@ -2316,7 +2916,13 @@ else
   fi
 fi
 
-if ! run_campaign; then
+if [ -n "$PARTITIONS_FILE" ]; then
+  if ! run_partitioned; then
+    CAMPAIGN_RESULT="failed"
+  else
+    CAMPAIGN_RESULT="passed"
+  fi
+elif ! run_campaign; then
   CAMPAIGN_RESULT="failed"
 else
   CAMPAIGN_RESULT="passed"

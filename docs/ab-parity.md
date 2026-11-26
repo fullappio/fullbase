@@ -120,6 +120,9 @@ ports.
 | `--reference-env NAME` | `development` | Reference `_APP_ENV`. Development keeps the mock providers and the mock breach validator; its `file`/`line`/`trace` error diagnostics are excluded from body comparison. Production removes those routes. |
 | `--candidate-state DIR` | `<out>/candidate-state` | D1/R2 state; reset before migrations |
 | `--only NAME[,NAME...]` | all 124 registered HTTP manifests | Filename or unique stem; repeatable |
+| `--partitions FILE` | off | Run the manifests in the groups of FILE, each against a fresh state on both sides, and merge them into one report (see [Partitioned runs](#partitioned-runs)). Managed mode only |
+| `--reference-reset MODE` | `reseed` | With `--partitions`: `reseed` brings the reference down with its volumes, up again and reseeds it; `snapshot` seeds once and restores fingerprint-verified volume copies |
+| `--skip-candidate-build` | off | Serve the bundle already in `crates/fullboard/worker/build` instead of running the `wrangler.toml` `[build]` command at boot; `--check` warns when a source file is newer than the bundle |
 | `--fail-fast` | off | Stop after the first failing manifest; remaining manifests are reported as not run |
 | `--manifest-timeout S` | `1800` | Per-manifest wall clock |
 | `--health-timeout S` | `300` | Budget per side for `/v1/health/version` + `/v1/health/db` |
@@ -164,6 +167,15 @@ crates/fullboard/migration/run-ab-parity.sh \
   --out /tmp/ab-graphql --only graphql.json --fail-fast \
   --reference-dir /srv/appwrite-reference \
   --reference-seed-command /srv/parity/seed-reference
+
+# Every manifest in its conflict-free group, each group on a fresh state.
+FULLBOARD_PARITY_OPENSSL_KEY=... \
+crates/fullboard/migration/run-ab-parity.sh \
+  --out /tmp/ab-partitioned \
+  --partitions crates/fullboard/migration/ab-partitions.json \
+  --reference-reset snapshot \
+  --reference-dir /srv/appwrite-reference \
+  --seed-plan /srv/parity/final.plan
 
 # Compare two already running, already seeded systems.
 crates/fullboard/migration/run-ab-parity.sh \
@@ -415,6 +427,19 @@ On the candidate, a `storage-sql` entry is applied as SQL and then expanded with
 with `wrangler r2 object put --local`, read back and checked against its size
 and SHA-256. An object that needs R2 custom metadata (the encryption envelope)
 blocks the seed, because `wrangler r2 object put` cannot write it.
+Databases, collections and records keep the fixture `$sequence`
+(`setPreserveSequence`). On PostgreSQL `$sequence` is the identity column
+`_id`, and an explicit insert does not advance its sequence, so the first row
+the API created afterwards drew `1`, `2`, ... again: a lower `$sequence` than
+every seeded row (offset-ordered bulk deletes such as
+`record_filter_tables_delete_offset` then picked other rows than the candidate)
+or a duplicate key against a seeded row. After the records are loaded the
+loader moves the sequence of every table it wrote with a fixture sequence to
+`MAX(_id) + 1` through the reference's raw-statement API (`Database::query()`,
+`setval(pg_get_serial_sequence(...))`) and prints one `sequence ...: next N`
+line per table. MariaDB/MySQL advance `AUTO_INCREMENT` on their own and
+DocumentsDB on MongoDB assigns its own ids, so only PostgreSQL tables are
+changed.
 
 Importers outside that set are refused before any document is written. In
 particular, messaging rows, video rows, compute resources and site logs still
@@ -538,6 +563,103 @@ sequence itself diverged earlier).
 A `blocked` report is written whenever a run stops after the output directory
 exists: preflight failure, compose failure, unhealthy boot, seed failure or an
 interrupt. It records the stage and reason, and teardown still runs.
+
+### Partitioned runs
+
+The manifests were written against a freshly seeded state, and many of them
+write shared fixtures without cleaning up: the relationship suites all create
+and link rows in `parity-relationship/relation-tables`,
+`database-transaction-dependent-numeric.json` and `record-numeric-changes.json`
+both change record `meter`, and a dozen suites write `bulk-items` in
+`parity-bulk-red`. In one shared state, a later manifest observes an earlier
+manifest's writes on **both** sides: the two systems agree, and the manifest's
+own expectation fails (`409`/`409` on a create, `404`/`404` on a deleted row,
+extra related keys). Those failures hide the comparison the manifest was written
+for. `--partitions` gives every group of compatible manifests its own fresh
+state, as the RFC requires.
+
+**Conflict analysis.** `crates/fullboard/migration/ab-partitions.mjs` derives,
+for every registered HTTP manifest, the resources it reads and writes from its
+methods, paths, project headers and bodies, and writes the groups to
+`crates/fullboard/migration/ab-partitions.json`. Two manifests conflict when one
+writes a resource the other reads or writes; the groups are a colouring of that
+conflict graph. The model is conservative (header comment of the script):
+
+| Request | Resource |
+|---|---|
+| `/v1/{databases,tablesdb,documentsdb,vectorsdb}/<db>/{tables,collections}/<t>/...` | `[project, db, <db>, <t>]`; a whole table, because sequences, offsets, unique indexes and bulk filters make any row write visible table-wide |
+| the same, in a database with a relationship (manifest or `*-collections.jsonl`) | `[project, db, <db>]`, because relationship writes cascade across its tables |
+| transaction routes | `[project, tx, <id>]`; staged operations also write the table in their body |
+| `/v1/account`, `/v1/users`, `/v1/teams`, any session, cookie or JWT | `[project, auth]` |
+| `/v1/projects/<id>/...`, `/v1/organization/projects/<id>/...`, `/v1/project/...` writes | the whole project and its console catalog entry |
+| a Host header naming a seeded or created proxy rule domain | a write of the rule's whole project (executions, logs) |
+| any other request in a project | a read or a write of the whole project |
+| `/v1/mock/...`, `/v1/health...`, console pages | global `mock`, `health`, `console-ui` |
+
+Captured path values (`{{name}}`) are unique to the manifest and never overlap.
+At the time of writing the analysis finds 359 conflicting pairs among the 124
+manifests and 15 groups; the largest conflict clique (the compute and proxy
+suites on `parity-proxy-a`) also has 15 members, so 15 is the minimum for this
+model. Regenerate and check:
+
+```sh
+node crates/fullboard/migration/ab-partitions.mjs            # rewrite ab-partitions.json
+node crates/fullboard/migration/ab-partitions.mjs --check    # exit 1 when the checked-in file is stale
+node crates/fullboard/migration/ab-partitions.mjs --verify FILE
+node crates/fullboard/migration/ab-partitions.mjs --explain database-many-to-many.json database-many-to-one.json
+```
+
+`--check` and the run refuse a partition file that places a selected manifest
+in no group or in two, names an unregistered manifest, or puts two conflicting
+manifests in one group (`--verify`). A file generated from other manifests or
+fixtures is a warning. A hand-written file is accepted when it passes
+`--verify`, which is how a smaller, finer split can be tried.
+
+**Execution.** With `--partitions FILE` the runner:
+
+1. migrates and seeds the candidate D1 state once (`<out>/candidate-state`);
+2. for the first group, boots and seeds the reference as in an unpartitioned
+   run;
+3. for every group, gives the reference a fresh state (below), copies the
+   seeded candidate state to `<out>/partitions/<id>/candidate-state`, starts
+   `wrangler dev` on it, runs the group's manifests in file order and stops the
+   Worker;
+4. merges every manifest into one `manifests.jsonl`, `report.json` and
+   `report.md`.
+
+`--only` selects manifests inside the groups and drops groups left empty.
+`--fail-fast` stops at the first failing manifest and records every manifest of
+the remaining groups as not run. A boot, reset or seed failure in any group
+writes a blocked report that still carries the manifests already compared.
+
+Reference reset modes:
+
+| Mode | Per later group | Proof of freshness |
+|---|---|---|
+| `reseed` (default) | `docker compose down -v --remove-orphans`, `up -d`, health, the reference seed command with the same plan | the stack and every volume are recreated |
+| `snapshot` | stop, remove containers and their anonymous volumes, restore every compose volume from a snapshot taken right after the first seed, health | each restored volume is fingerprinted (paths, types, modes, owners, symlink targets, SHA-256 of every file) and must equal the snapshot's fingerprint, otherwise the run stops blocked |
+
+The snapshot covers every volume `docker compose config` declares, including
+the pinned `appwrite-builds`; a declared volume that did not exist at snapshot
+time is removed before each later group. Snapshot volumes are labelled
+`fullboard.ab-parity.snapshot=<compose project>` and removed at teardown.
+Function runtime containers that `openruntimes-executor` starts outside Compose
+are not part of either reset, exactly as they are not part of the unpartitioned
+teardown.
+
+The candidate's `[build]` step runs at most once: the first boot of a
+partitioned run builds as usual (unless `--skip-candidate-build`), and every
+later boot serves the same bundle through `<out>/wrangler.prebuilt.toml` (the
+`wrangler.toml` without `[build]`, absolute paths, `.dev.vars` passed with
+`--env-file`).
+
+The report keeps the `fullboard.ab-parity/1` schema and its totals semantics.
+Each manifest entry gains `partition`, and `report.json` gains `partitions`
+(`file`, `sha256`, `reference_reset`, `groups[]` with each group's manifests and
+reference, candidate and comparison durations). `partitions.json` is the copy of
+the partition file used; `partitions/<id>/` holds that group's reference,
+candidate, health and seed logs; in `snapshot` mode `reference-snapshot.txt` and
+`partitions/<id>/reference-restore.log` hold the fingerprints.
 
 ## 8. Teardown
 

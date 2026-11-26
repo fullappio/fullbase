@@ -1,0 +1,2414 @@
+{
+  "schema": "fullboard.ab-partitions/1",
+  "generated_by": "node crates/fullboard/migration/ab-partitions.mjs",
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "inputs_sha256": "f6d4d37f5117d24083530f4a59d3a5c009f92294b5ac8574193fd2d8a6c42edd",
+  "summary": {
+    "manifests": 124,
+    "partitions": 15,
+    "conflict_pairs": 359,
+    "largest_conflict_clique": 15
+  },
+  "largest_conflict_clique": [
+    "compute-runtime-api.json",
+    "compute-runtime-metadata.json",
+    "compute-variables.json",
+    "function-async.json",
+    "function-executions.json",
+    "function-recurring.json",
+    "function-sync.json",
+    "project-variables.json",
+    "proxy-compute-mutations.json",
+    "proxy-rules.json",
+    "runtime-keys.json",
+    "site-logs.json",
+    "site-preview.json",
+    "site-static.json",
+    "worker-runtime.json"
+  ],
+  "partitions": [
+    {
+      "id": "p01",
+      "manifests": [
+        "account-contact.json",
+        "account-devices.json",
+        "account-lifecycle.json",
+        "account-mfa.json",
+        "account-session-invalidation.json",
+        "account-tokens.json",
+        "alerts-monitors.json",
+        "avatars.json",
+        "collection-families.json",
+        "compute-activation.json",
+        "database-collection-deletes.json",
+        "database-encryption.json",
+        "database-list-cache.json",
+        "database-many-to-many.json",
+        "database-relation-permissions.json",
+        "database-relationship-cascades.json",
+        "database-relationship-oneway.json",
+        "database-schema-deletes.json",
+        "database-transaction-encryption.json",
+        "database-transactions.json",
+        "email-login.json",
+        "email-tokens.json",
+        "function-events.json",
+        "graphql.json",
+        "identities.json",
+        "messaging-message-read.json",
+        "messaging-providers.json",
+        "messaging-targets.json",
+        "migrations-jobs.json",
+        "native-oidc.json",
+        "oauth2-fixed.json",
+        "oauth2-login.json",
+        "oauth2-mock.json",
+        "oauth2-pkce-start.json",
+        "oauth2-provider-start.json",
+        "passkeys.json",
+        "presences.json",
+        "project-controls.json",
+        "project-keys.json",
+        "project-platforms.json",
+        "record-attribute-operators.json",
+        "record-filter-operators.json",
+        "reviews-reports.json",
+        "session-jwt.json",
+        "session-provider.json",
+        "session-refresh.json",
+        "site-preview.json",
+        "storage-acl.json",
+        "storage-file-tokens.json",
+        "storage-upload-policy.json",
+        "teams.json",
+        "usage.json",
+        "users.json",
+        "vcs-installations.json",
+        "videos.json"
+      ]
+    },
+    {
+      "id": "p02",
+      "manifests": [
+        "bulk-records.json",
+        "compute-mutations.json",
+        "console-bootstrap.json",
+        "database-families.json",
+        "database-many-to-one.json",
+        "database-transaction-dependent-numeric.json",
+        "database-transaction-operators.json",
+        "http-origins.json",
+        "messaging-message-write.json",
+        "oauth2-callback.json",
+        "oauth2-return.json",
+        "oauth2-start.json",
+        "oidc-mock.json",
+        "organization-keys.json",
+        "organization-transfers.json",
+        "project-oauth2.json",
+        "project-policies.json",
+        "project-variables.json",
+        "record-nested-operators.json",
+        "users-impersonation.json"
+      ]
+    },
+    {
+      "id": "p03",
+      "manifests": [
+        "catalog-projects.json",
+        "compute-runtime-api.json",
+        "database-nested-relationships.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-upsert-operators.json",
+        "deployment-duplicates.json",
+        "messaging-topics.json",
+        "record-numeric-changes.json"
+      ]
+    },
+    {
+      "id": "p04",
+      "manifests": [
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-upserts.json",
+        "deployment-downloads.json",
+        "legacy-deployment-downloads.json",
+        "proxy-compute-mutations.json"
+      ]
+    },
+    {
+      "id": "p05",
+      "manifests": [
+        "compute-runtime-metadata.json",
+        "database-relationship-deletes.json",
+        "database-transaction-bulk-upserts.json",
+        "deployment-mutations.json",
+        "notifications.json",
+        "typed-records.json"
+      ]
+    },
+    {
+      "id": "p06",
+      "manifests": [
+        "compute-variables.json",
+        "database-relationship-peer-events.json",
+        "database-transaction-dependent-upserts.json",
+        "deployment-uploads.json"
+      ]
+    },
+    {
+      "id": "p07",
+      "manifests": [
+        "database-relationship-select.json",
+        "database-transaction-mutations.json",
+        "function-async.json",
+        "native-build-cleanup.json"
+      ]
+    },
+    {
+      "id": "p08",
+      "manifests": [
+        "database-relationship-updates.json",
+        "database-transaction-operations.json",
+        "function-executions.json",
+        "native-build-results.json"
+      ]
+    },
+    {
+      "id": "p09",
+      "manifests": [
+        "database-relationships.json",
+        "database-transaction-queries.json",
+        "function-sync.json",
+        "native-build-uploads.json"
+      ]
+    },
+    {
+      "id": "p10",
+      "manifests": [
+        "database-transaction-nested-updates.json",
+        "proxy-rules.json",
+        "record-bulk-upserts.json"
+      ]
+    },
+    {
+      "id": "p11",
+      "manifests": [
+        "database-transaction-relationships.json",
+        "record-filter-mutations.json",
+        "runtime-keys.json"
+      ]
+    },
+    {
+      "id": "p12",
+      "manifests": [
+        "function-recurring.json",
+        "runtimes.json"
+      ]
+    },
+    {
+      "id": "p13",
+      "manifests": [
+        "record-upserts.json",
+        "site-logs.json"
+      ]
+    },
+    {
+      "id": "p14",
+      "manifests": [
+        "site-static.json"
+      ]
+    },
+    {
+      "id": "p15",
+      "manifests": [
+        "worker-runtime.json"
+      ]
+    }
+  ],
+  "manifests": {
+    "account-contact.json": {
+      "writes": [
+        "parity-contact-a",
+        "parity-contact-a/auth",
+        "parity-contact-b/auth"
+      ],
+      "reads": [],
+      "conflicts": []
+    },
+    "account-devices.json": {
+      "writes": [
+        "parity-device-a",
+        "parity-device-a/auth",
+        "parity-device-cut/auth",
+        "parity-device-off/auth"
+      ],
+      "reads": [
+        "parity-device-b/auth"
+      ],
+      "conflicts": []
+    },
+    "account-lifecycle.json": {
+      "writes": [
+        "parity-lifecycle-a",
+        "parity-lifecycle-a/auth",
+        "parity-lifecycle-b/auth"
+      ],
+      "reads": [
+        "parity-lifecycle-b"
+      ],
+      "conflicts": []
+    },
+    "account-mfa.json": {
+      "writes": [
+        "console/projects/parity-mfa-a",
+        "parity-mfa-a",
+        "parity-mfa-a/auth"
+      ],
+      "reads": [
+        "parity-mfa-b/auth"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "notifications.json"
+      ]
+    },
+    "account-session-invalidation.json": {
+      "writes": [
+        "parity-invalidate-a/auth",
+        "parity-invalidate-b/auth"
+      ],
+      "reads": [],
+      "conflicts": []
+    },
+    "account-tokens.json": {
+      "writes": [
+        "parity-token-a",
+        "parity-token-a/auth",
+        "parity-token-b/auth"
+      ],
+      "reads": [],
+      "conflicts": []
+    },
+    "alerts-monitors.json": {
+      "writes": [
+        "parity-alerts-a"
+      ],
+      "reads": [
+        "parity-alerts-b"
+      ],
+      "conflicts": []
+    },
+    "avatars.json": {
+      "writes": [
+        "parity-avatars-a"
+      ],
+      "reads": [
+        "parity-avatars-a/auth",
+        "parity-avatars-b",
+        "parity-avatars-b/auth"
+      ],
+      "conflicts": []
+    },
+    "bulk-records.json": {
+      "writes": [
+        "parity-bulk-blue/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-transaction-bulk-creates.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-mutations.json",
+        "database-transaction-operations.json",
+        "database-transaction-queries.json",
+        "database-transaction-upserts.json",
+        "database-transactions.json",
+        "record-bulk-upserts.json",
+        "record-filter-mutations.json",
+        "record-upserts.json"
+      ]
+    },
+    "catalog-projects.json": {
+      "writes": [
+        "console/projects/parity-catalog-blue",
+        "console/projects/parity-catalog-created",
+        "console/projects/parity-catalog-legacy-created",
+        "parity-catalog-blue",
+        "parity-catalog-created",
+        "parity-catalog-legacy-created"
+      ],
+      "reads": [
+        "console/auth",
+        "console/projects",
+        "console/projects/parity-catalog-red",
+        "parity-catalog-blue/#project",
+        "parity-catalog-created/#project",
+        "parity-catalog-red/#project",
+        "parity-catalog-red/auth"
+      ],
+      "conflicts": [
+        "account-mfa.json",
+        "collection-families.json",
+        "database-families.json",
+        "http-origins.json",
+        "notifications.json",
+        "organization-keys.json",
+        "organization-transfers.json",
+        "project-controls.json",
+        "project-keys.json",
+        "project-oauth2.json",
+        "project-platforms.json",
+        "project-policies.json",
+        "project-variables.json",
+        "site-preview.json",
+        "typed-records.json"
+      ]
+    },
+    "collection-families.json": {
+      "writes": [
+        "parity-catalog-red/db/typed-shared-doc/typed-collection-new-doc",
+        "parity-catalog-red/db/typed-shared-vector/typed-collection-new-vector"
+      ],
+      "reads": [
+        "parity-catalog-blue/db/typed-shared-doc/typed-doc-items",
+        "parity-catalog-red/auth",
+        "parity-catalog-red/db/typed-shared-doc",
+        "parity-catalog-red/db/typed-shared-doc/typed-doc-items",
+        "parity-catalog-red/db/typed-shared-vector",
+        "parity-catalog-red/db/typed-shared-vector/typed-vector-items"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "database-families.json",
+        "typed-records.json"
+      ]
+    },
+    "compute-activation.json": {
+      "writes": [
+        "parity-compute-a"
+      ],
+      "reads": [
+        "parity-compute-b"
+      ],
+      "conflicts": [
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "compute-mutations.json",
+        "deployment-downloads.json",
+        "deployment-duplicates.json",
+        "deployment-mutations.json",
+        "deployment-uploads.json",
+        "legacy-deployment-downloads.json",
+        "native-build-cleanup.json",
+        "native-build-results.json",
+        "native-build-uploads.json"
+      ]
+    },
+    "compute-catalog.json": {
+      "writes": [],
+      "reads": [
+        "parity-compute-a",
+        "parity-compute-b"
+      ],
+      "conflicts": [
+        "compute-activation.json",
+        "compute-mutations.json",
+        "deployment-duplicates.json",
+        "deployment-mutations.json",
+        "deployment-uploads.json",
+        "native-build-cleanup.json",
+        "native-build-results.json",
+        "native-build-uploads.json"
+      ]
+    },
+    "compute-descriptors.json": {
+      "writes": [],
+      "reads": [
+        "parity-compute-a",
+        "parity-compute-b"
+      ],
+      "conflicts": [
+        "compute-activation.json",
+        "compute-mutations.json",
+        "deployment-duplicates.json",
+        "deployment-mutations.json",
+        "deployment-uploads.json",
+        "native-build-cleanup.json",
+        "native-build-results.json",
+        "native-build-uploads.json"
+      ]
+    },
+    "compute-mutations.json": {
+      "writes": [
+        "parity-compute-a"
+      ],
+      "reads": [
+        "parity-compute-b"
+      ],
+      "conflicts": [
+        "compute-activation.json",
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "deployment-downloads.json",
+        "deployment-duplicates.json",
+        "deployment-mutations.json",
+        "deployment-uploads.json",
+        "legacy-deployment-downloads.json",
+        "native-build-cleanup.json",
+        "native-build-results.json",
+        "native-build-uploads.json"
+      ]
+    },
+    "compute-runtime-api.json": {
+      "writes": [
+        "parity-proxy-a",
+        "parity-proxy-b"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "compute-runtime-metadata.json": {
+      "writes": [
+        "parity-proxy-a",
+        "parity-proxy-b"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "compute-variables.json": {
+      "writes": [
+        "parity-proxy-a",
+        "parity-proxy-b"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "console-bootstrap.json": {
+      "writes": [],
+      "reads": [
+        "console/auth",
+        "console/console/oauth2-providers",
+        "console/console/resources",
+        "console/console/scopes",
+        "console/console/variables",
+        "global/console-ui"
+      ],
+      "conflicts": [
+        "notifications.json",
+        "site-preview.json"
+      ]
+    },
+    "database-collection-deletes.json": {
+      "writes": [
+        "parity-collection-delete/db/collection-delete-tables"
+      ],
+      "reads": [],
+      "conflicts": [],
+      "notes": [
+        "relationship created in parity-collection-delete/collection-delete-tables"
+      ]
+    },
+    "database-encryption.json": {
+      "writes": [
+        "parity-encryption/db/encryption-db/encrypted-items"
+      ],
+      "reads": [],
+      "conflicts": []
+    },
+    "database-families.json": {
+      "writes": [
+        "parity-catalog-red/db/typed-new-doc",
+        "parity-catalog-red/db/typed-new-vector"
+      ],
+      "reads": [
+        "parity-catalog-blue/db/typed-shared-doc",
+        "parity-catalog-red/auth",
+        "parity-catalog-red/db",
+        "parity-catalog-red/db/typed-shared-doc",
+        "parity-catalog-red/db/typed-shared-vector"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "collection-families.json",
+        "typed-records.json"
+      ]
+    },
+    "database-list-cache.json": {
+      "writes": [
+        "parity-cache/db/cache-legacy/cache-items"
+      ],
+      "reads": [
+        "parity-cache/db/cache-tables/cache-items"
+      ],
+      "conflicts": []
+    },
+    "database-many-to-many.json": {
+      "writes": [
+        "parity-relationship/db/relation-tables"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-many-to-one.json",
+        "database-nested-relationships.json",
+        "database-relationship-deletes.json",
+        "database-relationship-peer-events.json",
+        "database-relationship-select.json",
+        "database-relationship-updates.json",
+        "database-relationships.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-nested-updates.json",
+        "database-transaction-relationships.json"
+      ],
+      "notes": [
+        "relationship created in parity-relationship/relation-tables"
+      ]
+    },
+    "database-many-to-one.json": {
+      "writes": [
+        "parity-relationship/db/relation-tables"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-many-to-many.json",
+        "database-nested-relationships.json",
+        "database-relationship-deletes.json",
+        "database-relationship-peer-events.json",
+        "database-relationship-select.json",
+        "database-relationship-updates.json",
+        "database-relationships.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-nested-updates.json",
+        "database-transaction-relationships.json"
+      ],
+      "notes": [
+        "relationship created in parity-relationship/relation-tables"
+      ]
+    },
+    "database-nested-relationships.json": {
+      "writes": [
+        "parity-relationship/db/relation-tables",
+        "parity-relationship/tx/+new@database-nested-relationships.json",
+        "parity-relationship/tx/{{tx_depth}}@database-nested-relationships.json"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-many-to-many.json",
+        "database-many-to-one.json",
+        "database-relationship-deletes.json",
+        "database-relationship-peer-events.json",
+        "database-relationship-select.json",
+        "database-relationship-updates.json",
+        "database-relationships.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-nested-updates.json",
+        "database-transaction-relationships.json"
+      ],
+      "notes": [
+        "relationship created in parity-relationship/relation-tables"
+      ]
+    },
+    "database-relation-permissions.json": {
+      "writes": [
+        "parity-relperm-a/db/relperm-db"
+      ],
+      "reads": [
+        "parity-relperm-a/auth",
+        "parity-relperm-b/db/relperm-db/relperm-parents"
+      ],
+      "conflicts": [],
+      "notes": [
+        "relationship created in parity-relperm-a/relperm-db"
+      ]
+    },
+    "database-relationship-cascades.json": {
+      "writes": [
+        "parity-cascade/db/cascade-tables",
+        "parity-cascade/tx/+new@database-relationship-cascades.json",
+        "parity-cascade/tx/{{tx_r4}}@database-relationship-cascades.json",
+        "parity-cascade/tx/{{tx_r5}}@database-relationship-cascades.json",
+        "parity-cascade/tx/{{tx_r6}}@database-relationship-cascades.json",
+        "parity-cascade/tx/{{tx_r7}}@database-relationship-cascades.json",
+        "parity-cascade/tx/{{tx_r8}}@database-relationship-cascades.json",
+        "parity-oneway-cascade/db/oneway-cascade-tables",
+        "parity-oneway-cascade/tx/+new@database-relationship-cascades.json",
+        "parity-oneway-cascade/tx/{{tx_links}}@database-relationship-cascades.json",
+        "parity-oneway-cascade/tx/{{tx_pre}}@database-relationship-cascades.json",
+        "parity-oneway-cascade/tx/{{tx_scalar}}@database-relationship-cascades.json"
+      ],
+      "reads": [
+        "parity-cascade/auth"
+      ],
+      "conflicts": [],
+      "notes": [
+        "relationship created in parity-cascade/cascade-tables",
+        "relationship created in parity-oneway-cascade/oneway-cascade-tables"
+      ]
+    },
+    "database-relationship-deletes.json": {
+      "writes": [
+        "parity-relationship/db/relation-tables",
+        "parity-relationship/tx/+new@database-relationship-deletes.json",
+        "parity-relationship/tx/{{tx_order}}@database-relationship-deletes.json",
+        "parity-relationship/tx/{{tx_restrict}}@database-relationship-deletes.json",
+        "parity-relationship/tx/{{tx_rollback}}@database-relationship-deletes.json",
+        "parity-relationship/tx/{{tx_set_null}}@database-relationship-deletes.json"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-many-to-many.json",
+        "database-many-to-one.json",
+        "database-nested-relationships.json",
+        "database-relationship-peer-events.json",
+        "database-relationship-select.json",
+        "database-relationship-updates.json",
+        "database-relationships.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-nested-updates.json",
+        "database-transaction-relationships.json"
+      ],
+      "notes": [
+        "relationship created in parity-relationship/relation-tables"
+      ]
+    },
+    "database-relationship-oneway.json": {
+      "writes": [
+        "parity-oneway/db/oneway-tables",
+        "parity-oneway/tx/+new@database-relationship-oneway.json",
+        "parity-oneway/tx/{{tx_oneway_delete}}@database-relationship-oneway.json",
+        "parity-oneway/tx/{{tx_oneway_link}}@database-relationship-oneway.json",
+        "parity-oneway/tx/{{tx_oneway_pet}}@database-relationship-oneway.json",
+        "parity-oneway/tx/{{tx_oneway_restrict}}@database-relationship-oneway.json"
+      ],
+      "reads": [],
+      "conflicts": [],
+      "notes": [
+        "relationship created in parity-oneway/oneway-tables"
+      ]
+    },
+    "database-relationship-peer-events.json": {
+      "writes": [
+        "parity-relationship/db/relation-tables",
+        "parity-relationship/tx/+new@database-relationship-peer-events.json",
+        "parity-relationship/tx/{{tx_peer_events}}@database-relationship-peer-events.json",
+        "parity-relationship/tx/{{tx_peer_restrict}}@database-relationship-peer-events.json"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-many-to-many.json",
+        "database-many-to-one.json",
+        "database-nested-relationships.json",
+        "database-relationship-deletes.json",
+        "database-relationship-select.json",
+        "database-relationship-updates.json",
+        "database-relationships.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-nested-updates.json",
+        "database-transaction-relationships.json"
+      ],
+      "notes": [
+        "relationship created in parity-relationship/relation-tables"
+      ]
+    },
+    "database-relationship-select.json": {
+      "writes": [
+        "parity-relationship/db/relation-tables"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-many-to-many.json",
+        "database-many-to-one.json",
+        "database-nested-relationships.json",
+        "database-relationship-deletes.json",
+        "database-relationship-peer-events.json",
+        "database-relationship-updates.json",
+        "database-relationships.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-nested-updates.json",
+        "database-transaction-relationships.json"
+      ],
+      "notes": [
+        "relationship created in parity-relationship/relation-tables"
+      ]
+    },
+    "database-relationship-updates.json": {
+      "writes": [
+        "parity-relationship/db/relation-tables"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-many-to-many.json",
+        "database-many-to-one.json",
+        "database-nested-relationships.json",
+        "database-relationship-deletes.json",
+        "database-relationship-peer-events.json",
+        "database-relationship-select.json",
+        "database-relationships.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-nested-updates.json",
+        "database-transaction-relationships.json"
+      ],
+      "notes": [
+        "relationship created in parity-relationship/relation-tables"
+      ]
+    },
+    "database-relationships.json": {
+      "writes": [
+        "parity-relationship/db/relation-tables"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-many-to-many.json",
+        "database-many-to-one.json",
+        "database-nested-relationships.json",
+        "database-relationship-deletes.json",
+        "database-relationship-peer-events.json",
+        "database-relationship-select.json",
+        "database-relationship-updates.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-nested-updates.json",
+        "database-transaction-relationships.json"
+      ],
+      "notes": [
+        "relationship created in parity-relationship/relation-tables"
+      ]
+    },
+    "database-schema-deletes.json": {
+      "writes": [
+        "parity-schema-delete/db/schema-delete-legacy/sd-legacy-items",
+        "parity-schema-delete/db/schema-delete-tables",
+        "parity-schema-delete/tx/+new@database-schema-deletes.json",
+        "parity-schema-delete/tx/{{schema_delete_tx}}@database-schema-deletes.json"
+      ],
+      "reads": [],
+      "conflicts": [],
+      "notes": [
+        "relationship created in parity-schema-delete/schema-delete-tables"
+      ]
+    },
+    "database-transaction-bulk-creates.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items",
+        "parity-bulk-red/tx/+new@database-transaction-bulk-creates.json",
+        "parity-bulk-red/tx/parity-txn-legacy-bulk-existing",
+        "parity-bulk-red/tx/{{documents_bulk}}@database-transaction-bulk-creates.json",
+        "parity-bulk-red/tx/{{legacy_bulk_duplicate}}@database-transaction-bulk-creates.json",
+        "parity-bulk-red/tx/{{legacy_bulk_invalid}}@database-transaction-bulk-creates.json",
+        "parity-bulk-red/tx/{{legacy_bulk}}@database-transaction-bulk-creates.json",
+        "parity-bulk-red/tx/{{tables_bulk_unique}}@database-transaction-bulk-creates.json",
+        "parity-bulk-red/tx/{{tables_bulk}}@database-transaction-bulk-creates.json",
+        "parity-bulk-red/tx/{{vectors_bulk}}@database-transaction-bulk-creates.json"
+      ],
+      "reads": [],
+      "conflicts": [
+        "bulk-records.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-mutations.json",
+        "database-transaction-operations.json",
+        "database-transaction-queries.json",
+        "database-transaction-upserts.json",
+        "database-transactions.json",
+        "record-bulk-upserts.json",
+        "record-filter-mutations.json",
+        "record-upserts.json"
+      ]
+    },
+    "database-transaction-bulk-upserts.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items",
+        "parity-bulk-red/tx/+new@database-transaction-bulk-upserts.json",
+        "parity-bulk-red/tx/{{documents_batch_upsert}}@database-transaction-bulk-upserts.json",
+        "parity-bulk-red/tx/{{documents_query_then_upsert}}@database-transaction-bulk-upserts.json",
+        "parity-bulk-red/tx/{{legacy_batch_upsert}}@database-transaction-bulk-upserts.json",
+        "parity-bulk-red/tx/{{legacy_bulk_duplicate}}@database-transaction-bulk-upserts.json",
+        "parity-bulk-red/tx/{{legacy_bulk_missing_required}}@database-transaction-bulk-upserts.json",
+        "parity-bulk-red/tx/{{legacy_bulk_race}}@database-transaction-bulk-upserts.json",
+        "parity-bulk-red/tx/{{tables_batch_upsert}}@database-transaction-bulk-upserts.json",
+        "parity-bulk-red/tx/{{vectors_batch_upsert}}@database-transaction-bulk-upserts.json"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/bulk-items"
+      ],
+      "conflicts": [
+        "bulk-records.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-mutations.json",
+        "database-transaction-operations.json",
+        "database-transaction-queries.json",
+        "database-transaction-upserts.json",
+        "database-transactions.json",
+        "record-bulk-upserts.json",
+        "record-filter-mutations.json",
+        "record-upserts.json"
+      ]
+    },
+    "database-transaction-dependent-numeric.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/numeric-items",
+        "parity-bulk-red/db/bulk-legacy/numeric-items",
+        "parity-bulk-red/db/bulk-tables/numeric-items",
+        "parity-bulk-red/tx/+new@database-transaction-dependent-numeric.json",
+        "parity-bulk-red/tx/{{dependent_numeric_documents_fraction}}@database-transaction-dependent-numeric.json",
+        "parity-bulk-red/tx/{{dependent_numeric_documents_missing}}@database-transaction-dependent-numeric.json",
+        "parity-bulk-red/tx/{{dependent_numeric_documents_non_numeric}}@database-transaction-dependent-numeric.json",
+        "parity-bulk-red/tx/{{dependent_numeric_legacy_chain}}@database-transaction-dependent-numeric.json",
+        "parity-bulk-red/tx/{{dependent_numeric_tables_fails_after_bulk_upsert}}@database-transaction-dependent-numeric.json",
+        "parity-bulk-red/tx/{{dependent_numeric_tables_group}}@database-transaction-dependent-numeric.json"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/numeric-items"
+      ],
+      "conflicts": [
+        "database-transactions.json",
+        "record-numeric-changes.json"
+      ]
+    },
+    "database-transaction-dependent-upserts.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items",
+        "parity-bulk-red/tx/+new@database-transaction-dependent-upserts.json",
+        "parity-bulk-red/tx/{{unit_query_documents_recreate}}@database-transaction-dependent-upserts.json",
+        "parity-bulk-red/tx/{{unit_query_documents}}@database-transaction-dependent-upserts.json",
+        "parity-bulk-red/tx/{{unit_query_legacy_group}}@database-transaction-dependent-upserts.json",
+        "parity-bulk-red/tx/{{unit_query_legacy}}@database-transaction-dependent-upserts.json",
+        "parity-bulk-red/tx/{{unit_query_tables_after_batch}}@database-transaction-dependent-upserts.json",
+        "parity-bulk-red/tx/{{unit_query_tables}}@database-transaction-dependent-upserts.json",
+        "parity-bulk-red/tx/{{unit_query_vectors}}@database-transaction-dependent-upserts.json"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/bulk-items"
+      ],
+      "conflicts": [
+        "bulk-records.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-mutations.json",
+        "database-transaction-operations.json",
+        "database-transaction-queries.json",
+        "database-transaction-upserts.json",
+        "database-transactions.json",
+        "record-bulk-upserts.json",
+        "record-filter-mutations.json",
+        "record-upserts.json"
+      ]
+    },
+    "database-transaction-encryption.json": {
+      "writes": [
+        "parity-encryption-txn/db/encryption-txn-db/encrypted-txn-items",
+        "parity-encryption-txn/tx/+new@database-transaction-encryption.json",
+        "parity-encryption-txn/tx/{{txn_encryption_bulk}}@database-transaction-encryption.json",
+        "parity-encryption-txn/tx/{{txn_encryption_failure}}@database-transaction-encryption.json",
+        "parity-encryption-txn/tx/{{txn_encryption_operations}}@database-transaction-encryption.json",
+        "parity-encryption-txn/tx/{{txn_encryption_rollback}}@database-transaction-encryption.json",
+        "parity-encryption-txn/tx/{{txn_encryption}}@database-transaction-encryption.json"
+      ],
+      "reads": [],
+      "conflicts": []
+    },
+    "database-transaction-mutations.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items",
+        "parity-bulk-red/tx/+new@database-transaction-mutations.json",
+        "parity-bulk-red/tx/{{competing_write}}@database-transaction-mutations.json",
+        "parity-bulk-red/tx/{{doc_write}}@database-transaction-mutations.json",
+        "parity-bulk-red/tx/{{legacy_write}}@database-transaction-mutations.json",
+        "parity-bulk-red/tx/{{table_write}}@database-transaction-mutations.json",
+        "parity-bulk-red/tx/{{vector_write}}@database-transaction-mutations.json"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/bulk-items"
+      ],
+      "conflicts": [
+        "bulk-records.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-operations.json",
+        "database-transaction-queries.json",
+        "database-transaction-upserts.json",
+        "database-transactions.json",
+        "record-bulk-upserts.json",
+        "record-filter-mutations.json",
+        "record-upserts.json"
+      ]
+    },
+    "database-transaction-nested-relationships.json": {
+      "writes": [
+        "parity-relationship/db/relation-tables",
+        "parity-relationship/tx/+new@database-transaction-nested-relationships.json",
+        "parity-relationship/tx/{{tx_nested_invalid}}@database-transaction-nested-relationships.json",
+        "parity-relationship/tx/{{tx_nested_ops}}@database-transaction-nested-relationships.json",
+        "parity-relationship/tx/{{tx_nested_rollback}}@database-transaction-nested-relationships.json",
+        "parity-relationship/tx/{{tx_nested}}@database-transaction-nested-relationships.json"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-many-to-many.json",
+        "database-many-to-one.json",
+        "database-nested-relationships.json",
+        "database-relationship-deletes.json",
+        "database-relationship-peer-events.json",
+        "database-relationship-select.json",
+        "database-relationship-updates.json",
+        "database-relationships.json",
+        "database-transaction-nested-updates.json",
+        "database-transaction-relationships.json"
+      ],
+      "notes": [
+        "relationship created in parity-relationship/relation-tables"
+      ]
+    },
+    "database-transaction-nested-updates.json": {
+      "writes": [
+        "parity-relationship/db/relation-tables",
+        "parity-relationship/tx/+new@database-transaction-nested-updates.json",
+        "parity-relationship/tx/{{tx_deleted_child}}@database-transaction-nested-updates.json",
+        "parity-relationship/tx/{{tx_depth}}@database-transaction-nested-updates.json",
+        "parity-relationship/tx/{{tx_invalid}}@database-transaction-nested-updates.json",
+        "parity-relationship/tx/{{tx_noop}}@database-transaction-nested-updates.json",
+        "parity-relationship/tx/{{tx_rollback}}@database-transaction-nested-updates.json",
+        "parity-relationship/tx/{{tx_update}}@database-transaction-nested-updates.json",
+        "parity-relationship/tx/{{tx_upsert}}@database-transaction-nested-updates.json"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-many-to-many.json",
+        "database-many-to-one.json",
+        "database-nested-relationships.json",
+        "database-relationship-deletes.json",
+        "database-relationship-peer-events.json",
+        "database-relationship-select.json",
+        "database-relationship-updates.json",
+        "database-relationships.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-relationships.json"
+      ],
+      "notes": [
+        "relationship created in parity-relationship/relation-tables"
+      ]
+    },
+    "database-transaction-operations.json": {
+      "writes": [
+        "parity-bulk-blue/db/bulk-documents/bulk-items",
+        "parity-bulk-blue/tx/{{atomic_batch}}@database-transaction-operations.json",
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items",
+        "parity-bulk-red/tx/+new@database-transaction-operations.json",
+        "parity-bulk-red/tx/{{atomic_batch}}@database-transaction-operations.json",
+        "parity-bulk-red/tx/{{documents_batch}}@database-transaction-operations.json",
+        "parity-bulk-red/tx/{{legacy_batch}}@database-transaction-operations.json",
+        "parity-bulk-red/tx/{{session_transaction}}@database-transaction-operations.json",
+        "parity-bulk-red/tx/{{tables_batch}}@database-transaction-operations.json",
+        "parity-bulk-red/tx/{{vectors_batch}}@database-transaction-operations.json"
+      ],
+      "reads": [
+        "parity-bulk-red/auth"
+      ],
+      "conflicts": [
+        "bulk-records.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-mutations.json",
+        "database-transaction-queries.json",
+        "database-transaction-upserts.json",
+        "database-transactions.json",
+        "record-bulk-upserts.json",
+        "record-filter-mutations.json",
+        "record-upserts.json"
+      ]
+    },
+    "database-transaction-operators.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-legacy/operator-items",
+        "parity-bulk-red/db/bulk-tables/operator-items",
+        "parity-bulk-red/tx/+new@database-transaction-operators.json",
+        "parity-bulk-red/tx/{{tx_ops_legacy_conflict}}@database-transaction-operators.json",
+        "parity-bulk-red/tx/{{tx_ops_legacy_invalid_bulk}}@database-transaction-operators.json",
+        "parity-bulk-red/tx/{{tx_ops_legacy_invalid}}@database-transaction-operators.json",
+        "parity-bulk-red/tx/{{tx_ops_legacy_ordered}}@database-transaction-operators.json",
+        "parity-bulk-red/tx/{{tx_ops_tables_group}}@database-transaction-operators.json",
+        "parity-bulk-red/tx/{{tx_ops_tables_rounded}}@database-transaction-operators.json"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-transaction-upsert-operators.json",
+        "database-transactions.json",
+        "record-attribute-operators.json"
+      ]
+    },
+    "database-transaction-queries.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items",
+        "parity-bulk-red/tx/+new@database-transaction-queries.json",
+        "parity-bulk-red/tx/{{documents_query}}@database-transaction-queries.json",
+        "parity-bulk-red/tx/{{legacy_query_race}}@database-transaction-queries.json",
+        "parity-bulk-red/tx/{{legacy_query}}@database-transaction-queries.json",
+        "parity-bulk-red/tx/{{tables_query_missing}}@database-transaction-queries.json",
+        "parity-bulk-red/tx/{{tables_query}}@database-transaction-queries.json",
+        "parity-bulk-red/tx/{{vectors_query}}@database-transaction-queries.json"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/bulk-items"
+      ],
+      "conflicts": [
+        "bulk-records.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-mutations.json",
+        "database-transaction-operations.json",
+        "database-transaction-upserts.json",
+        "database-transactions.json",
+        "record-bulk-upserts.json",
+        "record-filter-mutations.json",
+        "record-upserts.json"
+      ]
+    },
+    "database-transaction-relationships.json": {
+      "writes": [
+        "parity-relationship/db/relation-tables",
+        "parity-relationship/tx/+new@database-transaction-relationships.json",
+        "parity-relationship/tx/{{tx_bulk}}@database-transaction-relationships.json",
+        "parity-relationship/tx/{{tx_create}}@database-transaction-relationships.json",
+        "parity-relationship/tx/{{tx_m2m2}}@database-transaction-relationships.json",
+        "parity-relationship/tx/{{tx_m2m}}@database-transaction-relationships.json",
+        "parity-relationship/tx/{{tx_otm2}}@database-transaction-relationships.json",
+        "parity-relationship/tx/{{tx_otm}}@database-transaction-relationships.json",
+        "parity-relationship/tx/{{tx_rollback}}@database-transaction-relationships.json"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-many-to-many.json",
+        "database-many-to-one.json",
+        "database-nested-relationships.json",
+        "database-relationship-deletes.json",
+        "database-relationship-peer-events.json",
+        "database-relationship-select.json",
+        "database-relationship-updates.json",
+        "database-relationships.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-nested-updates.json"
+      ],
+      "notes": [
+        "relationship created in parity-relationship/relation-tables"
+      ]
+    },
+    "database-transaction-upsert-operators.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-tables/operator-items",
+        "parity-bulk-red/tx/+new@database-transaction-upsert-operators.json",
+        "parity-bulk-red/tx/{{tx_upsert_ops_invalid}}@database-transaction-upsert-operators.json",
+        "parity-bulk-red/tx/{{tx_upsert_ops_ordered}}@database-transaction-upsert-operators.json"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-transaction-operators.json",
+        "database-transactions.json",
+        "record-attribute-operators.json"
+      ]
+    },
+    "database-transaction-upserts.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items",
+        "parity-bulk-red/tx/+new@database-transaction-upserts.json",
+        "parity-bulk-red/tx/{{documents_combined}}@database-transaction-upserts.json",
+        "parity-bulk-red/tx/{{documents_recreate}}@database-transaction-upserts.json",
+        "parity-bulk-red/tx/{{legacy_combined}}@database-transaction-upserts.json",
+        "parity-bulk-red/tx/{{legacy_invalid}}@database-transaction-upserts.json",
+        "parity-bulk-red/tx/{{legacy_unchanged}}@database-transaction-upserts.json",
+        "parity-bulk-red/tx/{{tables_combined}}@database-transaction-upserts.json",
+        "parity-bulk-red/tx/{{tables_race}}@database-transaction-upserts.json",
+        "parity-bulk-red/tx/{{vectors_combined}}@database-transaction-upserts.json"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/bulk-items"
+      ],
+      "conflicts": [
+        "bulk-records.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-mutations.json",
+        "database-transaction-operations.json",
+        "database-transaction-queries.json",
+        "database-transactions.json",
+        "record-bulk-upserts.json",
+        "record-filter-mutations.json",
+        "record-upserts.json"
+      ]
+    },
+    "database-transactions.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items",
+        "parity-bulk-red/tx/+new@database-transactions.json",
+        "parity-bulk-red/tx/parity-txn-expired",
+        "parity-bulk-red/tx/{{conflict_txn}}@database-transactions.json",
+        "parity-bulk-red/tx/{{doc_txn}}@database-transactions.json",
+        "parity-bulk-red/tx/{{invalid_vector_txn}}@database-transactions.json",
+        "parity-bulk-red/tx/{{legacy_txn}}@database-transactions.json",
+        "parity-bulk-red/tx/{{owner_txn}}@database-transactions.json",
+        "parity-bulk-red/tx/{{rollback_txn}}@database-transactions.json",
+        "parity-bulk-red/tx/{{table_txn}}@database-transactions.json",
+        "parity-bulk-red/tx/{{vector_txn}}@database-transactions.json"
+      ],
+      "reads": [
+        "parity-bulk-blue/tx/{{owner_txn}}@database-transactions.json",
+        "parity-bulk-red/auth",
+        "parity-bulk-red/tx",
+        "parity-bulk-red/tx/parity-txn-legacy-null"
+      ],
+      "conflicts": [
+        "bulk-records.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-dependent-numeric.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-mutations.json",
+        "database-transaction-operations.json",
+        "database-transaction-operators.json",
+        "database-transaction-queries.json",
+        "database-transaction-upsert-operators.json",
+        "database-transaction-upserts.json",
+        "record-bulk-upserts.json",
+        "record-filter-mutations.json",
+        "record-nested-operators.json",
+        "record-numeric-changes.json",
+        "record-upserts.json"
+      ]
+    },
+    "deployment-downloads.json": {
+      "writes": [],
+      "reads": [
+        "parity-compute-a",
+        "parity-compute-b"
+      ],
+      "conflicts": [
+        "compute-activation.json",
+        "compute-mutations.json",
+        "deployment-duplicates.json",
+        "deployment-mutations.json",
+        "deployment-uploads.json",
+        "native-build-cleanup.json",
+        "native-build-results.json",
+        "native-build-uploads.json"
+      ]
+    },
+    "deployment-duplicates.json": {
+      "writes": [
+        "parity-compute-a"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-activation.json",
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "compute-mutations.json",
+        "deployment-downloads.json",
+        "deployment-mutations.json",
+        "deployment-uploads.json",
+        "legacy-deployment-downloads.json",
+        "native-build-cleanup.json",
+        "native-build-results.json",
+        "native-build-uploads.json"
+      ]
+    },
+    "deployment-mutations.json": {
+      "writes": [
+        "parity-compute-a"
+      ],
+      "reads": [
+        "parity-compute-b"
+      ],
+      "conflicts": [
+        "compute-activation.json",
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "compute-mutations.json",
+        "deployment-downloads.json",
+        "deployment-duplicates.json",
+        "deployment-uploads.json",
+        "legacy-deployment-downloads.json",
+        "native-build-cleanup.json",
+        "native-build-results.json",
+        "native-build-uploads.json"
+      ]
+    },
+    "deployment-uploads.json": {
+      "writes": [
+        "parity-compute-a"
+      ],
+      "reads": [
+        "parity-compute-b"
+      ],
+      "conflicts": [
+        "compute-activation.json",
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "compute-mutations.json",
+        "deployment-downloads.json",
+        "deployment-duplicates.json",
+        "deployment-mutations.json",
+        "legacy-deployment-downloads.json",
+        "native-build-cleanup.json",
+        "native-build-results.json",
+        "native-build-uploads.json"
+      ]
+    },
+    "email-login.json": {
+      "writes": [
+        "parity-login-a",
+        "parity-login-a/auth",
+        "parity-login-b/auth"
+      ],
+      "reads": [],
+      "conflicts": []
+    },
+    "email-tokens.json": {
+      "writes": [
+        "parity-email-a/auth",
+        "parity-email-b/auth"
+      ],
+      "reads": [],
+      "conflicts": []
+    },
+    "function-async.json": {
+      "writes": [
+        "parity-proxy-a"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "function-events.json": {
+      "writes": [
+        "parity-event-a/auth",
+        "parity-event-a/db/event-db/event-items"
+      ],
+      "reads": [
+        "parity-event-a",
+        "parity-event-b"
+      ],
+      "conflicts": []
+    },
+    "function-executions.json": {
+      "writes": [
+        "parity-proxy-a"
+      ],
+      "reads": [
+        "parity-proxy-b"
+      ],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "function-recurring.json": {
+      "writes": [],
+      "reads": [
+        "parity-proxy-a",
+        "parity-proxy-b"
+      ],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "function-sync.json": {
+      "writes": [
+        "parity-proxy-a"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "graphql.json": {
+      "writes": [
+        "parity-graph-a",
+        "parity-graph-b"
+      ],
+      "reads": [
+        "parity-graph-a/auth",
+        "parity-graph-disabled"
+      ],
+      "conflicts": []
+    },
+    "http-origins.json": {
+      "writes": [
+        "console/projects/parity-origin-a",
+        "parity-origin-a"
+      ],
+      "reads": [
+        "/auth",
+        "console/auth",
+        "parity-origin-a/#project",
+        "parity-origin-a/auth",
+        "parity-origin-b"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "notifications.json",
+        "site-preview.json"
+      ]
+    },
+    "identities.json": {
+      "writes": [
+        "parity-identities-a",
+        "parity-identities-a/auth",
+        "parity-identities-b"
+      ],
+      "reads": [
+        "parity-identities-b/auth"
+      ],
+      "conflicts": []
+    },
+    "legacy-deployment-downloads.json": {
+      "writes": [],
+      "reads": [
+        "parity-compute-a"
+      ],
+      "conflicts": [
+        "compute-activation.json",
+        "compute-mutations.json",
+        "deployment-duplicates.json",
+        "deployment-mutations.json",
+        "deployment-uploads.json",
+        "native-build-cleanup.json",
+        "native-build-results.json",
+        "native-build-uploads.json"
+      ]
+    },
+    "messaging-message-read.json": {
+      "writes": [],
+      "reads": [
+        "parity-messaging-a",
+        "parity-messaging-b"
+      ],
+      "conflicts": [
+        "messaging-message-write.json",
+        "messaging-topics.json"
+      ]
+    },
+    "messaging-message-write.json": {
+      "writes": [
+        "parity-messaging-a",
+        "parity-messaging-b"
+      ],
+      "reads": [],
+      "conflicts": [
+        "messaging-message-read.json",
+        "messaging-topics.json"
+      ]
+    },
+    "messaging-providers.json": {
+      "writes": [
+        "parity-providers-a"
+      ],
+      "reads": [
+        "parity-providers-b"
+      ],
+      "conflicts": []
+    },
+    "messaging-targets.json": {
+      "writes": [
+        "parity-target-a",
+        "parity-target-a/auth",
+        "parity-target-b/auth"
+      ],
+      "reads": [],
+      "conflicts": []
+    },
+    "messaging-topics.json": {
+      "writes": [
+        "parity-messaging-a"
+      ],
+      "reads": [
+        "parity-messaging-a/auth",
+        "parity-messaging-b"
+      ],
+      "conflicts": [
+        "messaging-message-read.json",
+        "messaging-message-write.json"
+      ]
+    },
+    "migrations-jobs.json": {
+      "writes": [
+        "parity-migrations-a"
+      ],
+      "reads": [
+        "parity-migrations-b"
+      ],
+      "conflicts": []
+    },
+    "native-build-cleanup.json": {
+      "writes": [
+        "parity-compute-a"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-activation.json",
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "compute-mutations.json",
+        "deployment-downloads.json",
+        "deployment-duplicates.json",
+        "deployment-mutations.json",
+        "deployment-uploads.json",
+        "legacy-deployment-downloads.json",
+        "native-build-results.json",
+        "native-build-uploads.json"
+      ]
+    },
+    "native-build-results.json": {
+      "writes": [
+        "parity-compute-a"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-activation.json",
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "compute-mutations.json",
+        "deployment-downloads.json",
+        "deployment-duplicates.json",
+        "deployment-mutations.json",
+        "deployment-uploads.json",
+        "legacy-deployment-downloads.json",
+        "native-build-cleanup.json",
+        "native-build-uploads.json"
+      ]
+    },
+    "native-build-uploads.json": {
+      "writes": [
+        "parity-compute-a"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-activation.json",
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "compute-mutations.json",
+        "deployment-downloads.json",
+        "deployment-duplicates.json",
+        "deployment-mutations.json",
+        "deployment-uploads.json",
+        "legacy-deployment-downloads.json",
+        "native-build-cleanup.json",
+        "native-build-results.json"
+      ]
+    },
+    "native-oidc.json": {
+      "writes": [
+        "parity-native-oidc-a/auth",
+        "parity-native-oidc-b/auth"
+      ],
+      "reads": [
+        "global/mock"
+      ],
+      "conflicts": [
+        "oidc-mock.json"
+      ]
+    },
+    "notifications.json": {
+      "writes": [
+        "console"
+      ],
+      "reads": [
+        "console/auth",
+        "parity-notifications-a",
+        "parity-notifications-a/auth"
+      ],
+      "conflicts": [
+        "account-mfa.json",
+        "catalog-projects.json",
+        "console-bootstrap.json",
+        "http-origins.json",
+        "oidc-mock.json",
+        "organization-keys.json",
+        "organization-transfers.json",
+        "project-controls.json",
+        "project-keys.json",
+        "project-oauth2.json",
+        "project-platforms.json",
+        "project-policies.json",
+        "project-variables.json",
+        "site-preview.json",
+        "users-impersonation.json"
+      ]
+    },
+    "oauth2-callback.json": {
+      "writes": [
+        "parity-oauth-refresh-b/auth"
+      ],
+      "reads": [
+        "unrelated/auth"
+      ],
+      "conflicts": [
+        "session-refresh.json"
+      ]
+    },
+    "oauth2-fixed.json": {
+      "writes": [],
+      "reads": [
+        "parity-oauth-fixed/auth"
+      ],
+      "conflicts": []
+    },
+    "oauth2-login.json": {
+      "writes": [
+        "parity-oauth-login-a/auth",
+        "parity-oauth-login-b/auth"
+      ],
+      "reads": [
+        "global/mock"
+      ],
+      "conflicts": [
+        "oidc-mock.json"
+      ]
+    },
+    "oauth2-mock.json": {
+      "writes": [],
+      "reads": [
+        "global/mock"
+      ],
+      "conflicts": [
+        "oidc-mock.json"
+      ]
+    },
+    "oauth2-pkce-start.json": {
+      "writes": [],
+      "reads": [
+        "parity-oauth-wire/auth"
+      ],
+      "conflicts": []
+    },
+    "oauth2-provider-start.json": {
+      "writes": [],
+      "reads": [
+        "parity-oauth-custom/auth",
+        "parity-oauth-wire/auth"
+      ],
+      "conflicts": []
+    },
+    "oauth2-return.json": {
+      "writes": [],
+      "reads": [
+        "parity-oauth-refresh-a/auth"
+      ],
+      "conflicts": [
+        "session-refresh.json"
+      ]
+    },
+    "oauth2-start.json": {
+      "writes": [],
+      "reads": [
+        "parity-oauth-refresh-a/auth"
+      ],
+      "conflicts": [
+        "session-refresh.json"
+      ]
+    },
+    "oidc-mock.json": {
+      "writes": [
+        "global/mock"
+      ],
+      "reads": [
+        "console/auth"
+      ],
+      "conflicts": [
+        "native-oidc.json",
+        "notifications.json",
+        "oauth2-login.json",
+        "oauth2-mock.json",
+        "site-preview.json"
+      ]
+    },
+    "organization-keys.json": {
+      "writes": [
+        "console/projects/parity-orgkey-project-a",
+        "console/projects/parity-orgkey-project-b",
+        "parity-orgkey-project-a",
+        "parity-orgkey-project-b"
+      ],
+      "reads": [
+        "console/auth",
+        "parity-orgkey-project-a/#project/keys",
+        "parity-orgkey-project-b/#project/keys"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "notifications.json",
+        "site-preview.json"
+      ]
+    },
+    "organization-transfers.json": {
+      "writes": [
+        "console/organization/transfers",
+        "console/organization/transfers/{{amber_transfer}}@organization-transfers.json",
+        "console/organization/transfers/{{red_transfer}}@organization-transfers.json",
+        "console/projects/parity-transfer-amber",
+        "console/projects/parity-transfer-blue",
+        "console/projects/parity-transfer-red",
+        "parity-transfer-amber",
+        "parity-transfer-blue",
+        "parity-transfer-red"
+      ],
+      "reads": [
+        "console/auth",
+        "parity-transfer-red/#project"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "notifications.json",
+        "site-preview.json"
+      ]
+    },
+    "passkeys.json": {
+      "writes": [
+        "parity-passkeys-a",
+        "parity-passkeys-a/auth",
+        "parity-passkeys-b/auth",
+        "parity-passkeys-off/auth"
+      ],
+      "reads": [],
+      "conflicts": []
+    },
+    "presences.json": {
+      "writes": [
+        "parity-presence-a"
+      ],
+      "reads": [
+        "parity-presence-b"
+      ],
+      "conflicts": []
+    },
+    "project-controls.json": {
+      "writes": [
+        "console/projects/parity-controls-a",
+        "parity-controls-a",
+        "parity-controls-a/auth"
+      ],
+      "reads": [
+        "parity-controls-b"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "notifications.json"
+      ]
+    },
+    "project-keys.json": {
+      "writes": [
+        "console/projects/parity-keys-a",
+        "parity-keys-a"
+      ],
+      "reads": [
+        "parity-keys-a/#project/keys",
+        "parity-keys-a/auth",
+        "parity-keys-b"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "notifications.json"
+      ]
+    },
+    "project-oauth2.json": {
+      "writes": [
+        "console/projects/parity-oauth2-a",
+        "console/projects/parity-oauth2-b",
+        "parity-oauth2-a",
+        "parity-oauth2-b"
+      ],
+      "reads": [
+        "console/auth",
+        "parity-oauth2-a/auth",
+        "parity-oauth2-b/auth"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "notifications.json",
+        "site-preview.json"
+      ]
+    },
+    "project-platforms.json": {
+      "writes": [
+        "console/projects/parity-platform-a",
+        "parity-platform-a",
+        "parity-platform-a/auth"
+      ],
+      "reads": [
+        "parity-platform-a/#project/platforms",
+        "parity-platform-b"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "notifications.json"
+      ]
+    },
+    "project-policies.json": {
+      "writes": [
+        "console/projects/parity-policy-a",
+        "console/projects/parity-policy-b",
+        "parity-policy-a",
+        "parity-policy-a/auth",
+        "parity-policy-b"
+      ],
+      "reads": [
+        "console/auth",
+        "console/projects/parity-policy-a2",
+        "parity-policy-a/#project",
+        "parity-policy-a2/#project",
+        "parity-policy-b/auth"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "notifications.json",
+        "site-preview.json"
+      ]
+    },
+    "project-variables.json": {
+      "writes": [
+        "console/projects/parity-proxy-a",
+        "parity-proxy-a",
+        "parity-proxy-b"
+      ],
+      "reads": [],
+      "conflicts": [
+        "catalog-projects.json",
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "notifications.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "proxy-compute-mutations.json": {
+      "writes": [
+        "parity-proxy-a",
+        "parity-proxy-b"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "proxy-rules.json": {
+      "writes": [
+        "parity-proxy-a",
+        "parity-proxy-b"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "record-attribute-operators.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/operator-items",
+        "parity-bulk-red/db/bulk-legacy/operator-items",
+        "parity-bulk-red/db/bulk-tables/operator-items",
+        "parity-bulk-red/db/bulk-vectors/operator-items"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/operator-items"
+      ],
+      "conflicts": [
+        "database-transaction-operators.json",
+        "database-transaction-upsert-operators.json",
+        "record-nested-operators.json"
+      ]
+    },
+    "record-bulk-upserts.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/bulk-items"
+      ],
+      "conflicts": [
+        "bulk-records.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-mutations.json",
+        "database-transaction-operations.json",
+        "database-transaction-queries.json",
+        "database-transaction-upserts.json",
+        "database-transactions.json",
+        "record-filter-mutations.json",
+        "record-upserts.json"
+      ]
+    },
+    "record-filter-mutations.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/bulk-items"
+      ],
+      "conflicts": [
+        "bulk-records.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-mutations.json",
+        "database-transaction-operations.json",
+        "database-transaction-queries.json",
+        "database-transaction-upserts.json",
+        "database-transactions.json",
+        "record-bulk-upserts.json",
+        "record-upserts.json"
+      ]
+    },
+    "record-filter-operators.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/operator-filter-items",
+        "parity-bulk-red/db/bulk-legacy/operator-filter-items",
+        "parity-bulk-red/db/bulk-tables/operator-filter-items",
+        "parity-bulk-red/db/bulk-vectors/operator-filter-items"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/operator-filter-items"
+      ],
+      "conflicts": []
+    },
+    "record-nested-operators.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/operator-items",
+        "parity-bulk-red/db/bulk-vectors/operator-items",
+        "parity-bulk-red/tx/+new@record-nested-operators.json",
+        "parity-bulk-red/tx/{{nested_create_invalid}}@record-nested-operators.json",
+        "parity-bulk-red/tx/{{nested_create}}@record-nested-operators.json",
+        "parity-bulk-red/tx/{{nested_operations}}@record-nested-operators.json",
+        "parity-bulk-red/tx/{{nested_update}}@record-nested-operators.json",
+        "parity-bulk-red/tx/{{nested_upsert}}@record-nested-operators.json"
+      ],
+      "reads": [],
+      "conflicts": [
+        "database-transactions.json",
+        "record-attribute-operators.json"
+      ]
+    },
+    "record-numeric-changes.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/numeric-items",
+        "parity-bulk-red/db/bulk-legacy/numeric-items",
+        "parity-bulk-red/db/bulk-tables/numeric-items",
+        "parity-bulk-red/tx/+new@record-numeric-changes.json",
+        "parity-bulk-red/tx/{{documents_numbers_rejected}}@record-numeric-changes.json",
+        "parity-bulk-red/tx/{{documents_numbers}}@record-numeric-changes.json",
+        "parity-bulk-red/tx/{{legacy_numbers_rejected}}@record-numeric-changes.json",
+        "parity-bulk-red/tx/{{legacy_numbers}}@record-numeric-changes.json",
+        "parity-bulk-red/tx/{{numeric_legacy_missing}}@record-numeric-changes.json",
+        "parity-bulk-red/tx/{{tables_numbers_rejected}}@record-numeric-changes.json",
+        "parity-bulk-red/tx/{{tables_numbers}}@record-numeric-changes.json"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/numeric-items"
+      ],
+      "conflicts": [
+        "database-transaction-dependent-numeric.json",
+        "database-transactions.json"
+      ]
+    },
+    "record-upserts.json": {
+      "writes": [
+        "parity-bulk-red/db/bulk-documents/bulk-items",
+        "parity-bulk-red/db/bulk-legacy/bulk-items",
+        "parity-bulk-red/db/bulk-tables/bulk-items",
+        "parity-bulk-red/db/bulk-vectors/bulk-items"
+      ],
+      "reads": [
+        "parity-bulk-blue/db/bulk-documents/bulk-items",
+        "parity-bulk-red/auth"
+      ],
+      "conflicts": [
+        "bulk-records.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-mutations.json",
+        "database-transaction-operations.json",
+        "database-transaction-queries.json",
+        "database-transaction-upserts.json",
+        "database-transactions.json",
+        "record-bulk-upserts.json",
+        "record-filter-mutations.json"
+      ]
+    },
+    "reviews-reports.json": {
+      "writes": [
+        "parity-reviews-a"
+      ],
+      "reads": [
+        "parity-reviews-b"
+      ],
+      "conflicts": []
+    },
+    "runtime-keys.json": {
+      "writes": [
+        "parity-proxy-a"
+      ],
+      "reads": [
+        "parity-proxy-a/auth",
+        "parity-proxy-b/auth"
+      ],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "runtimes.json": {
+      "writes": [],
+      "reads": [
+        "parity-proxy-a",
+        "parity-proxy-b"
+      ],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "session-jwt.json": {
+      "writes": [
+        "parity-jwt-a/auth"
+      ],
+      "reads": [
+        "parity-jwt-b/auth"
+      ],
+      "conflicts": []
+    },
+    "session-provider.json": {
+      "writes": [],
+      "reads": [
+        "parity-session-provider-a/auth",
+        "parity-session-provider-b/auth"
+      ],
+      "conflicts": []
+    },
+    "session-refresh.json": {
+      "writes": [
+        "parity-oauth-refresh-a/auth",
+        "parity-oauth-refresh-b/auth"
+      ],
+      "reads": [],
+      "conflicts": [
+        "oauth2-callback.json",
+        "oauth2-return.json",
+        "oauth2-start.json"
+      ]
+    },
+    "site-logs.json": {
+      "writes": [
+        "parity-proxy-a"
+      ],
+      "reads": [
+        "parity-proxy-b"
+      ],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-preview.json",
+        "site-static.json",
+        "worker-runtime.json"
+      ]
+    },
+    "site-preview.json": {
+      "writes": [
+        "console/auth",
+        "parity-proxy-a",
+        "parity-proxy-b"
+      ],
+      "reads": [
+        "parity-proxy-a/auth",
+        "parity-proxy-b/auth"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "console-bootstrap.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "http-origins.json",
+        "notifications.json",
+        "oidc-mock.json",
+        "organization-keys.json",
+        "organization-transfers.json",
+        "project-oauth2.json",
+        "project-policies.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-static.json",
+        "users-impersonation.json",
+        "worker-runtime.json"
+      ]
+    },
+    "site-static.json": {
+      "writes": [
+        "parity-proxy-a",
+        "parity-proxy-b"
+      ],
+      "reads": [],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "worker-runtime.json"
+      ]
+    },
+    "storage-acl.json": {
+      "writes": [
+        "parity-storage-a",
+        "parity-storage-b"
+      ],
+      "reads": [
+        "parity-storage-a/auth",
+        "parity-storage-b/auth"
+      ],
+      "conflicts": []
+    },
+    "storage-file-tokens.json": {
+      "writes": [
+        "parity-tokens-a"
+      ],
+      "reads": [
+        "parity-tokens-b"
+      ],
+      "conflicts": []
+    },
+    "storage-upload-policy.json": {
+      "writes": [
+        "storage-policy"
+      ],
+      "reads": [],
+      "conflicts": []
+    },
+    "teams.json": {
+      "writes": [
+        "parity-teams-a/auth",
+        "parity-teams-b/auth"
+      ],
+      "reads": [
+        "parity-teams-a"
+      ],
+      "conflicts": []
+    },
+    "typed-records.json": {
+      "writes": [
+        "parity-catalog-red/db/typed-shared-doc/typed-doc-items",
+        "parity-catalog-red/db/typed-shared-vector/typed-vector-items"
+      ],
+      "reads": [
+        "parity-catalog-blue/db/typed-shared-doc/typed-doc-items"
+      ],
+      "conflicts": [
+        "catalog-projects.json",
+        "collection-families.json",
+        "database-families.json"
+      ]
+    },
+    "usage.json": {
+      "writes": [],
+      "reads": [
+        "parity-usage-a",
+        "parity-usage-b"
+      ],
+      "conflicts": []
+    },
+    "users-impersonation.json": {
+      "writes": [
+        "parity-imp-a/auth"
+      ],
+      "reads": [
+        "console/auth"
+      ],
+      "conflicts": [
+        "notifications.json",
+        "site-preview.json"
+      ]
+    },
+    "users.json": {
+      "writes": [
+        "parity-users-a/auth",
+        "parity-users-b/auth"
+      ],
+      "reads": [],
+      "conflicts": []
+    },
+    "vcs-installations.json": {
+      "writes": [
+        "parity-vcs-a"
+      ],
+      "reads": [
+        "parity-vcs-b"
+      ],
+      "conflicts": []
+    },
+    "videos.json": {
+      "writes": [
+        "parity-videos-a"
+      ],
+      "reads": [
+        "parity-videos-b"
+      ],
+      "conflicts": []
+    },
+    "worker-runtime.json": {
+      "writes": [
+        "parity-proxy-a",
+        "parity-proxy-b"
+      ],
+      "reads": [
+        "parity-proxy-a/auth"
+      ],
+      "conflicts": [
+        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
+        "compute-variables.json",
+        "function-async.json",
+        "function-executions.json",
+        "function-recurring.json",
+        "function-sync.json",
+        "project-variables.json",
+        "proxy-compute-mutations.json",
+        "proxy-rules.json",
+        "runtime-keys.json",
+        "runtimes.json",
+        "site-logs.json",
+        "site-preview.json",
+        "site-static.json"
+      ]
+    }
+  }
+}
