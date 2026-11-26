@@ -637,7 +637,7 @@ Reference reset modes:
 | Mode | Per later group | Proof of freshness |
 |---|---|---|
 | `reseed` (default) | `docker compose down -v --remove-orphans`, `up -d`, health, the reference seed command with the same plan | the stack and every volume are recreated |
-| `snapshot` | stop, remove containers and their anonymous volumes, restore every compose volume from a snapshot taken right after the first seed, health | each restored volume is fingerprinted (paths, types, modes, owners, symlink targets, SHA-256 of every file) and must equal the snapshot's fingerprint, otherwise the run stops blocked |
+| `snapshot` | stop (10 s grace; the volumes are overwritten), remove containers and their anonymous volumes, restore every compose volume from a snapshot taken right after the first seed (after a 60 s clean stop), health | each restored volume is fingerprinted (paths, types, modes, owners, symlink targets, SHA-256 of every file) and must equal the snapshot's fingerprint, otherwise the run stops blocked |
 
 The snapshot covers every volume `docker compose config` declares, including
 the pinned `appwrite-builds`; a declared volume that did not exist at snapshot
@@ -660,6 +660,44 @@ reference, candidate and comparison durations). `partitions.json` is the copy of
 the partition file used; `partitions/<id>/` holds that group's reference,
 candidate, health and seed logs; in `snapshot` mode `reference-snapshot.txt` and
 `partitions/<id>/reference-restore.log` hold the fingerprints.
+
+**Measured isolation, 2026-11-26.** Reference
+`f5ceb0b92ad128b13f81110b85f63d044d426654`, candidate bundle SHA-256
+`950ea7ee…cc76` (served with `--skip-candidate-build`), the 105-entry plan of
+§11 with the sequence-advancing seeder, and five manifests that share
+fixtures: `database-many-to-many`, `database-many-to-one`,
+`database-transaction-dependent-numeric`, `record-numeric-changes` and
+`record-filter-mutations` (groups `p01`, `p02`, `p02`, `p03`, `p11`).
+
+| Run | Passed | Failed | `database-many-to-one` | `record-numeric-changes` |
+|---|---:|---:|---:|---:|
+| one shared state (no `--partitions`) | 54 | 91 | 0 / 9 | 25 / 70 |
+| `--partitions`, `--reference-reset snapshot` | 71 | 74 | 3 / 9 | 39 / 70 |
+| `--partitions`, `--reference-reset reseed` | 71 | 74 | 3 / 9 | 39 / 70 |
+
+In the shared state `database-many-to-one` read the links that
+`database-many-to-many` left in `relation-tables` (three scenarios fail at
+`/parents`), and `record-numeric-changes` started from the counters
+`database-transaction-dependent-numeric` had already moved: 14 scenarios
+changed, three of them into a reference/candidate status split (`200`/`400`)
+that no fresh state produces. Partitioned, every scenario of the five
+manifests has the same state, statuses and difference list in `snapshot` and
+`reseed` mode, every restore matched all 16 volume fingerprints, and teardown
+left no project or snapshot volume. The remaining failures are reference
+versus candidate differences on a fresh state (for example
+`many_to_many_create` 202/202 with a different `/default`). Evidence:
+`/tmp/opencode/part-snapshot`, `/tmp/opencode/part-single`,
+`/tmp/opencode/part-reseed`, outside the repository.
+
+Cost per group in that run: candidate copy and boot 2–4 s; reference reset
+about 105 s in `snapshot` mode (with the earlier 60 s stop grace) against
+about 230 s in `reseed` mode, of which about 190 s is the reference seed
+command. The first group also pays the reference boot and seed (about 2 min)
+and, in `snapshot` mode, the copy of about 1.9 GB of volumes (mostly
+PostgreSQL); the candidate is migrated and seeded once (about 2.5 min). For
+the full 15-group run the estimate is about 45 min in `snapshot` mode and about
+75 min in `reseed` mode, including the roughly 15 min of comparisons that the
+single-state run of §11 took.
 
 ## 8. Teardown
 

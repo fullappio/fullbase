@@ -1845,8 +1845,12 @@ volume_digest() {
 }
 
 stop_reference_keep_volumes() {
-  # Remove containers and their anonymous volumes; named volumes stay.
-  compose_cmd stop --timeout 60 >>"$LOG_DIR/reference.log" 2>&1 \
+  # Remove containers and their anonymous volumes; named volumes stay. The
+  # snapshot needs a clean shutdown (60 s); before a restore the volumes are
+  # overwritten anyway, so a short grace period is enough.
+  local grace="$1"
+  printf '%s stop: compose stop --timeout %s, rm -v, down\n' "$(now_iso)" "$grace" >>"$LOG_DIR/reference.log"
+  compose_cmd stop --timeout "$grace" >>"$LOG_DIR/reference.log" 2>&1 \
     && compose_cmd rm --force -v >>"$LOG_DIR/reference.log" 2>&1 \
     && compose_cmd down --remove-orphans >>"$LOG_DIR/reference.log" 2>&1
 }
@@ -1864,7 +1868,7 @@ snapshot_reference() {
   note "snapshot: stop the seeded reference and copy its volumes"
   REFERENCE_HELPER_IMAGE=$(compose_cmd config --format json 2>/dev/null | jq -r '.services.appwrite.image // empty')
   [ -n "$REFERENCE_HELPER_IMAGE" ] || partition_abort "cannot resolve the appwrite image for the volume helper"
-  stop_reference_keep_volumes || partition_abort "cannot stop the reference before the snapshot; see $(log_path reference.log)"
+  stop_reference_keep_volumes 60 || partition_abort "cannot stop the reference before the snapshot; see $(log_path reference.log)"
   mapfile -t volumes < <(reference_volumes)
   [ "${#volumes[@]}" -gt 0 ] || partition_abort "compose declares no volume to snapshot"
   remove_snapshot_volumes
@@ -1895,7 +1899,8 @@ restore_reference() {
   local volume
   ABORT_STAGE="restore-reference"
   note "reset: restore the reference volumes from the snapshot"
-  stop_reference_keep_volumes || partition_abort "cannot stop the reference; see $(log_path reference.log)"
+  stop_reference_keep_volumes 10 || partition_abort "cannot stop the reference; see $(log_path reference.log)"
+  printf '%s restore: copy %s volume(s) back from the snapshot\n' "$(now_iso)" "${#SNAPSHOT_VOLUMES[@]}" >>"$LOG_DIR/reference.log"
   if [ "$(reference_volumes)" != "$(awk '{ print $1 }' "$OUT_DIR_ABS/reference-snapshot.txt" | sort -u)" ]; then
     partition_abort "the reference declares other volumes than the snapshot holds"
   fi
@@ -1916,6 +1921,7 @@ restore_reference() {
 # modes, owners and file contents. A mismatch stops the run fail-closed.
 verify_reference_volumes() {
   local volume digest log="$LOG_DIR/reference-restore.log"
+  printf '%s verify: fingerprint %s volume(s)\n' "$(now_iso)" "${#SNAPSHOT_VOLUMES[@]}" >>"$log"
   for volume in "${SNAPSHOT_VOLUMES[@]}"; do
     digest=$(volume_digest "$volume") || partition_abort "cannot fingerprint volume $volume"
     if [ "$digest" != "${SNAPSHOT_DIGESTS[$volume]}" ]; then
@@ -2371,7 +2377,7 @@ print_partition_plan() {
         printf '#   reference: boot again on the snapshotted volumes\n'
       fi
     elif [ "$REFERENCE_RESET" = "snapshot" ]; then
-      printf '%s --project-name %s stop --timeout 60 && ... rm --force -v && ... down --remove-orphans\n' "$COMPOSE_DISPLAY" "$COMPOSE_PROJECT"
+      printf '%s --project-name %s stop --timeout 10 && ... rm --force -v && ... down --remove-orphans\n' "$COMPOSE_DISPLAY" "$COMPOSE_PROJECT"
       printf '# for every snapshotted volume: find /v -mindepth 1 -delete && cp -a /snapshot/. /v/, then verify its fingerprint\n'
       printf '#   reference: boot (step 3)\n'
     else
