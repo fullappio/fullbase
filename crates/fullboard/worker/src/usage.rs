@@ -779,7 +779,7 @@ async fn events_groups(db: &D1Database, project: &str, metric: &str, params: &Pa
     if bucket.is_some() {
         select.push(format!("{} AS bucket", bucket.as_ref().expect("bucket").0));
     }
-    select.extend(dims.iter().map(|(_, alias)| alias.clone()));
+    select.extend(dims.iter().map(|(expression, alias)| format!("{expression} AS {alias}")));
     select.push("SUM(value) AS value".to_owned());
     let mut group = Vec::new();
     if bucket.is_some() {
@@ -920,15 +920,13 @@ async fn gauge_groups(db: &D1Database, project: &str, metric: &str, params: &Par
         partition.push(expression.clone());
         grouping.push("bucket".to_owned());
     }
-    for (name, _) in &dims {
-        partition.push(format!("CAST(json_extract(dimensions, '$.{name}') AS TEXT)"));
-    }
+    partition.extend(dims.iter().map(|(expression, _)| expression.clone()));
     grouping.extend(dims.iter().map(|(_, alias)| alias.clone()));
     let mut select = Vec::new();
     if bucket.is_some() {
         select.push(format!("{} AS bucket", bucket.as_ref().expect("bucket").0));
     }
-    select.extend(dims.iter().map(|(_, alias)| alias.clone()));
+    select.extend(dims.iter().map(|(expression, alias)| format!("{expression} AS {alias}")));
     select.push(if params.aggregate_max { "MAX(value) AS value".to_owned() } else { "value".to_owned() });
     if !params.aggregate_max {
         select.push("time_ms".to_owned());
@@ -955,9 +953,7 @@ async fn gauge_groups(db: &D1Database, project: &str, metric: &str, params: &Par
         if bucket.is_some() {
             outer.push("bucket".to_owned());
         }
-        // `dimension_columns` returns the full `expr AS dN` list for the inner
-        // select; the outer projection must name the alias alone.
-        outer.extend((0..dims.len()).map(|index| format!("d{index}")));
+        outer.extend(dims.iter().map(|(_, alias)| alias.clone()));
         outer.push("value".to_owned());
         format!(
             "SELECT {} FROM (
@@ -986,11 +982,15 @@ fn bucket_start(ms: i64, interval: Interval) -> i64 {
     ms - ms.rem_euclid(step)
 }
 
-fn dimension_columns(dimensions: &[&'static str]) -> Vec<(&'static str, String)> {
+/// The `(expression, alias)` pair of each requested dimension. The names come
+/// from the closed `*_DIMENSIONS` lists, so the JSON path is never caller text.
+/// A select list reads `expression AS alias`; GROUP BY and an outer query name
+/// the alias alone.
+fn dimension_columns(dimensions: &[&'static str]) -> Vec<(String, String)> {
     dimensions
         .iter()
         .enumerate()
-        .map(|(index, name)| (*name, format!("CAST(json_extract(dimensions, '$.{name}') AS TEXT) AS d{index}")))
+        .map(|(index, name)| (format!("CAST(json_extract(dimensions, '$.{name}') AS TEXT)"), format!("d{index}")))
         .collect()
 }
 
