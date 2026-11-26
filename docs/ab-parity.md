@@ -612,3 +612,66 @@ Other measured gaps that are not seed gaps:
 No remote deployment was attempted. The evidence directory `/tmp/opencode/ab-final2` contains `report.json`,
 `report.md`, the plan, seed logs and one JSONL record per manifest; it stays outside the
 repository.
+
+## 11. Integrated execution — 2026-11-26 (database plan)
+
+Snapshot: candidate revision `b498437877` (seeder and comparator) with the Worker bundle
+of `da25416438` (SHA-256 `950ea7ee…cc76`, unchanged since the verified freeze), reference
+`f5ceb0b92ad128b13f81110b85f63d044d426654`, `_APP_DOCUMENTSDB=enabled`,
+`_APP_VECTORSDB=enabled`, `_APP_ENV=development`.
+
+The reference adapter now also loads `databases-sql`, `collections-sql` and `records-sql`
+(see "Reference importer"). The plan has 105 entries in dependency order: 1 `projects-sql`
+(`campaign-projects.json`, 119 projects), 14 `teams-sql`, 34 `users-sql`, 18
+`databases-sql`, 23 `collections-sql`, 15 `records-sql`.
+`database-transaction-bulk-upserts-records.jsonl` is left out: it contradicts
+`database-transaction-upserts-records.jsonl` on `bulk-tables/bulk-items` (same row with a
+different `tag` under a unique index), so the two cannot be loaded together.
+
+```sh
+set -a; . /tmp/opencode/parity.env; set +a
+sg docker -c "env _APP_IMAGE=appwrite-parity _APP_VERSION=f5ceb0b9 \
+  crates/fullboard/migration/run-ab-parity.sh \
+  --out /tmp/opencode/ab-integrated-2 \
+  --reference-dir /tmp/opencode/appwrite-reference \
+  --reference-port 18080 --candidate-port 18787 \
+  --seed-plan /tmp/opencode/final.plan"
+```
+
+**Result: 1,489 passed, 1,378 failed, 150 blocked across 124 manifests (3,017 scenarios;
+no fatal manifest).** §9 recorded 722 / 1,478 / 317 over 2,517 scenarios; the totals
+differ because the five previously fatal manifests now run to completion. This is a
+candidate-versus-reference result, not a parity claim.
+
+Six manifests pass completely: `http-origins.json` (37), `users-impersonation.json` (11),
+`oauth2-mock.json` (9), `oauth2-return.json` (5), `oauth2-callback.json` (2) and
+`oauth2-start.json` (2).
+
+How the remaining failures break down (re-derive from `report.json`):
+
+- **Unseeded state on both sides.** 428 failures return the same 404 from both endpoints.
+  They concentrate in families the reference adapter cannot load yet: OAuth2 provider apps
+  (`oauth2-provider-start.json` 49/49, `project-oauth2.json` 38/38,
+  `oauth2-pkce-start.json` 13/13), Storage (`storage-acl.json` 29/30), compute, variables,
+  sites, deployments and proxy rules.
+- **Client address.** Server-side session creation answers 201 on both sides but differs
+  at `/ip`, `/countryCode`, `/countryName`: the reference resolves the client behind Docker
+  and Traefik, the candidate reads `cf-connecting-ip`. Captures from those scenarios are
+  then missing, which blocks most of `teams.json`, `session-jwt.json` and
+  `account-devices.json`. This is an environment difference to equalise in the runner, not
+  a behaviour to normalise away.
+- **Candidate body differences** in seeded families, for example user credential fields
+  (`/hash`, `/hashOptions`, `/targets/*/providerId`), presence `/metadata/device`, upsert
+  `/count`, collection `bytesMax`/`bytesUsed` and VectorsDB collection attributes.
+- **Relationship families** (`database-relationship-cascades.json` 81/115 failing,
+  `-deletes`, `-select`, `-oneway`, transaction relationships) are still largely failing;
+  one-way many-to-many relations cannot be written through the reference hook.
+- **Policy.** `project-controls.json` 22/47 still differs on standard keys with a disabled
+  service or protocol (§9); it needs a product ruling.
+
+`passkeys.json` in this run used the comparator binary from before `5ab61d90b1`, whose
+synthetic ES256 COSE key was malformed (missing `-2` label, `-2` in place of `-3`). Its 27
+blocked scenarios must be re-read from a later run.
+
+Evidence: `/tmp/opencode/ab-integrated-2` (`report.json`, `report.md`, `seed-plan.txt`,
+seed logs, one JSONL per manifest), outside the repository.
