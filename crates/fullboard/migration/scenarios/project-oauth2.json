@@ -641,11 +641,19 @@
           "appId": "synthetic-legacy-github-a",
           "secret": "",
           "enabled": true
-        }
+        },
+        "/keys/0/$id": "parity-oauth2-a-read",
+        "/keys/0/secret": "standard_synthetic_parity_oauth2_a_read"
       },
       "normalize_json_pointers": [
         "/$updatedAt",
-        "/consoleAccessedAt"
+        "/consoleAccessedAt",
+        "/keys/0/$updatedAt",
+        "/keys/0/accessedAt",
+        "/keys/1/$updatedAt",
+        "/keys/1/accessedAt",
+        "/keys/2/$updatedAt",
+        "/keys/2/accessedAt"
       ]
     },
     {

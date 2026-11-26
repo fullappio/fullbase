@@ -102,7 +102,7 @@ impl Project {
             let platforms = platforms::documents(db, &self.id).await?;
             let webhooks = crate::webhooks::documents(db, &self.id).await?;
             let keys = keys::legacy_profiles(env, db, grant).await?;
-            let scopes: Vec<String> = serde_json::from_str(&grant.scopes()?)?;
+            let scopes = grant.caller_scopes(db).await?;
             let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
             let raw = compat::ProjectRaw {
                 id: &self.id,

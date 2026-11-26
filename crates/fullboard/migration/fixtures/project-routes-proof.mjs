@@ -625,6 +625,28 @@ try {
   }).then((body) => assert.match(body.message, /project\.oauth2\.read/));
   passed("project_oauth2_catalogue_storage_scope");
 
+  // The legacy `PATCH /v1/projects/:projectId/oauth2` answers with the `< 1.9.5`
+  // V26 project expansion. Its embedded key secrets follow the caller's scopes
+  // (`$request->getScopes()` in V26::parseKey), not the route scope: a console
+  // owner holds `keys.write` through its role, so the secret is shown.
+  const legacyKey = await request("POST", "/project/keys", {
+    ...admin(),
+    json: { keyId: "legacy-oauth2", name: "Legacy OAuth2", scopes: ["project.read"], expire: null },
+    status: 201,
+  });
+  assert.equal(typeof legacyKey.secret, "string");
+  assert.notEqual(legacyKey.secret, "");
+  const legacyOAuth = await request("PATCH", "/projects/proj-a/oauth2", {
+    cookie: "owner-a",
+    headers: { "x-appwrite-response-format": "1.9.4" },
+    json: { provider: "github", appId: "gh-legacy-client", enabled: false },
+  });
+  assert.equal(legacyOAuth.$id, "proj-a");
+  const embedded = legacyOAuth.keys.find((key) => key.$id === "legacy-oauth2");
+  assert.ok(embedded, "the legacy expansion embeds the project keys");
+  assert.equal(embedded.secret, legacyKey.secret, "a console owner sees key secrets in the legacy expansion");
+  passed("project_oauth2_legacy_update_shows_key_secrets_to_a_console_owner");
+
   // LDAP: required fields, merge/defaults, guards, aliases and the 501 test.
   await request("PATCH", "/project/ldap", {
     ...fullKey(),

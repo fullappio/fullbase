@@ -618,6 +618,24 @@ impl Grant<'_> {
         Ok(serde_json::to_string(self.names.unwrap_or_else(|| self.scope.names()))?)
     }
 
+    /// The caller's own scopes, as the reference response filters read them
+    /// from `$request->getScopes()`: a project key's scopes, or the role
+    /// scopes of `app/config/roles.php` for a console member. Every console
+    /// role a project grant accepts (`admin`, `developer`, `owner`) holds the
+    /// `$admins` set, which includes `keys.write`, the one name the project
+    /// model reads. An organization key keeps its secrets hidden here, like
+    /// the project directory does.
+    async fn caller_scopes(&self, db: &D1Database) -> Result<Vec<String>> {
+        let proof: Value = serde_json::from_str(self.proof)?;
+        if let Some(digest) = proof["key"].as_str() {
+            return Ok(access::key_scopes(db, self.project, digest).await?.unwrap_or_default());
+        }
+        if self.trusted || self.actor.is_empty() || proof["user"].as_str() != Some(self.actor) {
+            return Ok(Vec::new());
+        }
+        Ok(vec!["keys.write".to_owned()])
+    }
+
     async fn read(&self, db: &D1Database) -> Result<Option<Project>> {
         if self.trusted {
             return db
