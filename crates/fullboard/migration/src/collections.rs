@@ -100,6 +100,14 @@ const INDEX_FIELDS: &[&str] = &[
     "type",
 ];
 
+/// Emits the catalog row and the schema rows of every collection in the file.
+///
+/// Schema rows are merged, not reconciled: a key absent from this file is kept. The reference
+/// applies a later definition of an existing collection the same way (the API only adds
+/// attributes and indexes through separate calls, and `seed-reference.php` adds the missing
+/// ones), and a real export carries one definition per collection, so a single import is
+/// unchanged. A key already stored keeps its position and takes this file's definition; a new
+/// key is appended after the stored ones.
 pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut rows = BTreeMap::new();
     for (index, line) in input.lines().enumerate() {
@@ -142,22 +150,18 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             "INSERT INTO platform_collection_catalog (project_id, database_id, id, response, source_sequence) VALUES ({project}, {database}, {id}, {response}, {sequence}) ON CONFLICT(project_id, database_id, id) DO UPDATE SET response = excluded.response, source_sequence = excluded.source_sequence, mutation_token = NULL;"
         )?;
         for (kind, entries) in [("attribute", row.attributes), ("index", row.indexes)] {
-            for (position, entry) in entries.iter().enumerate() {
+            for entry in &entries {
                 let key = literal(&entry.key);
                 let definition = literal(&entry.definition);
                 let detail = entry.detail.as_deref().map_or_else(|| "NULL".to_owned(), literal);
                 let validation = entry.validation.as_deref().map_or_else(|| "NULL".to_owned(), literal);
+                // A new key goes after the keys already stored, in this file's order; an
+                // existing key keeps its position. On a fresh collection that is 0, 1, 2…
                 writeln!(
                     output,
-                    "INSERT INTO platform_collection_schema (project_id, database_id, collection_id, kind, key, position, definition, detail, validation) VALUES ({project}, {database}, {id}, '{kind}', {key}, {position}, {definition}, {detail}, {validation}) ON CONFLICT(project_id, database_id, collection_id, kind, key) DO UPDATE SET position = excluded.position, definition = excluded.definition, detail = excluded.detail, validation = excluded.validation, mutation_token = NULL;"
+                    "INSERT INTO platform_collection_schema (project_id, database_id, collection_id, kind, key, position, definition, detail, validation) VALUES ({project}, {database}, {id}, '{kind}', {key}, (SELECT coalesce(max(position) + 1, 0) FROM platform_collection_schema WHERE project_id = {project} AND database_id = {database} AND collection_id = {id} AND kind = '{kind}'), {definition}, {detail}, {validation}) ON CONFLICT(project_id, database_id, collection_id, kind, key) DO UPDATE SET definition = excluded.definition, detail = excluded.detail, validation = excluded.validation, mutation_token = NULL;"
                 )?;
             }
-            let keys = entries.iter().map(|entry| &entry.key).collect::<Vec<_>>();
-            let keys = literal(&serde_json::to_string(&keys)?);
-            writeln!(
-                output,
-                "DELETE FROM platform_collection_schema WHERE project_id = {project} AND database_id = {database} AND collection_id = {id} AND kind = '{kind}' AND key NOT IN (SELECT value FROM json_each({keys}));"
-            )?;
         }
     }
     output.flush()?;
@@ -212,4 +216,39 @@ fn schema_key(item: &Map<String, Value>) -> Result<&str> {
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && !id.contains('\0')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sql(input: &str) -> String {
+        let mut output = Vec::new();
+        write_sql(input.as_bytes(), &mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    }
+
+    const COLLECTION: &str = r#"{"projectId":"p","collection":{"$id":"c","$createdAt":"2026-01-01T00:00:00.000+00:00","$updatedAt":"2026-01-01T00:00:00.000+00:00","$permissions":[],"databaseId":"d","name":"C","description":"","enabled":true,"documentSecurity":false,"bytesMax":0,"bytesUsed":0,"attributes":[{"key":"tag","type":"string","size":8},{"key":"count","type":"integer"}],"indexes":[{"$id":"i","key":"i","type":"key","attributes":["tag"]}]}}"#;
+
+    #[test]
+    fn a_redefinition_merges_into_the_stored_schema() {
+        let sql = sql(COLLECTION);
+        // Nothing the file omits is deleted, so a second fixture for the same collection only
+        // adds or updates keys.
+        assert!(!sql.contains("DELETE"), "{sql}");
+        assert_eq!(sql.matches("INSERT INTO platform_collection_schema").count(), 3, "{sql}");
+        // An existing key keeps its position; a new one is appended after the stored keys.
+        assert!(sql.contains("(SELECT coalesce(max(position) + 1, 0) FROM platform_collection_schema WHERE project_id = 'p' AND database_id = 'd' AND collection_id = 'c' AND kind = 'attribute')"), "{sql}");
+        assert!(sql.contains("kind = 'index'"), "{sql}");
+        assert!(sql.contains("DO UPDATE SET definition = excluded.definition, detail = excluded.detail, validation = excluded.validation, mutation_token = NULL;"), "{sql}");
+        assert!(!sql.contains("position = excluded.position"), "{sql}");
+    }
+
+    #[test]
+    fn keys_are_emitted_in_file_order() {
+        let sql = sql(COLLECTION);
+        let tag = sql.find("'attribute', 'tag'").unwrap();
+        let count = sql.find("'attribute', 'count'").unwrap();
+        assert!(tag < count, "{sql}");
+    }
 }
