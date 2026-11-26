@@ -1364,6 +1364,23 @@
       ]
     },
     {
+      "name": "users-sessions-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 4,
+      "manifests": [
+        "users.json",
+        "teams.json",
+        "session-jwt.json"
+      ]
+    },
+    {
       "name": "users-alerts-unsubscribed-proof.mjs",
       "mode": "auto",
       "prerequisites": {

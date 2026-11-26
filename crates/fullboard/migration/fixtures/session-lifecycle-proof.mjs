@@ -425,11 +425,16 @@ try {
     key,
     status: 201,
   });
-  const createdSecret = created.body.secret;
-  assert.ok(createdSecret, "server session creation reveals the credential");
+  // Reference: Users/Http/Users/Sessions/Create.php returns `Store::encode()` of
+  // `{id: userId, secret}`, the credential a client presents as the session.
+  const createdCredential = created.body.secret;
+  assert.ok(createdCredential, "server session creation reveals the credential");
+  const createdDecoded = JSON.parse(Buffer.from(createdCredential, "base64").toString("utf8"));
+  assert.deepEqual(Object.keys(createdDecoded), ["id", "secret"], "the credential is the encoded session store");
+  assert.equal(createdDecoded.id, "flow-user", "the store carries the user ID");
+  assert.match(createdDecoded.secret, /^[0-9a-f]{256}$/, "the store carries the raw session secret");
   assert.equal(created.body.provider, "server");
   assert.equal(created.body.userId, "flow-user");
-  const createdCredential = Buffer.from(JSON.stringify({ id: "flow-user", secret: createdSecret })).toString("base64");
   await request("GET", "/account", { headers: { "x-appwrite-session": createdCredential } });
   await request("GET", "/account", { cookie: cookie(project, createdCredential) });
   await request("GET", "/account", { cookie: cookie(project, createdCredential, true) });
@@ -734,13 +739,13 @@ try {
   await addSession(foreign, "flow-user", { id: "flow-foreign-session", secret: "flow-foreign-secret" });
   const foreignSession = await addSession(foreign, "foreign-user", { id: "foreign-session", secret: "foreign-secret" });
   await request("GET", "/account", { projectId: foreign, cookie: cookie(foreign, foreignSession.credential) });
-  await request("GET", "/account", { projectId: foreign, headers: { "x-appwrite-session": createdSecret }, status: 401 });
+  await request("GET", "/account", { projectId: foreign, headers: { "x-appwrite-session": createdCredential }, status: 401 });
   await request("GET", "/account", { projectId: foreign, jwt: uniqueJwt, status: 401 });
   // The cookie name is project-specific, so project A's cookie is not even read
   // for project B; both the legacy and primary forms stay guests.
   await request("GET", "/account", {
     projectId: foreign,
-    cookie: `a_session_${project}=${encodeURIComponent(createdSecret)}; a_session_${project}_legacy=${encodeURIComponent(createdSecret)}`,
+    cookie: `a_session_${project}=${encodeURIComponent(createdCredential)}; a_session_${project}_legacy=${encodeURIComponent(createdCredential)}`,
     status: 401,
   });
   passed("cross_project_credentials_and_jwts_are_refused");
@@ -748,7 +753,7 @@ try {
   // ------------------------------------------------------- bulk invalidation
   await addUser(project, "bulk-user", "bulk@proof.test");
   const bulk = await request("POST", "/users/bulk-user/sessions", { key, status: 201 });
-  const bulkCredential = Buffer.from(JSON.stringify({ id: "bulk-user", secret: bulk.body.secret })).toString("base64");
+  const bulkCredential = bulk.body.secret;
   await request("GET", "/account", { cookie: cookie(project, bulkCredential) });
   const revoke = await request("DELETE", "/project/sessions", { key, status: 204 });
   assert.equal(revoke.body, null);
@@ -772,9 +777,7 @@ try {
   // the same millisecond is refused by the reference (`createdAt <= invalidated`).
   await new Promise((resolve) => setTimeout(resolve, 10));
   const afterBulk = await request("POST", "/users/bulk-user/sessions", { key, status: 201 });
-  const afterBulkCredential = Buffer.from(
-    JSON.stringify({ id: "bulk-user", secret: afterBulk.body.secret }),
-  ).toString("base64");
+  const afterBulkCredential = afterBulk.body.secret;
   await request("GET", "/account", { cookie: cookie(project, afterBulkCredential) });
   passed("bulk_invalidation_refuses_old_sessions_and_accepts_new_ones");
 

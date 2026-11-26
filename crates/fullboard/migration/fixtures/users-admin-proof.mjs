@@ -59,6 +59,16 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const query = (value) => "queries%5B%5D=" + encodeURIComponent(JSON.stringify(value));
 const iso = (ms) => new Date(ms).toISOString();
 
+// Reference: Users/Http/Users/Sessions/Create.php returns `Store::encode()` of
+// `{id: userId, secret}`, which the client presents unchanged as its session.
+function serverCredential(session, userId) {
+  const store = JSON.parse(Buffer.from(session.secret, "base64").toString("utf8"));
+  assert.deepEqual(Object.keys(store), ["id", "secret"], "server session secret is the encoded store");
+  assert.equal(store.id, userId, "server session store carries the user ID");
+  assert.match(store.secret, /^[0-9a-f]{256}$/, "server session store carries the raw secret");
+  return session.secret;
+}
+
 function sqliteFile(root) {
   const found = [];
   const visit = (directory) => {
@@ -456,7 +466,7 @@ try {
   assert.equal(await count("platform_sessions", "proof-password"), 0);
   assert.equal(await count("platform_mfa_challenges", "proof-password"), 0);
   response = await request(project, undefined, "/v1/account", {
-    headers: { "x-appwrite-session": passwordSession.body.secret },
+    headers: { "x-appwrite-session": serverCredential(passwordSession.body, "proof-password") },
   });
   assert.equal(response.status, 401);
   assert.equal((await login(project, "proof-password@example.com", "Synthetic-pass-1234")).status, 401);
@@ -729,9 +739,7 @@ try {
   assert.equal(response.status, 201);
   const blockedSession = await request(project, writeKey, "/v1/users/proof-blocked/sessions", { method: "POST" });
   assert.equal(blockedSession.status, 201);
-  const blockedCredential = Buffer.from(
-    JSON.stringify({ id: "proof-blocked", secret: blockedSession.body.secret }),
-  ).toString("base64");
+  const blockedCredential = serverCredential(blockedSession.body, "proof-blocked");
   response = await request(project, writeKey, "/v1/users/proof-blocked/status", {
     method: "PATCH",
     body: { status: false },
@@ -780,9 +788,7 @@ try {
   assert.equal(response.status, 200);
   const actorSession = await request(project, writeKey, "/v1/users/proof-actor/sessions", { method: "POST" });
   assert.equal(actorSession.status, 201);
-  const actorCredential = Buffer.from(
-    JSON.stringify({ id: "proof-actor", secret: actorSession.body.secret }),
-  ).toString("base64");
+  const actorCredential = serverCredential(actorSession.body, "proof-actor");
   const actorHeaders = { "x-appwrite-session": actorCredential };
 
   response = await request(project, undefined, "/v1/users", { headers: actorHeaders });
@@ -816,7 +822,7 @@ try {
   });
   const targetSession = await request(project, writeKey, "/v1/users/proof-target/sessions", { method: "POST" });
   response = await request(project, undefined, "/v1/users", {
-    headers: { "x-appwrite-session": targetSession.body.secret },
+    headers: { "x-appwrite-session": serverCredential(targetSession.body, "proof-target") },
   });
   assert.equal(response.status, 401);
   assert.equal(response.body.type, "general_unauthorized_scope");
@@ -973,9 +979,7 @@ try {
   sensitive(response, "mfa update");
   const mfaSession = await request(project, writeKey, "/v1/users/proof-mfa/sessions", { method: "POST" });
   assert.equal(mfaSession.status, 201);
-  const mfaCredential = Buffer.from(
-    JSON.stringify({ id: "proof-mfa", secret: mfaSession.body.secret }),
-  ).toString("base64");
+  const mfaCredential = serverCredential(mfaSession.body, "proof-mfa");
   response = await request(project, undefined, "/v1/account", {
     headers: { "x-appwrite-session": mfaCredential },
   });

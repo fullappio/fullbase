@@ -525,9 +525,16 @@ try {
     .prepare("SELECT secret_digest,response FROM platform_sessions WHERE project_id=? AND user_id=? AND id=?")
     .bind(projectA, userId, issued.body.$id)
     .first();
-  assert.equal(issuedRow.secret_digest, sha256(issued.body.secret), "the issued credential is digested at rest");
+  // Reference: Users/Http/Users/Sessions/Create.php returns `Store::encode()` of
+  // `{id: userId, secret}`; only the hash of the inner secret is stored.
+  const issuedStore = JSON.parse(Buffer.from(issued.body.secret, "base64").toString("utf8"));
+  assert.deepEqual(Object.keys(issuedStore), ["id", "secret"], "the credential is the encoded session store");
+  assert.equal(issuedStore.id, userId, "the store carries the user ID");
+  assert.equal(issuedRow.secret_digest, sha256(issuedStore.secret), "the issued credential is digested at rest");
+  assert.ok(!issuedRow.response.includes(issuedStore.secret), "the stored response does not carry the secret");
   assert.ok(!issuedRow.response.includes(issued.body.secret), "the stored response does not carry the credential");
-  const issuedCookie = cookie(projectA, userId, issued.body.secret);
+  assert.equal(credential(projectA, userId, issuedStore.secret), issued.body.secret);
+  const issuedCookie = cookie(projectA, userId, issuedStore.secret);
   const issuedRenewal = await request("PATCH", `/account/sessions/${issued.body.$id}`, { sessionCookie: issuedCookie });
   assert.equal(issuedRenewal.status, 200);
   await db

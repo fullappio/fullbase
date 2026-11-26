@@ -155,8 +155,11 @@ async fn create(request: &Request, env: &Env, db: &D1Database, grant: &Grant<'_>
     if result[0].results::<Value>()?.is_empty() {
         return Denial::Unauthorized.response();
     }
+    // The reference returns `Store::encode()` of `{id: userId, secret}`
+    // (Users/Http/Users/Sessions/Create.php), the same credential a client
+    // presents as `a_session_<project>` or `X-Appwrite-Session`.
     let mut model = model;
-    model["secret"] = json!(secret);
+    model["secret"] = json!(session::encode(grant.user, secret)?);
     sessions::private_json(&model, 201)
 }
 

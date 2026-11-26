@@ -957,7 +957,12 @@ try {
     json: {},
     status: 201,
   });
-  const secondCookie = cookie("mfa-user", secondSession.body.secret);
+  // Reference: Users/Http/Users/Sessions/Create.php returns `Store::encode()` of
+  // `{id: userId, secret}`; the client presents it unchanged as the cookie.
+  const secondStore = JSON.parse(Buffer.from(secondSession.body.secret, "base64").toString("utf8"));
+  assert.deepEqual(secondStore, { id: "mfa-user", secret: secondStore.secret });
+  assert.match(secondStore.secret, /^[0-9a-f]{256}$/);
+  const secondCookie = `a_session_${project}=${encodeURIComponent(secondSession.body.secret)}`;
   await request("GET", "/account", { cookie: secondCookie, status: 401 });
   await waitForStep(enrollmentStep);
   const totpChallenge = await request("POST", "/account/mfa/challenges", {
