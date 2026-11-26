@@ -448,3 +448,29 @@ A skipped scenario, a substituted local collaborator, a manifest without a
 record, or a failed manifest forbids a full parity claim. Record the report,
 `seed-plan.txt` and the candidate and reference commits with the release
 evidence.
+## 8. First execution — 2026-11-26 (empty state)
+
+The runner was executed for the first time on this machine. Docker 29.1.3, Compose 2.40.3,
+PHP 8.5.13 and Composer 2.7.1 were installed; the reference image was built from the frozen
+checkout (`appwrite-parity:f5ceb0b9`) and the `separate` stack booted with PostgreSQL, Redis,
+Traefik and the task/worker containers.
+
+Two runner defects surfaced and are fixed:
+
+- the managed flow never set `CANDIDATE_URL` (only `--candidate-url` did), so the candidate
+  health poll requested `"/v1/health/version"` with no host and timed out;
+- both sides gate `/v1/health/db` with `health.read`, so a guest call answers **401** once the
+  project row and the auth gate are served; the readiness poll now accepts 401 alongside 200.
+
+Result of the one-manifest run (`account-lifecycle.json`, `--skip-seed`, 30 scenarios):
+
+**0 passed, 28 failed, 2 blocked.** The failures are not reference-vs-candidate differences:
+the reference and the candidate returned the **same 404** on every failed request (the
+manifest expects seeded users/sessions). The two sides agree with each other; the manifest
+expectations need the seed plan.
+
+The remaining adapter is the reference-side seeder: the shared plan creates projects and keys
+whose secrets are stored through Appwrite's `encrypt` filter, so SQL insertion alone cannot
+reproduce them. The seeder must run inside the reference container and create the
+`projects`/`keys` documents through the platform database factory. Until it exists, a seeded
+A/B campaign cannot run; `--skip-seed` is a reachability and empty-state smoke only.
