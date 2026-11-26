@@ -5,7 +5,7 @@
 //
 //   create, read, list and delete of a transaction, the staged create / update / upsert /
 //   delete / increment journal across two collections, operation ordering at commit, commit
-//   through the body and through the query string, the idempotent repeat of commit and
+//   through the body (a query-string commit is refused), the idempotent repeat of commit and
 //   rollback, rollback discarding the journal, expiry answering 410 and the scheduled sweep
 //   removing the expired transaction with everything it staged, a permission failure at
 //   commit applying nothing, a manyToMany edge that names a record a later operation creates,
@@ -386,8 +386,16 @@ try {
   // ------------------------------------------------------------------ commit applies in order
 
   const eventsBefore = await count(db, "SELECT coalesce(max(id),0) AS n FROM platform_outbox WHERE project_id=?", project);
-  // The commit travels in the query string: Utopia resolves a param from the body and then the query.
-  const committed = await request("/v1/databases/transactions/" + mixed + "?commit=true", { method: "PATCH" });
+  // A PATCH param comes from the body only: the frozen `packages/http/src/Adapter/Swoole/Request.php`
+  // (`generateInput`, lines 309-315) returns the payload for POST/PUT/PATCH/DELETE and never the query.
+  // `?commit=true` alone therefore leaves both flags false and Transactions/Update.php refuses it.
+  const queryCommit = await request("/v1/databases/transactions/" + mixed + "?commit=true", { method: "PATCH" });
+  assert.equal(queryCommit.status, 400, "a query-string commit is not a commit");
+  assert.equal(queryCommit.body.type, "general_bad_request");
+  assert.equal(queryCommit.body.message, "Either commit or rollback must be true");
+  const stillPending = await request("/v1/databases/transactions/" + mixed);
+  assert.equal(stillPending.body.status, "pending", "the refused query-string commit applied nothing");
+  const committed = await request("/v1/databases/transactions/" + mixed, { method: "PATCH", body: { commit: true } });
   assert.equal(committed.status, 200);
   assert.equal(committed.body.status, "committed");
   assert.equal(committed.body.operations, 6);

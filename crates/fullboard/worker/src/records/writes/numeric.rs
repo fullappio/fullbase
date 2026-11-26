@@ -30,12 +30,9 @@ impl Target<'_> {
                 Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
             }
         };
-        let url = request.url()?;
-        let parameter = |name: &str| {
-            body.get(name).cloned().or_else(|| {
-                url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| Value::String(value.into_owned()))
-            })
-        };
+        // Utopia reads a PATCH param from the body only (`packages/http` Swoole
+        // `Request::generateInput`): the query string is never consulted.
+        let parameter = |name: &str| body.get(name).cloned();
         let amount = match parameter("value") {
             Some(value) => match number(&value) {
                 Some(number) => number,

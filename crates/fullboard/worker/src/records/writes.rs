@@ -294,13 +294,14 @@ impl Target<'_> {
             Ok(body) => body,
             Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
         };
-        let url = request.url()?;
-        let transaction = url.query_pairs().find(|(key, _)| key == "transactionId").map(|(_, value)| value);
-        let transaction = if let Some(value) = body.get("transactionId").filter(|value| !value.is_null()) {
-            let Some(value) = value.as_str() else { return invalid_id("transactionId") };
-            Some(std::borrow::Cow::Borrowed(value))
-        } else {
-            transaction
+        // Utopia reads a POST/PUT/PATCH param from the body only (`packages/http` Swoole
+        // `Request::generateInput`): a `transactionId` in the query string is ignored.
+        let transaction = match body.get("transactionId").filter(|value| !value.is_null()) {
+            Some(value) => match value.as_str() {
+                Some(value) => Some(std::borrow::Cow::Borrowed(value)),
+                None => return invalid_id("transactionId"),
+            },
+            None => None,
         };
         if transaction.as_deref().is_some_and(|id| !valid_id(id)) {
             return invalid_id("transactionId");

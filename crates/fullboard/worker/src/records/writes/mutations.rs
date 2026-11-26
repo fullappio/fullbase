@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use worker::{Date, Env, Error, Request, Response, Result, d1::D1Type, js_sys::Date as JsDate, url::Url};
+use worker::{Date, Env, Error, Request, Response, Result, d1::D1Type, js_sys::Date as JsDate};
 
 use super::{
     ColumnResponse, Schema, Target, UNIQUE_INDEXES, bulk, cascade, create_target, deletes, invalid_data, object_data,
@@ -50,7 +50,8 @@ impl Target<'_> {
         env: &Env,
         action: &str,
     ) -> Result<Response> {
-        let url = request.url()?;
+        // Utopia reads a PATCH/DELETE param from the body only (`packages/http`
+        // Swoole `Request::generateInput`): the query string is never consulted.
         let raw = request.text().await?;
         let body = if raw.trim().is_empty() {
             Map::new()
@@ -60,13 +61,12 @@ impl Target<'_> {
                 Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
             }
         };
-        self.mutate_batch(&body, Some(&url), env, action, false).await
+        self.mutate_batch(&body, env, action, false).await
     }
 
     pub(super) async fn mutate_batch(
         &self,
         body: &Map<String, Value>,
-        url: Option<&Url>,
         env: &Env,
         action: &str,
         allow_empty: bool,
@@ -74,13 +74,14 @@ impl Target<'_> {
         let updating = action == "update";
         let item = self.item();
         let [_, _, collection, _, _] = self.args;
-        let transaction = if let Some(transaction) = body.get("transactionId").filter(|value| !value.is_null()) {
-            let Some(transaction) = transaction.as_str() else { return invalid_id("transactionId") };
-            Some(std::borrow::Cow::Borrowed(transaction))
-        } else {
-            url.and_then(|url| url.query_pairs().find(|(key, _)| key == "transactionId").map(|(_, value)| value))
+        let transaction = match body.get("transactionId").filter(|value| !value.is_null()) {
+            Some(transaction) => match transaction.as_str() {
+                Some(transaction) => Some(transaction),
+                None => return invalid_id("transactionId"),
+            },
+            None => None,
         };
-        if transaction.as_deref().is_some_and(|id| !valid_id(id)) {
+        if transaction.is_some_and(|id| !valid_id(id)) {
             return invalid_id("transactionId");
         }
         let filters: Vec<String> = if let Some(queries) = body.get("queries").filter(|value| !value.is_null()) {
@@ -95,11 +96,7 @@ impl Target<'_> {
                 }
             }
         } else {
-            url.into_iter()
-                .flat_map(Url::query_pairs)
-                .filter(|(key, _)| key == "queries" || key.starts_with("queries[") && key.ends_with(']'))
-                .map(|(_, value)| value.into_owned())
-                .collect()
+            Vec::new()
         };
         let Some(schema) = self.schema().await? else {
             return collection_missing(self.tables(), collection);
@@ -186,7 +183,7 @@ impl Target<'_> {
             let request = QueryMutation {
                 args,
                 family: self.family,
-                transaction: &transaction,
+                transaction,
                 revision: &schema.revision,
                 updating,
                 filters: &filters,

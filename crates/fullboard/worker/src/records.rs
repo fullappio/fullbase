@@ -706,8 +706,9 @@ async fn shaped_read(
 }
 
 async fn delete_transaction(request: &mut Request) -> Result<std::result::Result<Option<String>, Response>> {
-    let mut transaction =
-        request.url()?.query_pairs().find(|(name, _)| name == "transactionId").map(|(_, value)| value.into_owned());
+    // Utopia reads a DELETE param from the body only (`packages/http` Swoole
+    // `Request::generateInput`): `?transactionId=` deletes the committed record at once.
+    let mut transaction = None;
     if request.inner().body().is_some() {
         let body = request.text().await?;
         let body = body.trim();

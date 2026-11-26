@@ -197,16 +197,13 @@ impl<'a> Route<'a> {
                 Ok(Response::empty()?.with_status(204))
             }
             Method::Patch => {
-                // Utopia resolves a param from the body and then from the query string, so a
-                // caller may commit with either.
-                let query: Vec<(String, String)> =
-                    request.url()?.query_pairs().map(|(key, value)| (key.into_owned(), value.into_owned())).collect();
+                // Utopia reads a PATCH param from the body only (`packages/http` Swoole
+                // `Request::generateInput`): `?commit=true` alone commits nothing.
                 let body = match read_body(request).await? {
                     Ok(body) => body,
                     Err(response) => return Ok(response),
                 };
-                let (Some(commit), Some(rollback)) = (flag(&body, &query, "commit"), flag(&body, &query, "rollback"))
-                else {
+                let (Some(commit), Some(rollback)) = (flag(&body, "commit"), flag(&body, "rollback")) else {
                     return http::error(400, "general_argument_invalid", "Commit and rollback must be booleans.");
                 };
                 match (commit, rollback) {
@@ -227,12 +224,9 @@ impl<'a> Route<'a> {
             Ok(body) => body,
             Err(response) => return Ok(response),
         };
+        // A POST param comes from the body only; a query-string `ttl` keeps the default.
         let ttl = match body.get("ttl") {
-            None => request
-                .url()?
-                .query_pairs()
-                .find(|(key, _)| key == "ttl")
-                .map_or(Some(300), |(_, value)| value.parse::<i32>().ok()),
+            None => Some(300),
             Some(value) => value.as_i64().and_then(|value| i32::try_from(value).ok()),
         };
         let Some(ttl) = ttl.filter(|ttl| (60..=3600).contains(ttl)) else {
@@ -334,18 +328,8 @@ fn wire(value: Option<String>, id: &str) -> Result<Response> {
     }
 }
 
-fn flag(body: &Map<String, Value>, query: &[(String, String)], name: &str) -> Option<bool> {
-    if let Some(value) = body.get(name) {
-        return value.as_bool();
-    }
-    match query.iter().rev().find(|(key, _)| key == name) {
-        None => Some(false),
-        Some((_, value)) => match value.as_str() {
-            "true" | "1" => Some(true),
-            "false" | "0" => Some(false),
-            _ => None,
-        },
-    }
+fn flag(body: &Map<String, Value>, name: &str) -> Option<bool> {
+    body.get(name).map_or(Some(false), Value::as_bool)
 }
 
 async fn read_body(request: &mut Request) -> Result<std::result::Result<Map<String, Value>, Response>> {

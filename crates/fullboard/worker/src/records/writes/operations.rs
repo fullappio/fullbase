@@ -331,6 +331,6 @@ impl Target<'_> {
         } else {
             "delete"
         };
-        self.mutate_batch(&body, None, env, action, true).await
+        self.mutate_batch(&body, env, action, true).await
     }
 }
