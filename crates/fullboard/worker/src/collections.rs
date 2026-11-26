@@ -289,6 +289,15 @@ struct SchemaParent {
     collection_id: Option<String>,
 }
 
+/// A collection or table as the reference Get, List, Create and Update controllers answer it.
+///
+/// `bytesMax` and `bytesUsed` come from the reference `Collections\Action::addRowBytesInfo()`,
+/// which asks the project database adapter (PostgreSQL in the reference instance, for every
+/// database type) for `limits()->documentSize` and `getAttributeWidth($collection)`. Both are
+/// pure functions of the stored attributes: utopia-php/database 10.1.4 `SQL::getAttributeWidth()`
+/// starts from 1067 bytes of internal columns and adds each attribute's column width, with
+/// `Postgres::getMaxPointSize()` (32) for points. An attribute's `size` is the stored one, or
+/// the size the reference attribute endpoint stores for a format or an integer range.
 pub(crate) const COLLECTION_RESPONSE: &str = "json_set(c.response,
     '$.attributes', json((SELECT json_group_array(json(definition)) FROM (
         SELECT definition FROM platform_collection_schema
@@ -299,7 +308,34 @@ pub(crate) const COLLECTION_RESPONSE: &str = "json_set(c.response,
         SELECT definition FROM platform_collection_schema
         WHERE project_id = c.project_id AND database_id = c.database_id
           AND collection_id = c.id AND kind = 'index' ORDER BY position, key
-    )))
+    ))),
+    '$.bytesMax', 65535,
+    '$.bytesUsed', 1067 + coalesce((SELECT sum(CASE
+        WHEN w.list AND w.type NOT IN ('point', 'linestring', 'polygon', 'vector', 'object', 'relationship') THEN 20
+        WHEN w.type IN ('id', 'bigint', 'biginteger', 'float', 'double') THEN 8
+        WHEN w.type = 'string' AND w.size > 16381 THEN 20
+        WHEN w.type IN ('string', 'varchar') THEN w.size * 4 + CASE WHEN w.size > 255 THEN 2 ELSE 1 END
+        WHEN w.type IN ('text', 'mediumtext', 'longtext', 'object', 'linestring', 'polygon') THEN 20
+        WHEN w.type = 'integer' THEN CASE WHEN w.size >= 8 THEN 8 ELSE 4 END
+        WHEN w.type = 'boolean' THEN 1
+        WHEN w.type = 'relationship' THEN 1021
+        WHEN w.type = 'datetime' THEN 7
+        WHEN w.type = 'point' THEN 32
+        WHEN w.type = 'vector' THEN w.size * 4
+        ELSE 0 END) FROM (
+        SELECT definition ->> '$.type' AS type, coalesce(definition ->> '$.array', 0) AS list,
+               coalesce(nullif(definition ->> '$.size', 0), nullif(validation ->> '$.size', 0),
+                 CASE definition ->> '$.type'
+                   WHEN 'string' THEN CASE definition ->> '$.format'
+                     WHEN 'email' THEN 254 WHEN 'enum' THEN 255 WHEN 'ip' THEN 39 WHEN 'url' THEN 2000 END
+                   WHEN 'integer' THEN CASE
+                     WHEN coalesce(definition ->> '$.min', 0) >= -2147483648
+                      AND coalesce(definition ->> '$.max', 0) <= 2147483647 THEN 4 ELSE 8 END
+                 END, 0) AS size
+        FROM platform_collection_schema
+        WHERE project_id = c.project_id AND database_id = c.database_id
+          AND collection_id = c.id AND kind = 'attribute'
+    ) AS w), 0)
 )";
 
 fn to_table_model(collection: &mut Map<String, Value>) {

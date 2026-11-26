@@ -248,7 +248,7 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
     let size = if matches!(kind, "string" | "varchar") {
         let format_size = match format {
             "email" => 254,
-            "enum" => 36,
+            "enum" => 255,
             "ip" => 39,
             "url" => 2000,
             _ => 0,
@@ -565,9 +565,21 @@ fn index_with(
             }
         }
     }
+    // The collection create body (`buildIndexDocument()`) stores `null` for every
+    // empty length, and the project database (PostgreSQL, without the casting
+    // feature) then runs `Database::casting()` on the integer array when it
+    // reloads the collection: `(int) null` is 0. The A/B campaign shows the
+    // reference answering a non-null length there. The dedicated index route
+    // keeps its null until a reference run settles it (see
+    // `scenarios/database-spatial.json`).
     let lengths = (0..attributes.len())
         .map(|position| {
-            lengths.get(position).and_then(Value::as_u64).filter(|length| *length != 0).map_or(Value::Null, Value::from)
+            let length = lengths.get(position).and_then(Value::as_u64).filter(|length| *length != 0);
+            match length {
+                Some(length) => Value::from(length),
+                None if inline => Value::from(0),
+                None => Value::Null,
+            }
         })
         .collect::<Vec<_>>();
     let description = text(entry, "description", 1024)?.unwrap_or("");

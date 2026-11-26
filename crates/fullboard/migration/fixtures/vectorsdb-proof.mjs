@@ -126,7 +126,7 @@ function splitStatements(sql) {
       trigger = /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(firstLine ?? "");
     }
     if (trigger) {
-      if (/^END;\s*$/i.test(trimmed)) {
+      if (/^END;\s*$/i.test(line)) {
         flush();
       }
       continue;
@@ -370,6 +370,15 @@ try {
   assert.equal(created.enabled, true);
   assert.equal(created.documentSecurity, true);
   assert.deepEqual(created.$permissions, ['read("any")']);
+  // The reference create answers the metadata row it inserted before the
+  // default attributes and index: they appear from the next read on.
+  assert.deepEqual(created.attributes, []);
+  assert.deepEqual(created.indexes, []);
+  created = expect(
+    await request("GET", "/v1/vectorsdb/vectors-shop/collections/metrics"),
+    200,
+    "collection get after create",
+  );
   const attributes = Object.fromEntries(created.attributes.map((attribute) => [attribute.key, attribute]));
   assert.equal(attributes.embeddings.type, "vector");
   assert.equal(attributes.embeddings.size, 3);
@@ -395,7 +404,12 @@ try {
     "minimum dimension",
   );
   assert.equal(minimal.dimension, 1);
-  assert.equal(minimal.attributes.find((attribute) => attribute.key === "embeddings").size, 1);
+  const minimalRead = expect(
+    await request("GET", "/v1/vectorsdb/vectors-shop/collections/minimal"),
+    200,
+    "minimum dimension read",
+  );
+  assert.equal(minimalRead.attributes.find((attribute) => attribute.key === "embeddings").size, 1);
   passed("dimension_minimum");
 
   expect(
@@ -427,7 +441,7 @@ try {
   // attribute: writes keep validating against the attribute's `size`, as the
   // RFC records for the reference.
   let updated = expect(
-    await request("PUT", "/v1/vectorsdb/vectors-shop/collections/minimal", { dimension: 5 }),
+    await request("PUT", "/v1/vectorsdb/vectors-shop/collections/minimal", { name: "Minimal", dimension: 5 }),
     200,
     "dimension update",
   );

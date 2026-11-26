@@ -18,7 +18,15 @@
 //   * collection `purge`, database-delete cleanup of cached lists, record
 //     relations and rows, and re-creation with the same identifiers;
 //   * project isolation on the same database/collection identifiers;
-//   * VectorsDB `enabled` and `dimension` update semantics.
+//   * VectorsDB `enabled` and `dimension` update semantics, the required
+//     `name` on DocumentsDB/VectorsDB updates and the VectorsDB create answer
+//     (the metadata row only: no attributes, indexes or row bytes yet);
+//   * `bytesMax`/`bytesUsed` from the reference `addRowBytesInfo()`: the
+//     PostgreSQL project adapter's 65535-byte document limit and
+//     `SQL::getAttributeWidth()` over every attribute type, a relationship and
+//     an array (utopia-php/database 10.1.4), on create, get, list and update;
+//   * inline index `lengths` as `Database::casting()` returns them: 0 for
+//     every empty length of an index sent in the collection create body.
 //
 // Schema jobs are announced through the EVENTS producer. This proof has no
 // queue consumer, so it settles the pending job deterministically after each
@@ -481,6 +489,24 @@ try {
   assert.equal(byKey(collection.indexes, "trigram-plain").type, "trigram");
   passed("collection_create_all_attribute_types");
 
+  // Reference row width: 1067 bytes of internal columns, then per attribute
+  // string(64) 257, varchar(32) 129, text/mediumtext/longtext 20 each,
+  // integer in INT32 range 4, bigint 8, double 8, boolean 1, datetime 7,
+  // email(254) 1017, enum(255) 1021, ip(39) 157, url(2000) 8002, point 32,
+  // linestring/polygon 20 each, a string array 20 and string(200) 801.
+  const allTypesBytes = 1067 + 257 + 129 + 20 * 3 + 4 + 8 + 8 + 1 + 7 + 1017 + 1021 + 157 + 8002 + 32 + 20 * 2 + 20 + 801;
+  assert.equal(allTypesBytes, 12631);
+  assert.equal(collection.bytesMax, 65535);
+  assert.equal(collection.bytesUsed, allTypesBytes);
+  passed("collection_create_row_bytes");
+
+  // An empty length is stored as null and cast to 0 by the reference; a
+  // given length stays as sent.
+  assert.deepEqual(byKey(collection.indexes, "by-plain").lengths, [0]);
+  assert.deepEqual(byKey(collection.indexes, "unique-state").lengths, [0]);
+  assert.deepEqual(byKey(collection.indexes, "by-point").lengths, [0]);
+  passed("inline_index_lengths_cast");
+
   const revision = async () =>
     (
       await first(
@@ -495,6 +521,17 @@ try {
   assert.equal(byKey(readCollection.attributes, "line").type, "linestring");
   assert.equal(byKey(readCollection.attributes, "area").type, "polygon");
   assert.equal(byKey(readCollection.indexes, "search-body").type, "fulltext");
+  assert.equal(readCollection.bytesMax, 65535);
+  assert.equal(readCollection.bytesUsed, allTypesBytes);
+  assert.deepEqual(byKey(readCollection.indexes, "by-plain").lengths, [0]);
+  const listedCollection = byKey(
+    (expect(await request("GET", "/v1/databases/catalog-db/collections"), 200, "collection list").collections ?? []).map(
+      (item) => ({ ...item, key: item.$id }),
+    ),
+    "all-types",
+  );
+  assert.equal(listedCollection.bytesMax, 65535);
+  assert.equal(listedCollection.bytesUsed, allTypesBytes);
   passed("collection_get_spatial_and_specialized");
 
   const oneAttribute = expect(
@@ -731,6 +768,11 @@ try {
   assert.equal(table.columns.length, 3);
   assert.equal(table.indexes[0].columns[0], "plain");
   assert.equal(byKey(table.indexes, "by-loc").type, "spatial");
+  // string(64) 257 + point 32 + string array 20 over the 1067 internal bytes.
+  assert.equal(table.bytesMax, 65535);
+  assert.equal(table.bytesUsed, 1067 + 257 + 32 + 20);
+  const tableRead = expect(await request("GET", "/v1/tablesdb/catalog-tables/tables/all-columns"), 200, "table get");
+  assert.equal(tableRead.bytesUsed, 1067 + 257 + 32 + 20);
   const tableColumns = expect(
     await request("GET", "/v1/tablesdb/catalog-tables/tables/all-columns/columns"), 200, "columns list",
   );
@@ -942,6 +984,17 @@ try {
   assert.ok(revisionAfterIndex > revisionAfterAttribute);
   passed("schema_create_202_then_available");
 
+  // The row width follows the schema: `plain` (257) is gone and the
+  // varchar(24) `extra` adds 24 * 4 + 1.
+  const widthAfterSchemaWrites = allTypesBytes - 257 + 97;
+  const afterSchemaWrites = expect(
+    await request("GET", "/v1/databases/catalog-db/collections/all-types"),
+    200,
+    "collection after schema writes",
+  );
+  assert.equal(afterSchemaWrites.bytesUsed, widthAfterSchemaWrites);
+  passed("row_bytes_follow_schema_writes");
+
   // A relationship attribute can only be indexed by a spatial/relationship
   // aware definition; the schema endpoints refuse it before writing.
   for (const [tables, databaseId, collectionId] of [
@@ -999,6 +1052,19 @@ try {
     "columns relationship alias read",
   );
   assert.equal(tableAliasRead.description, "relationship through the columns alias");
+  // A relationship column is a VARCHAR(255) key: 255 * 4 + 1 bytes.
+  const withRelationship = expect(
+    await request("GET", "/v1/databases/catalog-db/collections/all-types"),
+    200,
+    "collection with relationship",
+  );
+  assert.equal(withRelationship.bytesUsed, widthAfterSchemaWrites + 1021);
+  const tableWithRelationship = expect(
+    await request("GET", "/v1/tablesdb/catalog-tables/tables/all-columns"),
+    200,
+    "table with relationship",
+  );
+  assert.equal(tableWithRelationship.bytesUsed, 1067 + 32 + 20 + 1021);
   const missingAlias = expect(
     await request("PATCH", "/v1/databases/catalog-db/collections/all-types/attributes/absent/relationship", {
       description: "missing",
@@ -1198,21 +1264,65 @@ try {
   );
   assert.equal(vector.dimension, 5);
   assert.equal(vector.enabled, false);
+  // Reference VectorsDB Create answers `dynamic($collection)` with the row
+  // `createDocument()` returned before the default attributes and index were
+  // written, and never calls `addRowBytesInfo()`.
+  assert.deepEqual(vector.attributes, []);
+  assert.deepEqual(vector.indexes, []);
+  assert.equal(vector.bytesMax, 0);
+  assert.equal(vector.bytesUsed, 0);
+  passed("vectors_create_answers_metadata_row");
+
+  vector = expect(await request("GET", "/v1/vectorsdb/catalog-vectors/collections/vector-items"), 200, "vector get");
   assert.deepEqual(vector.attributes.map((item) => item.key), ["embeddings", "metadata"]);
   assert.equal(vector.attributes[0].size, 5);
   assert.equal(vector.attributes[1].type, "object");
   assert.equal(vector.indexes[0].key, "_key_metadata");
   assert.equal(vector.indexes[0].type, "object");
+  // vector(5) is 5 * 4 bytes and the object attribute a 20-byte pointer.
+  assert.equal(vector.bytesMax, 65535);
+  assert.equal(vector.bytesUsed, 1067 + 20 + 20);
   passed("vectors_create_defaults");
 
-  vector = expect(
+  // `name` has no optional flag on the VectorsDB update route.
+  const vectorWithoutName = expect(
     await request("PUT", "/v1/vectorsdb/catalog-vectors/collections/vector-items", { dimension: 7, enabled: null }),
+    400,
+    "vector update without name",
+  );
+  assert.equal(vectorWithoutName.type, "general_argument_invalid");
+  assert.equal(vectorWithoutName.message, 'Param "name" is not optional.');
+  const vectorNullName = expect(
+    await request("PUT", "/v1/vectorsdb/catalog-vectors/collections/vector-items", { name: null, dimension: 7 }),
+    400,
+    "vector update with a null name",
+  );
+  assert.equal(
+    vectorNullName.message,
+    "Invalid `name` param: Value must be a valid string and no longer than 128 chars",
+  );
+  assert.equal(
+    (await request("GET", "/v1/vectorsdb/catalog-vectors/collections/vector-items")).body.dimension,
+    5,
+    "a refused update leaves the dimension unchanged",
+  );
+  passed("vectors_update_requires_name");
+
+  vector = expect(
+    await request("PUT", "/v1/vectorsdb/catalog-vectors/collections/vector-items", {
+      name: "Vector items",
+      dimension: 7,
+      enabled: null,
+    }),
     200,
     "vector dimension update",
   );
   assert.equal(vector.dimension, 7);
   assert.equal(vector.enabled, false);
   assert.equal(vector.attributes[0].size, 5);
+  // VectorsDB Update renders `$updated` without `addRowBytesInfo()` either.
+  assert.equal(vector.bytesMax, 0);
+  assert.equal(vector.bytesUsed, 0);
   vector = expect(
     await request("PUT", "/v1/vectorsdb/catalog-vectors/collections/vector-items", { name: "Renamed vector" }),
     200,
@@ -1221,13 +1331,19 @@ try {
   assert.equal(vector.enabled, false);
   assert.equal(vector.name, "Renamed vector");
   vector = expect(
-    await request("PUT", "/v1/vectorsdb/catalog-vectors/collections/vector-items", { enabled: true }),
+    await request("PUT", "/v1/vectorsdb/catalog-vectors/collections/vector-items", {
+      name: "Renamed vector",
+      enabled: true,
+    }),
     200,
     "vector enable",
   );
   assert.equal(vector.enabled, true);
   vector = expect(
-    await request("PUT", "/v1/vectorsdb/catalog-vectors/collections/vector-items", { enabled: null }),
+    await request("PUT", "/v1/vectorsdb/catalog-vectors/collections/vector-items", {
+      name: "Renamed vector",
+      enabled: null,
+    }),
     200,
     "vector null enabled",
   );
@@ -1242,6 +1358,23 @@ try {
     "vector dimension invalid",
   );
   assert.equal(badDimension.type, "general_argument_invalid");
+  assert.equal(badDimension.message, "Invalid `dimension` param: Value must be a valid range between 1 and 16,000");
+  const missingDimension = expect(
+    await request("POST", "/v1/vectorsdb/catalog-vectors/collections", { collectionId: "bad-vector", name: "Bad" }),
+    400,
+    "vector dimension missing",
+  );
+  assert.equal(missingDimension.message, 'Param "dimension" is not optional.');
+  const nullDimension = expect(
+    await request("POST", "/v1/vectorsdb/catalog-vectors/collections", {
+      collectionId: "bad-vector",
+      name: "Bad",
+      dimension: null,
+    }),
+    400,
+    "vector dimension null",
+  );
+  assert.equal(nullDimension.message, "Invalid `dimension` param: Value must be a valid range between 1 and 16,000");
   assert.equal(
     await first("SELECT id FROM platform_collection_catalog WHERE project_id=? AND id='bad-vector'", project),
     null,
@@ -1253,6 +1386,10 @@ try {
   );
   assert.equal(vectorList.total, 1);
   assert.equal(vectorList.collections[0].dimension, 7);
+  // The listed dimension moved, the stored vector attribute did not: the width
+  // still counts vector(5).
+  assert.equal(vectorList.collections[0].bytesMax, 65535);
+  assert.equal(vectorList.collections[0].bytesUsed, 1067 + 20 + 20);
   const vectorIndexes = expect(
     await request("GET", "/v1/vectorsdb/catalog-vectors/collections/vector-items/indexes"), 200, "vector indexes",
   );
@@ -1385,6 +1522,19 @@ try {
   );
   assert.deepEqual(documentCollection.attributes, []);
   assert.deepEqual(documentCollection.indexes[0].attributes, ["name"]);
+  // DocumentsDB Create is the legacy action: one cast length per index
+  // attribute and the project adapter's row bytes over no attribute.
+  assert.deepEqual(documentCollection.indexes[0].lengths, [0]);
+  assert.equal(documentCollection.bytesMax, 65535);
+  assert.equal(documentCollection.bytesUsed, 1067);
+  const documentRead = expect(
+    await request("GET", "/v1/documentsdb/catalog-documents/collections/document-items"),
+    200,
+    "documents collection get",
+  );
+  assert.equal(documentRead.bytesMax, 65535);
+  assert.equal(documentRead.bytesUsed, 1067);
+  assert.deepEqual(documentRead.indexes[0].lengths, [0]);
   const documentIndexes = expect(
     await request("GET", "/v1/documentsdb/catalog-documents/collections/document-items/indexes"),
     200,
@@ -1463,6 +1613,57 @@ try {
   );
   assert.equal(documentsWithAttributes.type, "general_argument_invalid");
   passed("documents_list_shape_attributes_refused");
+
+  // `name` has no optional flag on the DocumentsDB update route either.
+  const documentWithoutName = expect(
+    await request("PUT", "/v1/documentsdb/catalog-documents/collections/document-items", {
+      description: "no name",
+      documentSecurity: true,
+    }),
+    400,
+    "documents update without name",
+  );
+  assert.equal(documentWithoutName.message, 'Param "name" is not optional.');
+  const documentUpdated = expect(
+    await request("PUT", "/v1/documentsdb/catalog-documents/collections/document-items", {
+      name: "Document items",
+      description: "named",
+      documentSecurity: true,
+    }),
+    200,
+    "documents update",
+  );
+  assert.equal(documentUpdated.description, "named");
+  assert.equal(documentUpdated.bytesMax, 65535);
+  assert.equal(documentUpdated.bytesUsed, 1067);
+  const legacyWithoutName = expect(
+    await request("PUT", "/v1/tablesdb/catalog-tables/tables/all-columns", { rowSecurity: false }),
+    200,
+    "tables update without name",
+  );
+  assert.equal(legacyWithoutName.name, "All columns");
+  passed("documents_update_requires_name");
+
+  // Every Delete event payload is the collection without `addRowBytesInfo()`.
+  expect(
+    await request("DELETE", "/v1/documentsdb/catalog-documents/collections/document-items"),
+    204,
+    "documents collection delete",
+  );
+  const deletedPayload = JSON.parse(
+    (
+      await first(
+        `SELECT payload FROM platform_outbox
+         WHERE project_id=? AND audit_event='collection.delete'
+           AND audit_resource='database/catalog-documents/collection/document-items'`,
+        project,
+      )
+    ).payload,
+  );
+  assert.equal(deletedPayload.$id, "document-items");
+  assert.equal(deletedPayload.bytesMax, 0);
+  assert.equal(deletedPayload.bytesUsed, 0);
+  passed("collection_delete_event_without_row_bytes");
 
   process.stdout.write(
     JSON.stringify({ suite: "catalog-schema-proof", scope: "candidate", status: "passed", scenarios }) + "\n",

@@ -52,6 +52,11 @@ struct Event {
     payload: String,
 }
 
+/// Reference `VectorsDB\Collections\Create`: `dynamic($collection)` on the row
+/// `createDocument()` returned, before the attribute and index documents exist.
+const VECTOR_CREATE_RESPONSE: &str =
+    "json_set(c.response, '$.attributes', json('[]'), '$.indexes', json('[]'), '$.bytesMax', 0, '$.bytesUsed', 0)";
+
 const TABLE_PAYLOAD: &str = "
     json_set(json_remove(payload, '$.documentSecurity', '$.attributes'),
       '$.rowSecurity', json(payload -> '$.documentSecurity'),
@@ -229,8 +234,17 @@ impl<'a> Route<'a> {
         let name = text(body, "name", 128)?;
         // The reference marks the name required but validates it with Text(128),
         // whose minimum is zero: an explicit empty name is accepted, while a
-        // missing one fails before the action runs.
-        if creating && name.is_none() {
+        // missing one fails before the action runs. DocumentsDB and VectorsDB
+        // also declare it without the optional flag on their update routes
+        // (database and collection), unlike Legacy and TablesDB.
+        let required = creating || matches!(self.family, Family::Documents | Family::Vectors);
+        if required && name.is_none() {
+            // Utopia HTTP validates a present null against Text(128) instead.
+            if body.get("name").is_some_and(Value::is_null) {
+                return Err(Input::invalid(
+                    "Invalid `name` param: Value must be a valid string and no longer than 128 chars",
+                ));
+            }
             return Err(Input::invalid("Param \"name\" is not optional."));
         }
         if let Some(name) = name {
@@ -259,12 +273,18 @@ impl<'a> Route<'a> {
             output.insert("enabled".to_owned(), Value::from(enabled));
         }
         if vectors {
-            let dimension = body.get("dimension").filter(|value| !value.is_null());
-            if creating || dimension.is_some() {
+            // Create declares `dimension` required, Update optional; both validate
+            // it with Range(MIN_VECTOR_DIMENSION, MAX_VECTOR_DIMENSION), and only
+            // the optional parameter lets an explicit null through.
+            let dimension = body.get("dimension");
+            if creating && dimension.is_none() {
+                return Err(Input::invalid("Param \"dimension\" is not optional."));
+            }
+            if let Some(dimension) = dimension.filter(|value| creating || !value.is_null()) {
                 let dimension =
-                    dimension.and_then(Value::as_u64).filter(|dimension| (1..=16_000).contains(dimension)).ok_or_else(
-                        || Input::invalid("Invalid `dimension` param: Expected an integer between 1 and 16000"),
-                    )?;
+                    dimension.as_u64().filter(|dimension| (1..=16_000).contains(dimension)).ok_or_else(|| {
+                        Input::invalid("Invalid `dimension` param: Value must be a valid range between 1 and 16,000")
+                    })?;
                 output.insert("dimension".to_owned(), Value::from(dimension));
             }
         }
@@ -316,10 +336,22 @@ impl Target<'_> {
         let collection = self.route.database.is_some();
         let vector_write = collection && self.route.family == Family::Vectors && !deleting;
         let (table, identity, response) = if collection {
+            let response = if vector_write && creating {
+                // VectorsDB Create answers with the metadata row it has just
+                // inserted: the default attributes and index are written after
+                // it, and it never calls `addRowBytesInfo()`.
+                VECTOR_CREATE_RESPONSE.to_owned()
+            } else if vector_write || deleting {
+                // VectorsDB Update and every Delete event payload render the
+                // collection without `addRowBytesInfo()`: the model defaults.
+                format!("json_set({COLLECTION_RESPONSE}, '$.bytesMax', 0, '$.bytesUsed', 0)")
+            } else {
+                COLLECTION_RESPONSE.to_owned()
+            };
             (
                 "platform_collection_catalog",
                 "c.project_id = ?1 AND c.id = ?2 AND c.database_id = ?5".to_owned(),
-                COLLECTION_RESPONSE,
+                response,
             )
         } else {
             (
@@ -328,7 +360,7 @@ impl Target<'_> {
                     "c.project_id = ?1 AND c.id = ?2 AND ?5 = '' AND c.type IN {}",
                     self.route.family.allowed_types()
                 ),
-                "c.response",
+                "c.response".to_owned(),
             )
         };
         let parent = if collection {
