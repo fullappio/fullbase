@@ -14,11 +14,15 @@ This is candidate-side evidence only. It does not claim Appwrite A/B parity, a C
 deployment or a Console build; the parity campaign now runs but has only an empty-state
 comparison (see below).
 
-> **Update 2026-11-26 (seeded campaign).** The working tree now carries the candidate fixes
-> found by the first seeded A/B campaign (CORS lists, scope-denial actor, imported user
-> defaults and console scope fallback). It no longer matches this frozen revision. Re-run
-> `freeze-candidate` / `verify-candidate` on the new tree before citing a candidate
-> revision; the bundle in this document remains the last verified freeze.
+> **Update 2026-11-26 (seeded campaign).** The working tree now carries the candidate fixes found
+> by the seeded A/B campaign (CORS lists, scope-denial actor, imported user defaults and console
+> scope fallback). A fresh clean freeze was taken after those fixes and the campaign docs:
+> revision `da254164389420622739fbf1b2748d131fdbfe6c`, 144 artifacts, 31,026,941 bytes,
+> bundle `build/index_bg.wasm` 30,440,558 bytes, SHA-256
+> `950ea7ee005c1fe4d6d5d0a596b589e71a813b7035f6475f5947e1278ad1cc76`. `check-candidate`
+> and `verify-candidate` exit `0` with manifest `/tmp/opencode/manifest-final.json` and
+> candidate directory `/tmp/opencode/candidate-final`. The `90911045` freeze below remains
+> the last candidate-only campaign evidence before these fixes.
 
 ## 1. What was frozen
 
