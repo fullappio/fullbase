@@ -9,6 +9,9 @@ use crate::{Result, projects::literal};
 
 const SQL_STATEMENT_BYTES: usize = 100_000;
 const D1_VALUE_BYTES: usize = 2_000_000;
+/// `json_set` path/value pairs per call. SQLite's historical default caps a function at 127
+/// arguments, so a wide record nests several calls instead of one long one.
+const JSON_SET_PAIRS: usize = 60;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +28,8 @@ struct Prepared {
     id: String,
     sequence: Option<i64>,
     response: String,
+    /// JSON paths of the document's top-level members, in document order.
+    members: Vec<String>,
 }
 
 pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
@@ -120,13 +125,25 @@ fn prepare(mut record: Record, number: usize) -> Result<Prepared> {
         .document
         .insert("$sequence".to_owned(), Value::String(sequence.map_or_else(String::new, |value| value.to_string())));
 
+    let members = record
+        .document
+        .keys()
+        .map(|key| member_path(key).ok_or_else(|| invalid("record field cannot be addressed by a JSON path")))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     let response = serde_json::to_string(&record.document)?;
     // Leave room for the row's other columns and SQLite record header.
     let row_bytes = response.len() + record.project_id.len() + database_id.len() + collection_id.len() + id.len() + 64;
     if row_bytes > D1_VALUE_BYTES {
         return Err(invalid("record exceeds D1's 2 MB row limit").into());
     }
-    Ok(Prepared { project_id: record.project_id, database_id, collection_id, id, sequence, response })
+    Ok(Prepared { project_id: record.project_id, database_id, collection_id, id, sequence, response, members })
+}
+
+/// `$."key"` for a top-level member. SQLite has no escape inside a quoted label, so a key that
+/// contains a double quote, a backslash or a control character is refused rather than escaped.
+/// Appwrite attribute keys and the `$`-prefixed system fields never contain one.
+fn member_path(key: &str) -> Option<String> {
+    (!key.is_empty() && !key.chars().any(|c| c == '"' || c == '\\' || c.is_control())).then(|| format!("$.\"{key}\""))
 }
 
 fn emit(prepared: &Prepared, output: &mut impl Write) -> Result<()> {
@@ -136,11 +153,35 @@ fn emit(prepared: &Prepared, output: &mut impl Write) -> Result<()> {
     let id = literal(&prepared.id);
     let sequence = prepared.sequence.map_or_else(|| "NULL".to_owned(), |value| value.to_string());
     let identity = format!("{project}, {database}, {collection}, {id}");
-    let upsert = "ON CONFLICT(project_id, database_id, collection_id, id) DO UPDATE
-                  SET source_sequence = excluded.source_sequence, response = excluded.response, mutation_token = NULL";
+    let scope = Scope { project: &project, database: &database, collection: &collection };
+    // A record loaded again with the same sequence is updated in place, the way the reference's
+    // `updateDocument` merges the stored document with the supplied one: the members this file
+    // supplies replace the stored ones and every other stored member is kept. A different
+    // sequence is a different record (the reference deletes and recreates it), so it is replaced.
+    let mut merged = "platform_data_records.response".to_owned();
+    for pairs in prepared.members.chunks(JSON_SET_PAIRS) {
+        let pairs = pairs
+            .iter()
+            .map(|path| {
+                let path = literal(path);
+                format!("{path}, json(excluded.response -> {path})")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        merged = format!("json_set({merged}, {pairs})");
+    }
+    let upsert = format!(
+        "ON CONFLICT(project_id, database_id, collection_id, id) DO UPDATE
+                  SET source_sequence = excluded.source_sequence,
+                      response = CASE WHEN platform_data_records.source_sequence IS excluded.source_sequence
+                                      THEN {} ELSE excluded.response END,
+                      mutation_token = NULL",
+        complete(&scope, &merged),
+    );
     let head =
         "INSERT INTO platform_data_records (project_id, database_id, collection_id, id, source_sequence, response)";
-    let direct = format!("{head} VALUES ({identity}, {sequence}, {}) {upsert};", literal(&prepared.response));
+    let direct =
+        format!("{head} VALUES ({identity}, {sequence}, {}) {upsert};", complete(&scope, &literal(&prepared.response)));
     if direct.len() <= SQL_STATEMENT_BYTES {
         writeln!(output, "{direct}")?;
         return Ok(());
@@ -167,12 +208,50 @@ fn emit(prepared: &Prepared, output: &mut impl Write) -> Result<()> {
     }
     writeln!(
         output,
-        "{head} SELECT {identity}, {sequence}, group_concat(fragment, '') FROM
-         (SELECT fragment FROM platform_record_import_parts WHERE {filter} ORDER BY position)
-         WHERE true HAVING count(*) = {count} {upsert};"
+        "{head} SELECT {identity}, {sequence}, {} FROM
+         (SELECT group_concat(fragment, '') AS imported, count(*) AS parts FROM
+           (SELECT fragment FROM platform_record_import_parts WHERE {filter} ORDER BY position))
+         WHERE parts = {count} {upsert};",
+        complete(&scope, "imported"),
     )?;
     writeln!(output, "DELETE FROM platform_record_import_parts WHERE {filter};")?;
     Ok(())
+}
+
+struct Scope<'a> {
+    project: &'a str,
+    database: &'a str,
+    collection: &'a str,
+}
+
+/// Wraps `document` (an SQL expression yielding the record JSON) so that every available,
+/// stored attribute of the collection's schema is present: a missing member takes the
+/// attribute's default, or `null` without one. This is what the reference stores for a
+/// document created without the attribute (`Database::encode` applies the default) and what
+/// it answers for an attribute added after the document (`decode` sets every schema key), and
+/// it is the invariant the Worker keeps itself: writes store complete documents and an
+/// attribute added later is backfilled (`schema_writes/jobs.rs`). Relationship attributes are
+/// virtual here and are left to the read path. A member already present is never touched.
+///
+/// The schema rows come from `collections-sql`, so a collection must be imported first.
+fn complete(scope: &Scope<'_>, document: &str) -> String {
+    let Scope { project, database, collection } = scope;
+    format!(
+        r#"(WITH RECURSIVE missing(step, path, value) AS (
+    SELECT row_number() OVER (ORDER BY s.position, s.key), '$."' || s.key || '"', coalesce(s.definition -> '$.default', 'null')
+    FROM platform_collection_schema s
+    WHERE s.project_id = {project} AND s.database_id = {database} AND s.collection_id = {collection} AND s.kind = 'attribute'
+      AND coalesce(s.definition ->> '$.type', '') <> 'relationship'
+      AND coalesce(s.definition ->> '$.status', 'available') = 'available'
+      AND instr(s.key, '"') = 0 AND instr(s.key, char(92)) = 0),
+  filled(step, document) AS (
+    SELECT 0, {document}
+    UNION ALL
+    SELECT filled.step + 1, CASE WHEN json_type(filled.document, missing.path) IS NULL
+                                 THEN json_set(filled.document, missing.path, json(missing.value)) ELSE filled.document END
+    FROM filled JOIN missing ON missing.step = filled.step + 1)
+  SELECT document FROM filled ORDER BY step DESC LIMIT 1)"#
+    )
 }
 
 /// One statement per imported `(project, database)` scope. It reads the schema
@@ -257,4 +336,79 @@ fn valid_id(id: &str) -> bool {
     id.len() <= 36
         && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sql(input: &str) -> Result<String> {
+        let mut output = Vec::new();
+        write_sql(input.as_bytes(), &mut output)?;
+        Ok(String::from_utf8(output).unwrap())
+    }
+
+    const RECORD: &str = r#"{"projectId":"p","document":{"$id":"r","$databaseId":"d","$collectionId":"c","$sequence":"7","$createdAt":"2026-01-01T00:00:00.000+00:00","$updatedAt":"2026-01-01T00:00:00.000+00:00","$permissions":[],"tag":"it's","count":null}}"#;
+
+    #[test]
+    fn a_reloaded_record_merges_the_supplied_members() {
+        let sql = sql(RECORD).unwrap();
+        let insert = sql.lines().take_while(|line| !line.starts_with("WITH derived")).collect::<Vec<_>>().join("\n");
+        // Same sequence: the stored document keeps every member this file does not supply.
+        assert!(
+            insert.contains("CASE WHEN platform_data_records.source_sequence IS excluded.source_sequence"),
+            "{insert}"
+        );
+        assert!(
+            insert.contains(
+                r#"json_set(platform_data_records.response, '$."$id"', json(excluded.response -> '$."$id"'), "#
+            ),
+            "{insert}"
+        );
+        assert!(insert.contains(r#"'$."tag"', json(excluded.response -> '$."tag"'), '$."count"', json(excluded.response -> '$."count"')"#), "{insert}");
+        // A different sequence is a different record and replaces it.
+        assert!(insert.contains("ELSE excluded.response END"), "{insert}");
+        assert!(insert.contains(r#""tag":"it''s""#), "{insert}");
+    }
+
+    #[test]
+    fn missing_schema_attributes_are_completed_on_insert_and_merge() {
+        let sql = sql(RECORD).unwrap();
+        // Once for the inserted document, once for the merged one.
+        assert_eq!(sql.matches("WITH RECURSIVE missing(step, path, value)").count(), 2, "{sql}");
+        assert!(
+            sql.contains(
+                "WHERE s.project_id = 'p' AND s.database_id = 'd' AND s.collection_id = 'c' AND s.kind = 'attribute'"
+            ),
+            "{sql}"
+        );
+        assert!(sql.contains("coalesce(s.definition -> '$.default', 'null')"), "{sql}");
+        assert!(sql.contains("<> 'relationship'"), "{sql}");
+        assert!(sql.contains("AND instr(s.key, char(92)) = 0"), "{sql}");
+        assert!(sql.contains("CASE WHEN json_type(filled.document, missing.path) IS NULL"), "{sql}");
+    }
+
+    #[test]
+    fn a_wide_record_nests_json_set_calls() {
+        let fields = (0..130).map(|index| format!(r#","f{index}":{index}"#)).collect::<String>();
+        let input = RECORD.replace(r#","count":null"#, &fields);
+        let sql = sql(&input).unwrap();
+        // 7 system members + tag + 130 fields = 138 members, 60 pairs per call.
+        assert_eq!(sql.matches("json_set(json_set(json_set(platform_data_records.response, ").count(), 1, "{sql}");
+    }
+
+    #[test]
+    fn a_large_record_completes_the_reassembled_document() {
+        let input = RECORD.replace(r#""count":null"#, &format!(r#""blob":"{}""#, "x".repeat(150_000)));
+        let sql = sql(&input).unwrap();
+        assert!(sql.contains("SELECT group_concat(fragment, '') AS imported, count(*) AS parts"), "{sql}");
+        assert!(sql.contains("SELECT 0, imported"));
+        assert!(sql.contains("WHERE parts = 4 ON CONFLICT"));
+    }
+
+    #[test]
+    fn a_member_that_cannot_be_a_json_path_is_refused() {
+        assert!(sql(&RECORD.replace(r#""tag":"#, r#""ta\"g":"#)).is_err());
+        assert!(sql(&RECORD.replace(r#""tag":"#, r#""ta\\g":"#)).is_err());
+    }
 }
