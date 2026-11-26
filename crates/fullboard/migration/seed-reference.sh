@@ -44,6 +44,8 @@ REFERENCE_DIR="${PARITY_REFERENCE_DIR:-}"
 REFERENCE_COMMIT="${PARITY_REFERENCE_COMMIT:-}"
 COMPOSE_PROJECT="${PARITY_COMPOSE_PROJECT:-fullboard-parity}"
 CONTAINER_SERVICE="${PARITY_REFERENCE_SERVICE:-appwrite}"
+# Keep in step with the `$entries` keys in seed-reference.php.
+SUPPORTED_IMPORTERS="projects-sql teams-sql users-sql databases-sql collections-sql records-sql storage-sql compute-sql rules-sql"
 
 fail() {
   printf 'seed-reference: %s\n' "$*" >&2
@@ -88,9 +90,9 @@ fi
 
 # Refuse an importer this adapter cannot load before touching the container.
 unsupported="$(
-  python3 - "$PLAN" <<'PY'
+  python3 - "$PLAN" "$SUPPORTED_IMPORTERS" <<'PY'
 import sys
-supported = {"projects-sql", "teams-sql", "users-sql", "databases-sql", "collections-sql", "records-sql", "storage-sql"}
+supported = set(sys.argv[2].split())
 seen = []
 with open(sys.argv[1], encoding="utf-8") as handle:
     for raw in handle:
@@ -104,7 +106,7 @@ print(" ".join(seen))
 PY
 )"
 if [ -n "$unsupported" ]; then
-  fail "unsupported reference importer(s): $unsupported (this adapter loads projects-sql, teams-sql, users-sql, databases-sql, collections-sql, records-sql and storage-sql)"
+  fail "unsupported reference importer(s): $unsupported (this adapter loads $SUPPORTED_IMPORTERS)"
 fi
 
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/seed-reference.XXXXXX")" || fail "cannot create a temporary directory"
@@ -115,7 +117,7 @@ trap cleanup EXIT INT TERM HUP
 
 # Copy only the fixtures named by the plan, so a large fixture directory does
 # not cross the container boundary and a stray file cannot be loaded.
-python3 - "$PLAN" "$FIXTURES" "$tmp_dir" "$SCRIPT_DIR" <<'PY' || fail "cannot stage the plan fixtures"
+python3 - "$PLAN" "$FIXTURES" "$tmp_dir" "$SCRIPT_DIR" "$SUPPORTED_IMPORTERS" <<'PY' || fail "cannot stage the plan fixtures"
 import hashlib
 import json
 import os
@@ -123,6 +125,7 @@ import shutil
 import sys
 
 plan, fixtures, stage, base = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+supported = set(sys.argv[5].split())
 repository = os.path.realpath(os.path.join(base, "..", "..", ".."))
 target = os.path.join(stage, "fixtures")
 blobs = os.path.join(stage, "blobs")
@@ -162,7 +165,7 @@ with open(plan, encoding="utf-8") as handle:
         if not line or line.startswith("#"):
             continue
         importer, _, fixture = line.partition(":")
-        if importer not in {"projects-sql", "teams-sql", "users-sql", "databases-sql", "collections-sql", "records-sql", "storage-sql"} or not fixture:
+        if importer not in supported or not fixture:
             sys.exit(f"invalid plan line: {line}")
         if "/" in fixture or "\\" in fixture or ".." in fixture:
             sys.exit(f"fixture must be a plain file name: {fixture}")

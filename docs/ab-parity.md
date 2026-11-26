@@ -400,6 +400,42 @@ import. Supported importers:
 | `teams-sql` | project or console teams with the fixture preference, labels and dates |
 | `storage-sql` | buckets (the `buckets` document and its `bucket_<sequence>` collection with the bucket permissions and file-security flag, as `Storage/Http/Buckets/Create.php`), completed plaintext files (bytes written to the project's storage device at the path `Files/Create.php` computes, document with the fixture sequence, dates, permissions, signature, MIME type, sizes and chunk counts) and file resource tokens (fresh secret, since fixtures carry none and the manifests normalise `/secret`) |
 | `users-sql` | project or console users with reference permissions (`read("any")` plus the user's update/delete roles), password hash fields, sessions, tokens, memberships, identities, targets, authenticators and challenges; child secrets are unwrapped from historical Appwrite envelopes and re-encrypted by the current filter. Each child gets the permissions the reference API writes (owner read/update/delete; for a membership `read("any")` plus owner and team-owner update/delete) unless the fixture sets `$permissions`: account routes delete tokens and sessions and list identities without skipping authorization, so a child without them fails with `user_unauthorized` or reads as empty |
+| `databases-sql`, `collections-sql`, `records-sql` | database metadata, collections with their physical schema and relationships, and rows, through `Database::createCollection()`/`createRelationship()`/`createDocuments()` with the fixture sequences (see the loader header) |
+| `compute-sql` | functions and sites in the project database with the fixture sequence and dates, the reference response-model default for every absent field (the rule the candidate importer applies), the active and latest deployment links and screenshots exactly as the fixture states them (nothing is inferred from the deployment list), the function's platform `schedules` row, their deployments (`read("any")`, build metadata and status as exported) and their variables (`value` re-encrypted by the `encrypt` filter, the reference team/project permissions) |
+| `rules-sql` | platform `rules` documents with the fixture `$sequence`, ID, domain, type, trigger, redirect, owner and deployment link, their `certificates` row and `ruleRecords` DNS checks |
+
+`projects-sql` also writes a project's `variables` (`resourceType` `project`).
+`fixtures/merge-project-fixtures.mjs` unions them by `$id` into
+`campaign-projects.json`, except those of `runtime-metadata-projects.jsonl`,
+whose `APPWRITE_FUNCTION_PROJECT_ID` shadow variable would change the list that
+`project-variables.json` asserts.
+
+`compute-sql` and `rules-sql` write metadata only. No build runs and no source
+or build archive is written to the reference device, so a scenario that
+executes a function, serves a site through its domain or downloads a
+deployment archive cannot pass on the reference from this seed; that is a
+reference-seeder limit, not a candidate result. Further rules:
+
+- A rule belongs to the reference project's own sequence: the fixture's
+  `projectInternalId` is the source instance's value and the reference assigns
+  project sequences itself. A rule's `deploymentInternalId` and
+  `deploymentResourceInternalId` must equal the sequence the compute seeder
+  stored for that deployment and resource, or the seed fails. A rule that names
+  a deployment absent from the plan keeps the fixture link unchanged.
+- `edgeRoutingEnabled` is a candidate routing switch with no reference column
+  and is ignored; a `cloudflareHostnameId` is refused.
+- A deployment whose fixture `$sequence` is already used by another deployment
+  of the same project (`proxy-compute.jsonl` gives `catalog-site-live` and
+  `catalog-function-live` both `921`) cannot be stored as written. The loader
+  logs a warning and lets the reference assign the sequence; the API does not
+  expose deployment sequences. Every other sequence conflict fails the seed.
+- Several compute fixtures redefine the same project resources with different
+  fields (`compute-catalog.jsonl`, `compute-activation.jsonl` and
+  `deployment-mutations-compute.jsonl` for `parity-compute-a/b`;
+  `compute-variable-resources.jsonl`, `project-variable-resources.jsonl`,
+  `worker-runtime-compute.jsonl` and `runtime-key-compute.jsonl` for
+  `parity-proxy-a/b`). Plan only one of each group: the superset
+  `deployment-mutations-compute.jsonl` and `project-variable-resources.jsonl`.
 
 Sessions are stored with the fixture's SHA-256 digest, exactly like a reference
 session, so the synthetic cookie secrets in the manifests verify. Memberships
@@ -444,6 +480,9 @@ changed.
 Importers outside that set are refused before any document is written. In
 particular, messaging rows, video rows, compute resources and site logs still
 need reference adapters. Two user
+
+particular, storage objects, messaging rows, function executions, site logs,
+site assets and Worker bundles still need reference adapters. Two user
 fixtures carry historical provider credentials that require old instance keys
 not configured here: `identities-users.jsonl` (version 7) and
 `session-provider-users.jsonl`; keep them out of a plan until those keys are

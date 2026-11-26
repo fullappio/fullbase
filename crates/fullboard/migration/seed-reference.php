@@ -18,7 +18,8 @@
  *                          (required only when a storage fixture has files)
  *
  * Supported importers are `projects-sql`, `teams-sql`, `users-sql`,
- * `databases-sql`, `collections-sql`, `records-sql` and `storage-sql`. A plan
+ * `databases-sql`, `collections-sql`, `records-sql`, `storage-sql`, `compute-sql`
+ * and `rules-sql`. A plan
  * that names any other importer is rejected before a document is written, so
  * the adapter cannot silently load a subset of the shared plan.
  *
@@ -36,6 +37,12 @@
  * document permissions are produced by `Database::createCollection()`,
  * `Database::createRelationship()` and `Database::createDocuments()` rather
  * than hand-written SQL.
+ *
+ * Functions, sites, their deployments and variables (`compute-sql`) and proxy
+ * rules with their certificate and DNS checks (`rules-sql`) are metadata only:
+ * no build runs and no artifact is written to the reference device, so a
+ * scenario that executes a function, serves a site or downloads a deployment
+ * archive still needs a real build on the reference.
  */
 
 declare(strict_types=1);
@@ -105,6 +112,8 @@ function decode_record(string $line, int $number, string $fixture): array
         ?? $record['bucket']['$id']
         ?? $record['file']['$id']
         ?? $record['token']['$id']
+        ?? $record['resource']['$id']
+        ?? $record['rule']['$id']
         ?? null;
     if (($record['kind'] ?? null) === 'part') {
         throw new SeedFailure("{$fixture} record {$number}: multipart part records are not representable; the reference local device stores the joined file");
@@ -621,6 +630,11 @@ function seed_project(
             $document->setAttribute('$updatedAt', $key['$updatedAt']);
         }
         $authorization->skip(fn () => $dbForPlatform->createDocument('keys', $document));
+    }
+
+    $variables = seed_project_variables($databaseFactory, $authorization, $project, $record);
+    if ($variables > 0) {
+        echo "project {$id}: {$variables} project variable(s)\n";
     }
 
     purge($dbForPlatform, $authorization, 'projects', $id);
@@ -2395,6 +2409,684 @@ function advance_preserved_sequences(Authorization $authorization): void
     }
 }
 
+/**
+ * The plain value of a fixture variable. Historical exports carry secrets as
+ * an `encryptedValue` Appwrite envelope; it is opened with the instance key
+ * and written back through the reference's `encrypt` filter.
+ *
+ * @param array<string, mixed> $variable
+ */
+function variable_value(array $variable, string $context): string
+{
+    $encrypted = $variable['encryptedValue'] ?? null;
+    if ($encrypted !== null) {
+        $plain = open_legacy($encrypted);
+        if (!\is_string($plain) || $plain === $encrypted) {
+            throw new SeedFailure("{$context}: encryptedValue is not an Appwrite envelope");
+        }
+
+        return $plain;
+    }
+    $value = $variable['value'] ?? null;
+    if (!\is_string($value)) {
+        throw new SeedFailure("{$context}: variable has no string value");
+    }
+
+    return $value;
+}
+
+/**
+ * Create or update one `variables` document, matching the write in
+ * Functions|Sites|Project/Http/.../Variables/Create.php. The fixture's ID,
+ * dates and secret flag are kept; `value` goes through the `encrypt` filter.
+ *
+ * @param array<string, mixed> $variable
+ * @param list<string> $permissions
+ */
+function seed_variable(
+    Database $dbForProject,
+    Authorization $authorization,
+    array $variable,
+    string $resourceType,
+    string $resourceId,
+    string $resourceInternalId,
+    array $permissions,
+    string $context,
+): void {
+    $id = assert_seed_id($variable['$id'] ?? null, "{$context}: variable");
+    $context = "{$context}/variables/{$id}";
+    $key = $variable['key'] ?? null;
+    if (!\is_string($key) || $key === '' || \strlen($key) > 255) {
+        throw new SeedFailure("{$context}: invalid variable key");
+    }
+    foreach (['resourceType' => $resourceType, 'resourceId' => $resourceId] as $field => $expected) {
+        $declared = $variable[$field] ?? null;
+        if ($declared !== null && $declared !== $expected) {
+            throw new SeedFailure("{$context}: {$field} is " . \json_encode($declared) . ", owner is " . \json_encode($expected));
+        }
+    }
+    $secret = $variable['secret'] ?? false;
+    if (!\is_bool($secret) && $secret !== null) {
+        throw new SeedFailure("{$context}: secret must be a boolean");
+    }
+    $secret = $secret === true;
+    $searchOwner = $resourceType === 'project' ? [$id, $key, 'project'] : [$id, $resourceId, $key, $resourceType];
+
+    $fields = [
+        '$id' => $id,
+        '$permissions' => $permissions,
+        'resourceInternalId' => $resourceInternalId,
+        'resourceId' => $resourceId,
+        'resourceType' => $resourceType,
+        'key' => $key,
+        'value' => variable_value($variable, $context),
+        'secret' => $secret,
+        'description' => \is_string($variable['description'] ?? null) ? $variable['description'] : '',
+        'search' => \implode(' ', $searchOwner),
+    ];
+    foreach (['$createdAt', '$updatedAt'] as $field) {
+        if (\is_string($variable[$field] ?? null) && $variable[$field] !== '') {
+            $fields[$field] = $variable[$field];
+        }
+    }
+
+    $existing = $authorization->skip(fn () => $dbForProject->getDocument('variables', $id));
+    if ($existing->isEmpty()) {
+        $authorization->skip(fn () => $dbForProject->createDocument('variables', new Document($fields)));
+    } else {
+        if ($existing->getAttribute('resourceType') !== $resourceType || $existing->getAttribute('resourceId') !== $resourceId) {
+            throw new SeedFailure("{$context}: already exists for another resource; use a fresh reference state");
+        }
+        $authorization->skip(fn () => $dbForProject->updateDocument('variables', $id, new Document($fields)));
+    }
+    purge($dbForProject, $authorization, 'variables', $id);
+}
+
+/**
+ * Project-level variables from a project fixture (`variables`, or the
+ * historical `varsProject`), written like Project/Http/Project/Variables/Create.php.
+ *
+ * @param array<string, mixed> $record
+ */
+function seed_project_variables(Provisioner $databaseFactory, Authorization $authorization, Document $project, array $record): int
+{
+    $variables = $record['variables'] ?? $record['varsProject'] ?? [];
+    if ($variables === null || $variables === []) {
+        return 0;
+    }
+    if (!\is_array($variables) || !\array_is_list($variables)) {
+        throw new SeedFailure("{$project->getId()}: variables must be an array");
+    }
+    $dbForProject = $databaseFactory->project($project);
+    $dbForProject->setPreserveDates(true);
+    foreach ($variables as $index => $variable) {
+        if (!\is_array($variable)) {
+            throw new SeedFailure("{$project->getId()}: variable {$index} must be an object");
+        }
+        seed_variable($dbForProject, $authorization, $variable, 'project', '', '', [], $project->getId());
+    }
+
+    return \count($variables);
+}
+
+/**
+ * Upsert one document while keeping the fixture `$sequence`. A document that
+ * already exists with another sequence fails, like the database seeders. When
+ * the sequence is already taken by a different document of the same
+ * collection, the fixture cannot be stored as written; `$collisionPolicy`
+ * decides between failing and letting the reference assign its own sequence
+ * (reported in the log, never silent).
+ *
+ * @param array<string, mixed> $fields
+ */
+function upsert_with_sequence(
+    Database $db,
+    Authorization $authorization,
+    string $collection,
+    array $fields,
+    string $context,
+    bool $allowSequenceReassignment = false,
+): Document {
+    $id = $fields['$id'];
+    $sequence = isset($fields['$sequence']) ? (string) $fields['$sequence'] : null;
+    $existing = $authorization->skip(fn () => $db->getDocument($collection, $id));
+    if (!$existing->isEmpty()) {
+        if ($sequence !== null && (string) $existing->getSequence() !== $sequence) {
+            throw new SeedFailure(
+                "{$context}: already exists with sequence {$existing->getSequence()}, fixture says {$sequence}; use a fresh reference state",
+            );
+        }
+        unset($fields['$sequence']);
+        $document = $authorization->skip(fn () => $db->updateDocument($collection, $id, new Document($fields)));
+        purge($db, $authorization, $collection, $id);
+
+        return $document;
+    }
+
+    if ($sequence !== null) {
+        $taken = $authorization->skip(fn () => $db->findOne($collection, [Query::equal('$sequence', [$sequence])]));
+        if (!$taken->isEmpty()) {
+            if (!$allowSequenceReassignment) {
+                throw new SeedFailure("{$context}: sequence {$sequence} is already used by {$collection}/{$taken->getId()}");
+            }
+            echo "{$context}: warning: sequence {$sequence} is already used by {$collection}/{$taken->getId()}; "
+                . "the reference assigns its own (fixture collision, not representable)\n";
+            unset($fields['$sequence']);
+            $sequence = null;
+        }
+    }
+
+    $document = new Document($fields);
+    $created = $authorization->skip(fn () => $sequence === null
+        ? $db->createDocument($collection, $document)
+        : $db->withPreserveSequence(true, fn () => $db->createDocument($collection, $document)));
+    purge($db, $authorization, $collection, $id);
+
+    return $created;
+}
+
+/**
+ * The team that owns a project. The project seeder stores the fixture's
+ * `teamId` (empty for most synthetic projects) and links the owning team by
+ * `teamInternalId`, so resolve the team from that sequence when needed.
+ */
+function project_team_id(Database $dbForPlatform, Authorization $authorization, Document $project): string
+{
+    $teamId = (string) $project->getAttribute('teamId', '');
+    if ($teamId !== '') {
+        return $teamId;
+    }
+    $sequence = (string) $project->getAttribute('teamInternalId', '');
+    $team = $sequence === ''
+        ? new Document()
+        : $authorization->skip(fn () => $dbForPlatform->findOne('teams', [Query::equal('$sequence', [$sequence])]));
+    if ($team->isEmpty()) {
+        throw new SeedFailure("{$project->getId()}: project has no owning team");
+    }
+
+    return $team->getId();
+}
+
+/**
+ * Defaults for fields a compute fixture leaves out. The candidate importer
+ * (`compute_models::document`) fills an absent field with the reference
+ * response model's default, so the reference seed uses the same rule:
+ * `Response\Model\Func|Site|Deployment` defaults for every writable
+ * attribute they describe. A `null` model default leaves the collection
+ * default in place. The remaining linkage fields (`deploymentInternalId`,
+ * `scheduleId`, repository IDs) start empty, as the create routes write them.
+ *
+ * @return array<string, mixed>
+ */
+function compute_defaults(string $collection): array
+{
+    $model = match ($collection) {
+        'functions' => new \Appwrite\Utopia\Response\Model\Func(),
+        'sites' => new \Appwrite\Utopia\Response\Model\Site(),
+        'deployments' => new \Appwrite\Utopia\Response\Model\Deployment(),
+        default => throw new SeedFailure("no response model for {$collection}"),
+    };
+    $writable = \array_flip(writable_keys('projects', $collection));
+    $defaults = [];
+    foreach ($model->getRules() as $key => $rule) {
+        if (!isset($writable[$key]) || !\array_key_exists('default', $rule) || $rule['default'] === null) {
+            continue;
+        }
+        $defaults[$key] = $rule['default'];
+    }
+    // The model has no date default: an empty string is not a datetime.
+    foreach (['deploymentCreatedAt', 'latestDeploymentCreatedAt', 'buildStartedAt', 'buildEndedAt'] as $key) {
+        if (($defaults[$key] ?? null) === '') {
+            unset($defaults[$key]);
+        }
+    }
+
+    $linkage = [
+        'deploymentInternalId' => '',
+        'installationInternalId' => '',
+        'repositoryId' => '',
+        'repositoryInternalId' => '',
+        'scheduleInternalId' => '',
+        'scheduleId' => '',
+        'sourcePath' => '',
+        'buildPath' => '',
+    ];
+    $defaults += \array_intersect_key($linkage, $writable);
+
+    return $defaults;
+}
+
+/**
+ * A `compute-sql` record: one function or site, its deployments and its
+ * variables, written to the project database like the reference's create
+ * routes would leave them. Sequences, dates, the active and latest deployment
+ * links, screenshots and build metadata are kept; build artifacts are not
+ * produced (no `sourcePath`/`buildPath` file exists on the reference device
+ * unless the fixture names one), so executing, serving or downloading a seeded
+ * deployment is outside what this adapter can make true.
+ *
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ */
+function seed_compute(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $record,
+): void {
+    $projectId = $record['projectId'] ?? null;
+    if (!\is_string($projectId) || $projectId === '') {
+        throw new SeedFailure('compute record has no projectId');
+    }
+    $kind = match ($record['resourceType'] ?? null) {
+        'function', 'functions' => 'function',
+        'site', 'sites' => 'site',
+        default => throw new SeedFailure("{$projectId}: unknown compute resourceType " . \json_encode($record['resourceType'] ?? null)),
+    };
+    $collection = $kind . 's';
+    $resource = $record['resource'] ?? null;
+    if (!\is_array($resource)) {
+        throw new SeedFailure("{$projectId}: compute record has no resource object");
+    }
+    $id = assert_seed_id($resource['$id'] ?? null, "{$projectId}: {$kind}");
+    $context = "{$projectId}/{$collection}/{$id}";
+    $sequence = source_sequence($resource['$sequence'] ?? null, $context);
+    $builds = $record['deployments'] ?? [];
+    if (!\is_array($builds) || !\array_is_list($builds)) {
+        throw new SeedFailure("{$context}: deployments must be an array");
+    }
+
+    [$dbForProject, , $project] = load_project_database(
+        $dbForPlatform,
+        $databaseFactory,
+        $authorization,
+        $databases,
+        $projectId,
+    );
+    if ($project->isEmpty()) {
+        throw new SeedFailure("{$context}: the console project cannot own a {$kind}");
+    }
+
+    // Deployments first, so the resource can point at their stored sequence.
+    $stored = [];
+    foreach ($builds as $index => $build) {
+        if (!\is_array($build)) {
+            throw new SeedFailure("{$context}: deployment {$index} must be an object");
+        }
+        $buildId = assert_seed_id($build['$id'] ?? null, "{$context}: deployment {$index}");
+        $buildContext = "{$projectId}/deployments/{$buildId}";
+        $buildSequence = source_sequence($build['$sequence'] ?? null, $buildContext);
+        if (($build['resourceId'] ?? null) !== $id) {
+            throw new SeedFailure("{$buildContext}: resourceId does not name {$id}");
+        }
+        if ((string) source_sequence($build['resourceInternalId'] ?? null, $buildContext) !== (string) $sequence) {
+            throw new SeedFailure("{$buildContext}: resourceInternalId does not match {$collection}/{$id} sequence {$sequence}");
+        }
+        $type = $build['resourceType'] ?? '';
+        if ($type === null) {
+            $type = '';
+        }
+        if (!\in_array($type, [$collection, ''], true) || ($type === '' && $kind !== 'function')) {
+            throw new SeedFailure("{$buildContext}: resourceType " . \json_encode($type) . " does not belong to a {$kind}");
+        }
+        if (!\is_string($build['status'] ?? null) || $build['status'] === '' || \strlen($build['status']) > 16) {
+            throw new SeedFailure("{$buildContext}: invalid status");
+        }
+        if (!\is_string($build['$createdAt'] ?? null) || $build['$createdAt'] === '') {
+            throw new SeedFailure("{$buildContext}: missing \$createdAt");
+        }
+
+        $fields = compute_defaults('deployments');
+        foreach (writable_keys('projects', 'deployments') as $key) {
+            if (\array_key_exists($key, $build) && $build[$key] !== null) {
+                $fields[$key] = $build[$key];
+            }
+        }
+        $fields['resourceId'] = $id;
+        $fields['resourceInternalId'] = (string) $sequence;
+        $fields['resourceType'] = $type;
+        // Deployments are readable by anyone with project access, as
+        // Deployments::permissions() writes them.
+        $fields['$permissions'] = [DbPermission::read(Role::any())];
+        $fields['$id'] = $buildId;
+        $fields['$sequence'] = (string) $buildSequence;
+        foreach (['$createdAt', '$updatedAt'] as $field) {
+            if (\is_string($build[$field] ?? null) && $build[$field] !== '') {
+                $fields[$field] = $build[$field];
+            }
+        }
+        $fields['$updatedAt'] ??= $fields['$createdAt'];
+
+        $document = upsert_with_sequence($dbForProject, $authorization, 'deployments', $fields, $buildContext, true);
+        if ($document->getAttribute('resourceInternalId') !== (string) $sequence) {
+            throw new SeedFailure("{$buildContext}: already belongs to another resource; use a fresh reference state");
+        }
+        $stored[$buildId] = $document;
+        echo "deployment {$buildContext}: loaded\n";
+    }
+
+    $fields = compute_defaults($collection);
+    foreach (writable_keys('projects', $collection) as $key) {
+        if (\array_key_exists($key, $resource) && $resource[$key] !== null) {
+            $fields[$key] = $resource[$key];
+        }
+    }
+    foreach (['execute', 'events', 'scopes', 'providerBranches', 'providerPaths'] as $key) {
+        if (\array_key_exists($key, $fields) && (!\is_array($fields[$key]) || !\array_is_list($fields[$key]))) {
+            throw new SeedFailure("{$context}: {$key} must be an array");
+        }
+    }
+    foreach (['enabled', 'live', 'logging'] as $key) {
+        if (!\is_bool($fields[$key])) {
+            throw new SeedFailure("{$context}: {$key} must be a boolean");
+        }
+    }
+
+    $active = \is_string($resource['deploymentId'] ?? null) ? $resource['deploymentId'] : '';
+    if ($active !== '') {
+        $deployment = $stored[$active]
+            ?? $authorization->skip(fn () => $dbForProject->getDocument('deployments', $active));
+        if ($deployment->isEmpty() || $deployment->getAttribute('resourceInternalId') !== (string) $sequence) {
+            throw new SeedFailure("{$context}: active deployment {$active} is not one of its deployments");
+        }
+        $fields['deploymentId'] = $active;
+        $fields['deploymentInternalId'] = (string) $deployment->getSequence();
+    } else {
+        $fields['deploymentId'] = '';
+        $fields['deploymentInternalId'] = '';
+    }
+
+    // The latest deployment, its dates and the screenshots are taken from the
+    // fixture only, never inferred from the deployment list: the candidate
+    // importer reads the same fixture without inference, and an absent field
+    // keeps the response-model default on both sides.
+    $latestId = \is_string($resource['latestDeploymentId'] ?? null) ? $resource['latestDeploymentId'] : '';
+    if ($latestId !== '') {
+        $latest = $stored[$latestId]
+            ?? $authorization->skip(fn () => $dbForProject->getDocument('deployments', $latestId));
+        if ($latest->isEmpty() || $latest->getAttribute('resourceInternalId') !== (string) $sequence) {
+            throw new SeedFailure("{$context}: latest deployment {$latestId} is not one of its deployments");
+        }
+        $fields['latestDeploymentInternalId'] = (string) $latest->getSequence();
+    }
+
+    $fields['search'] = \implode(' ', [
+        $id,
+        (string) $fields['name'],
+        (string) $fields['description'],
+        (string) ($kind === 'function' ? $fields['runtime'] : $fields['framework']),
+    ]);
+    $fields['$id'] = $id;
+    $fields['$sequence'] = (string) $sequence;
+    $fields['$permissions'] = [];
+    foreach (['$createdAt', '$updatedAt'] as $field) {
+        if (\is_string($resource[$field] ?? null) && $resource[$field] !== '') {
+            $fields[$field] = $resource[$field];
+        }
+    }
+
+    $document = upsert_with_sequence($dbForProject, $authorization, $collection, $fields, $context);
+
+    if ($kind === 'function') {
+        // Functions/Http/Functions/Create.php always creates the schedule;
+        // Update.php keeps it active only for a scheduled, deployed function.
+        $scheduleFields = [
+            'region' => (string) $project->getAttribute('region', 'default'),
+            'resourceType' => SCHEDULE_RESOURCE_TYPE_FUNCTION,
+            'resourceId' => $id,
+            'resourceInternalId' => (string) $document->getSequence(),
+            'resourceUpdatedAt' => $document->getUpdatedAt(),
+            'projectId' => $projectId,
+            'projectInternalId' => (string) $project->getSequence(),
+            'schedule' => (string) $document->getAttribute('schedule', ''),
+            'interval' => (int) $document->getAttribute('interval', 0),
+            'active' => ($document->getAttribute('schedule', '') !== '' || (int) $document->getAttribute('interval', 0) !== 0)
+                && $document->getAttribute('deploymentId', '') !== '',
+        ];
+        $scheduleId = (string) $document->getAttribute('scheduleId', '');
+        $schedule = $scheduleId === ''
+            ? new Document()
+            : $authorization->skip(fn () => $dbForPlatform->getDocument('schedules', $scheduleId));
+        if ($schedule->isEmpty()) {
+            $schedule = $authorization->skip(fn () => $dbForPlatform->createDocument('schedules', new Document(
+                ($scheduleId === '' ? [] : ['$id' => $scheduleId]) + $scheduleFields,
+            )));
+        } else {
+            $schedule = $authorization->skip(fn () => $dbForPlatform->updateDocument('schedules', $schedule->getId(), new Document($scheduleFields)));
+        }
+        // Linking the schedule is part of creating the function, not a later
+        // edit: keep the fixture's update date.
+        $document = $authorization->skip(fn () => $dbForProject->updateDocument('functions', $id, new Document([
+            'scheduleId' => $schedule->getId(),
+            'scheduleInternalId' => (string) $schedule->getSequence(),
+            '$updatedAt' => $document->getUpdatedAt(),
+        ])));
+        purge($dbForProject, $authorization, 'functions', $id);
+    }
+
+    $variables = $resource['vars'] ?? [];
+    if ($variables === null) {
+        $variables = [];
+    }
+    if (!\is_array($variables) || !\array_is_list($variables)) {
+        throw new SeedFailure("{$context}: vars must be an array");
+    }
+    $permissions = (new class () {
+        use \Appwrite\Platform\Permission;
+    })->getPermissions(project_team_id($dbForPlatform, $authorization, $project), $projectId);
+    foreach ($variables as $index => $variable) {
+        if (!\is_array($variable)) {
+            throw new SeedFailure("{$context}: variable {$index} must be an object");
+        }
+        seed_variable(
+            $dbForProject,
+            $authorization,
+            $variable,
+            $kind,
+            $id,
+            (string) $document->getSequence(),
+            $permissions,
+            $context,
+        );
+    }
+
+    echo "{$kind} {$context}: loaded with " . \count($builds) . ' deployment(s) and ' . \count($variables) . " variable(s)\n";
+}
+
+/**
+ * A `rules-sql` record: one platform `rules` document, its certificate and its
+ * DNS check rows, written like Proxy/Action::createRule() and
+ * Proxy/Action::updateRecords(). The rule belongs to the reference project's
+ * own sequence (the fixture's `projectInternalId` is the source instance's
+ * value); deployment links must match the deployments the compute seeder
+ * stored. `edgeRoutingEnabled` is a candidate routing switch with no
+ * reference column and is ignored; a Cloudflare hostname binding has no
+ * reference equivalent and is refused.
+ *
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ */
+function seed_rule(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $record,
+): void {
+    $projectId = $record['projectId'] ?? null;
+    if (!\is_string($projectId) || $projectId === '' || $projectId === 'console') {
+        throw new SeedFailure('rule record has no project');
+    }
+    $rule = $record['rule'] ?? null;
+    if (!\is_array($rule)) {
+        throw new SeedFailure("{$projectId}: rule record has no rule object");
+    }
+    $id = assert_seed_id($rule['$id'] ?? null, "{$projectId}: rule");
+    $context = "{$projectId}/rules/{$id}";
+    if (($record['cloudflareHostnameId'] ?? null) !== null) {
+        throw new SeedFailure("{$context}: Cloudflare hostname bindings have no reference representation");
+    }
+    if (isset($rule['projectId']) && $rule['projectId'] !== $projectId) {
+        throw new SeedFailure("{$context}: rule projectId differs from the record projectId");
+    }
+    $domain = \is_string($rule['domain'] ?? null) ? \strtolower($rule['domain']) : '';
+    if ($domain === '') {
+        throw new SeedFailure("{$context}: missing domain");
+    }
+    $type = $rule['type'] ?? null;
+    if (!\in_array($type, ['api', 'redirect', 'deployment'], true)) {
+        throw new SeedFailure("{$context}: invalid rule type");
+    }
+    $status = $rule['status'] ?? null;
+    if (!\in_array($status, [RULE_STATUS_CREATED, RULE_STATUS_CERTIFICATE_GENERATING, RULE_STATUS_CERTIFICATE_GENERATION_FAILED, RULE_STATUS_VERIFIED], true)) {
+        throw new SeedFailure("{$context}: invalid rule status");
+    }
+    $resourceType = \is_string($rule['deploymentResourceType'] ?? null) ? $rule['deploymentResourceType'] : '';
+    if (!\in_array($resourceType, ['', 'function', 'site'], true)) {
+        throw new SeedFailure("{$context}: invalid deployment resource type");
+    }
+
+    [$dbForProject, , $project] = load_project_database(
+        $dbForPlatform,
+        $databaseFactory,
+        $authorization,
+        $databases,
+        $projectId,
+    );
+
+    $resourceId = \is_string($rule['deploymentResourceId'] ?? null) ? $rule['deploymentResourceId'] : '';
+    $resourceInternalId = \is_string($rule['deploymentResourceInternalId'] ?? null) ? $rule['deploymentResourceInternalId'] : '';
+    $deploymentId = \is_string($rule['deploymentId'] ?? null) ? $rule['deploymentId'] : '';
+    $deploymentInternalId = \is_string($rule['deploymentInternalId'] ?? null) ? $rule['deploymentInternalId'] : '';
+    if ($resourceType !== '' && $resourceId !== '') {
+        $owner = $authorization->skip(fn () => $dbForProject->getDocument($resourceType . 's', $resourceId));
+        if (!$owner->isEmpty()) {
+            if ($resourceInternalId !== '' && $resourceInternalId !== (string) $owner->getSequence()) {
+                throw new SeedFailure("{$context}: deploymentResourceInternalId {$resourceInternalId} differs from {$resourceType} {$resourceId} sequence {$owner->getSequence()}");
+            }
+            $resourceInternalId = (string) $owner->getSequence();
+        }
+    }
+    if ($deploymentId !== '') {
+        $deployment = $authorization->skip(fn () => $dbForProject->getDocument('deployments', $deploymentId));
+        if (!$deployment->isEmpty()) {
+            if ($deploymentInternalId !== '' && $deploymentInternalId !== (string) $deployment->getSequence()) {
+                throw new SeedFailure("{$context}: deploymentInternalId {$deploymentInternalId} differs from deployment {$deploymentId} sequence {$deployment->getSequence()}");
+            }
+            if ($resourceId !== '' && $deployment->getAttribute('resourceId') !== $resourceId) {
+                throw new SeedFailure("{$context}: deployment {$deploymentId} belongs to {$deployment->getAttribute('resourceId')}, not {$resourceId}");
+            }
+            $deploymentInternalId = (string) $deployment->getSequence();
+        }
+    }
+
+    $certificate = $record['certificate'] ?? null;
+    $certificateId = \is_string($rule['certificateId'] ?? null) ? $rule['certificateId'] : '';
+    if ($certificate !== null) {
+        if (!\is_array($certificate)) {
+            throw new SeedFailure("{$context}: certificate must be an object");
+        }
+        $certificateFields = [
+            'domain' => $domain,
+            'logs' => \is_string($certificate['logs'] ?? null) ? $certificate['logs'] : '',
+            'renewDate' => \is_string($certificate['renewDate'] ?? null) && $certificate['renewDate'] !== '' ? $certificate['renewDate'] : null,
+            'expireDate' => \is_string($certificate['expireDate'] ?? null) && $certificate['expireDate'] !== '' ? $certificate['expireDate'] : null,
+            'issueDate' => \is_string($certificate['issueDate'] ?? null) && $certificate['issueDate'] !== '' ? $certificate['issueDate'] : null,
+            'status' => \is_string($certificate['status'] ?? null) ? $certificate['status'] : '',
+            'attempts' => \is_int($certificate['attempts'] ?? null) ? $certificate['attempts'] : 0,
+        ];
+        $existing = $authorization->skip(fn () => $dbForPlatform->findOne('certificates', [Query::equal('domain', [$domain])]));
+        $stored = $existing->isEmpty()
+            ? $authorization->skip(fn () => $dbForPlatform->createDocument('certificates', new Document(
+                ($certificateId === '' ? [] : ['$id' => $certificateId]) + $certificateFields,
+            )))
+            : $authorization->skip(fn () => $dbForPlatform->updateDocument('certificates', $existing->getId(), new Document($certificateFields)));
+        $certificateId = $stored->getId();
+    }
+
+    $branch = \is_string($rule['deploymentVcsProviderBranch'] ?? null) ? $rule['deploymentVcsProviderBranch'] : '';
+    $fields = [
+        '$id' => $id,
+        '$permissions' => [],
+        'projectId' => $projectId,
+        'projectInternalId' => (string) $project->getSequence(),
+        'domain' => $domain,
+        'type' => $type,
+        'trigger' => \is_string($rule['trigger'] ?? null) ? $rule['trigger'] : '',
+        'redirectUrl' => \is_string($rule['redirectUrl'] ?? null) ? $rule['redirectUrl'] : '',
+        'redirectStatusCode' => \is_int($rule['redirectStatusCode'] ?? null)
+            ? $rule['redirectStatusCode']
+            : ($type === 'redirect' ? 301 : null),
+        'deploymentResourceType' => $resourceType,
+        'deploymentId' => $deploymentId,
+        'deploymentInternalId' => $deploymentInternalId,
+        'deploymentResourceId' => $resourceId,
+        'deploymentResourceInternalId' => $resourceInternalId,
+        'deploymentVcsProviderBranch' => $branch,
+        'status' => $status,
+        'certificateId' => $certificateId,
+        'search' => \implode(' ', \array_filter([$id, $domain, $branch], fn (string $part) => $part !== '')),
+        'owner' => \is_string($rule['owner'] ?? null) ? $rule['owner'] : '',
+        'region' => \is_string($rule['region'] ?? null) && $rule['region'] !== ''
+            ? $rule['region']
+            : (string) $project->getAttribute('region', 'default'),
+        'logs' => \is_string($rule['logs'] ?? null) ? $rule['logs'] : '',
+    ];
+    if (isset($rule['$sequence'])) {
+        $fields['$sequence'] = (string) source_sequence($rule['$sequence'], $context);
+    }
+    foreach (['$createdAt', '$updatedAt'] as $field) {
+        if (\is_string($rule[$field] ?? null) && $rule[$field] !== '') {
+            $fields[$field] = $rule[$field];
+        }
+    }
+    $taken = $authorization->skip(fn () => $dbForPlatform->findOne('rules', [Query::equal('domain', [$domain])]));
+    if (!$taken->isEmpty() && $taken->getId() !== $id) {
+        throw new SeedFailure("{$context}: domain {$domain} already belongs to rule {$taken->getId()}");
+    }
+    $stored = upsert_with_sequence($dbForPlatform, $authorization, 'rules', $fields, $context);
+
+    $records = $rule['records'] ?? [];
+    if (!\is_array($records) || !\array_is_list($records)) {
+        throw new SeedFailure("{$context}: records must be an array");
+    }
+    foreach ($records as $index => $dns) {
+        if (!\is_array($dns) || !\is_string($dns['type'] ?? null) || $dns['type'] === '') {
+            throw new SeedFailure("{$context}: DNS record {$index} has no type");
+        }
+        $recordId = \is_string($dns['$id'] ?? null) && $dns['$id'] !== ''
+            ? assert_seed_id($dns['$id'], "{$context}: DNS record {$index}")
+            : \md5($stored->getSequence() . ':' . $dns['type']);
+        $current = $dns['current'] ?? [];
+        if (!\is_array($current) || !\array_is_list($current)) {
+            throw new SeedFailure("{$context}: DNS record {$index} current must be an array");
+        }
+        $recordFields = [
+            '$id' => $recordId,
+            '$permissions' => [],
+            'projectInternalId' => (string) $project->getSequence(),
+            'ruleInternalId' => (string) $stored->getSequence(),
+            'ruleId' => $id,
+            'type' => $dns['type'],
+            'name' => \is_string($dns['name'] ?? null) ? $dns['name'] : '',
+            'expected' => \is_string($dns['expected'] ?? null) ? $dns['expected'] : '',
+            'current' => \array_values(\array_filter($current, 'is_string')),
+            'status' => \is_string($dns['status'] ?? null) ? $dns['status'] : '',
+            'message' => \is_string($dns['message'] ?? null) ? $dns['message'] : '',
+            'required' => ($dns['required'] ?? false) === true,
+        ];
+        foreach (['$createdAt', '$updatedAt'] as $field) {
+            if (\is_string($dns[$field] ?? null) && $dns[$field] !== '') {
+                $recordFields[$field] = $dns[$field];
+            }
+        }
+        upsert_with_sequence($dbForPlatform, $authorization, 'ruleRecords', $recordFields, "{$context}/records/{$recordId}");
+    }
+    purge($dbForPlatform, $authorization, 'rules', $id);
+    echo "rule {$context}: loaded ({$domain})\n";
+}
+
 $failure = null;
 
 run(function () use (&$failure): void {
@@ -2416,6 +3108,8 @@ run(function () use (&$failure): void {
             'collections-sql' => [],
             'records-sql' => [],
             'storage-sql' => [],
+            'compute-sql' => [],
+            'rules-sql' => [],
         ];
         $lines = \file($planPath, FILE_IGNORE_NEW_LINES);
         if ($lines === false) {
@@ -2557,6 +3251,23 @@ run(function () use (&$failure): void {
             }
         }
 
+        // Functions and sites before rules: a rule's deployment link is checked
+        // against the deployment the compute seeder stored.
+        foreach ($entries['compute-sql'] as ['record' => $record, 'fixture' => $fixture]) {
+            try {
+                seed_compute($dbForPlatform, $databaseFactory, $authorization, $databases, $record);
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            }
+        }
+        foreach ($entries['rules-sql'] as ['record' => $record, 'fixture' => $fixture]) {
+            try {
+                seed_rule($dbForPlatform, $databaseFactory, $authorization, $databases, $record);
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            }
+        }
+
         advance_preserved_sequences($authorization);
 
         foreach ($entries['teams-sql'] as ['record' => $record]) {
@@ -2601,8 +3312,10 @@ run(function () use (&$failure): void {
             \count($entries['users-sql']), ' user, ',
             \count($entries['databases-sql']), ' database, ',
             \count($entries['collections-sql']), ' collection, ',
-            \count($entries['records-sql']), ' record and ',
-            \count($entries['storage-sql']), ' storage fixture record(s); platform now has ',
+            \count($entries['records-sql']), ' record, ',
+            \count($entries['storage-sql']), ' storage, ',
+            \count($entries['compute-sql']), ' compute and ',
+            \count($entries['rules-sql']), ' rule fixture record(s); platform now has ',
             "{$projectCount} project(s), {$keyCount} key(s)\n";
     } catch (\Throwable $error) {
         $failure = $error;
