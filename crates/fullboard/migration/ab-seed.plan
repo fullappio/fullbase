@@ -52,6 +52,7 @@ users-sql:teams-users.jsonl
 users-sql:session-jwt-users.jsonl
 users-sql:presences-users.jsonl
 users-sql:identities-campaign-users.jsonl
+devices-sql:account-devices.jsonl
 databases-sql:bulk-records-databases.jsonl
 databases-sql:cascade-databases.jsonl
 databases-sql:cascade-oneway-databases.jsonl
