@@ -107,9 +107,10 @@ tables it writes. Function names are stable; line numbers drift.
 | `presences-sql` | `src/presences.rs` `write_sql` | `{projectId, presence}` | `platform_presences` | upsert by `(project_id,id)` |
 | `messaging-sql` | `src/messaging.rs` `write_sql` (+ `messaging/{message,push_ledger}.rs`) | `{projectId, topic\|subscriber\|provider\|message\|pushLedger}` | `platform_messaging_topics`, `_subscribers`, `_provider_catalog`, `_messages`, `_push_ledger` | upsert by `(project_id,id)`; sequences preserved |
 | `databases-sql` | `src/databases.rs` `write_sql` | `{projectId, database}` | `platform_database_catalog` | upsert by `(project_id,id)` |
-| `collections-sql` | `src/collections.rs` `write_sql` | `{projectId, collection, attributeDetails?}` | `platform_collection_catalog`, `platform_collection_schema` | upsert catalog+schema; delete schema keys absent from the export |
-| `records-sql` | `src/records.rs` `write_sql` | `{projectId, document\|row}` | `platform_data_records`, `platform_record_import_parts` (staging), `platform_record_relations` (derived at the end of the file) | upsert by `(project,database,collection,id)`; relation rows derived from the imported records and the collection schema |
+| `collections-sql` | `src/collections.rs` `write_sql` | `{projectId, collection, attributeDetails?}` | `platform_collection_catalog`, `platform_collection_schema` | upsert catalog; schema keys merged: a stored key keeps its position and takes the file's definition, a new key is appended, a key absent from the file is kept |
+| `records-sql` | `src/records.rs` `write_sql` | `{projectId, document\|row}` | `platform_data_records`, `platform_record_import_parts` (staging), `platform_record_relations` (derived at the end of the file) | upsert by `(project,database,collection,id)`: same sequence merges the supplied members into the stored record, a different sequence replaces it; an available non-relationship schema attribute the record lacks is stored as its default or `null`; relation rows derived from the imported records and the collection schema |
 | `record-relations-sql` | `src/records.rs` `write_relations_sql` | same record JSONL as `records-sql` | `platform_record_relations` | re-derives junction rows for the `(project,database)` scopes in the file from **already imported** records and schema; `ON CONFLICT DO NOTHING`, safe to re-run |
+| `transactions-sql` | `src/transactions.rs` `write_sql` | `{projectId, transaction, logs[]}` (reference `transactions` document + `transactionLogs`) | `platform_transactions`, `platform_transaction_operations` | upsert by `(project_id,id)`; journal positions upserted and trimmed to the file's logs; only `create` logs; the schema revision is read from the imported collection, so a log for a missing collection fails |
 | `storage-sql` | `src/storage.rs` `write_sql` | `{kind: bucket\|file\|file_token, projectId, …}` | `platform_storage_buckets`, `platform_storage_files`, `platform_file_tokens` | upsert; bucket generation and object key preserved |
 | `storage-objects` | `src/storage.rs` `write_objects` | same file stream | R2 manifest (no table) | manifest of SHA-256, size, key |
 | `avatars-objects` | `src/storage.rs` `avatars_objects` | the `avatars-sql` JSONL + `<blob-root>` + `<output-dir>` | R2 manifest `objects.jsonl` + coverage (no table) | prepare-only: opens each blob once, verifies size/MIME by magic bytes and the namespaced key; writes `{project}/avatars/{users,teams}/{owner}/{photo}`. No upload twin |
@@ -497,6 +498,7 @@ requires "accès publics fermés", `rfc/migration-rust-cloudflare.md:290`).
 7.  rules-sql                                needs deployments for deployment rules
 8.  databases-sql → collections-sql → records-sql
     record-relations-sql                     re-derives junctions; records-sql already does it
+    transactions-sql                         open transactions; needs their collections
 9.  storage-objects → storage-sql            R2 first, then rows
 10. site-assets
 11. site-logs-sql, function-executions-sql

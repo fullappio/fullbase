@@ -400,7 +400,7 @@ import. Supported importers:
 | `teams-sql` | project or console teams with the fixture preference, labels and dates |
 | `storage-sql` | buckets (the `buckets` document and its `bucket_<sequence>` collection with the bucket permissions and file-security flag, as `Storage/Http/Buckets/Create.php`), completed plaintext files (bytes written to the project's storage device at the path `Files/Create.php` computes, document with the fixture sequence, dates, permissions, signature, MIME type, sizes and chunk counts) and file resource tokens (fresh secret, since fixtures carry none and the manifests normalise `/secret`) |
 | `users-sql` | project or console users with reference permissions (`read("any")` plus the user's update/delete roles), password hash fields, sessions, tokens, memberships, identities, targets, authenticators and challenges; child secrets are unwrapped from historical Appwrite envelopes and re-encrypted by the current filter. Each child gets the permissions the reference API writes (owner read/update/delete; for a membership `read("any")` plus owner and team-owner update/delete) unless the fixture sets `$permissions`: account routes delete tokens and sessions and list identities without skipping authorization, so a child without them fails with `user_unauthorized` or reads as empty |
-| `databases-sql`, `collections-sql`, `records-sql` | database metadata, collections with their physical schema and relationships, and rows, through `Database::createCollection()`/`createRelationship()`/`createDocuments()` with the fixture sequences (see the loader header) |
+| `databases-sql`, `collections-sql`, `records-sql` | database, collection, attribute and index metadata with the fixture sequences, the physical collections, relationships and documents (`seed_database`, `seed_collection`, `seed_record`) |
 | `compute-sql` | functions and sites in the project database with the fixture sequence and dates, the reference response-model default for every absent field (the rule the candidate importer applies), the active and latest deployment links and screenshots exactly as the fixture states them (nothing is inferred from the deployment list), the function's platform `schedules` row, their deployments (`read("any")`, build metadata and status as exported) and their variables (`value` re-encrypted by the `encrypt` filter, the reference team/project permissions) |
 | `rules-sql` | platform `rules` documents with the fixture `$sequence`, ID, domain, type, trigger, redirect, owner and deployment link, their `certificates` row and `ruleRecords` DNS checks |
 
@@ -436,6 +436,7 @@ reference-seeder limit, not a candidate result. Further rules:
   `worker-runtime-compute.jsonl` and `runtime-key-compute.jsonl` for
   `parity-proxy-a/b`). Plan only one of each group: the superset
   `deployment-mutations-compute.jsonl` and `project-variable-resources.jsonl`.
+| `transactions-sql` | a `transactions` document (status, operation count, `expiresAt`, type; a missing type takes the `legacy` default) and its `transactionLogs`, resolved to the database and collection sequences; only `create` logs (`seed_transaction`) |
 
 Sessions are stored with the fixture's SHA-256 digest, exactly like a reference
 session, so the synthetic cookie secrets in the manifests verify. Memberships
@@ -483,6 +484,8 @@ need reference adapters. Two user
 
 particular, storage objects, messaging rows, function executions, site logs,
 site assets and Worker bundles still need reference adapters. Two user
+particular, storage objects, messaging rows, compute resources and site logs
+still need reference adapters. Two user
 fixtures carry historical provider credentials that require old instance keys
 not configured here: `identities-users.jsonl` (version 7) and
 `session-provider-users.jsonl`; keep them out of a plan until those keys are
