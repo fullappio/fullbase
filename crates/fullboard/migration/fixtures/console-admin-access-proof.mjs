@@ -9,6 +9,15 @@
 //   - the same admin against a project their organization does not own (401)
 //   - a plain project user sending `mode=admin` without a console session (401)
 //   - an ordinary project session still using the ordinary path (200)
+//   - the owner's server-side writes the Console issues in admin mode: create,
+//     update, read and delete a user; create, update, list files of and delete
+//     a bucket; create a TablesDB varchar column and index. Each statement
+//     re-proves the session through `project::GRANTED`, so the same calls from
+//     a console user outside the organization, or against a project of another
+//     organization, stay 401 `user_unauthorized`
+//   - `GET /v1/usage/events` and `/v1/usage/gauges` with `dimensions[]`, with
+//     and without `interval` (the dimension alias used to reach GROUP BY as
+//     `expr AS dN`, a D1 syntax error and a 500)
 //
 // Usage, after building the Worker bundle:
 //
@@ -39,6 +48,7 @@ const stamp = "2026-01-01T00:00:00.000+00:00";
 const now = Date.now();
 const consoleSecret = "synthetic-console-admin-session";
 const plainSecret = "synthetic-console-plain-user-session";
+const outsiderSecret = "synthetic-console-outsider-session";
 const scenarios = [];
 const passed = (scenario) => scenarios.push({ id: "console-admin-access-proof:" + scenario, status: "passed" });
 
@@ -107,6 +117,7 @@ try {
 
   for (const [project, id, secret] of [
     ["console", "console-admin", consoleSecret],
+    ["console", "console-outsider", outsiderSecret],
     [projectA, "project-plain", plainSecret],
   ]) {
     await exec(
@@ -148,16 +159,19 @@ try {
 
   const consoleSession = sessionCredential("console-admin", consoleSecret);
   const plainSession = sessionCredential("project-plain", plainSecret);
+  const outsiderSession = sessionCredential("console-outsider", outsiderSecret);
 
   async function request(path, options = {}) {
-    const { project = projectA, session, mode, ip = "198.51.100.97", headers = {} } = options;
+    const { project = projectA, session, mode, ip = "198.51.100.97", headers = {}, method = "GET", body } = options;
     const merged = { "x-appwrite-project": project, ...headers };
     if (session) merged["x-appwrite-session"] = session;
     if (mode) merged["x-appwrite-mode"] = mode;
     if (ip) merged["cf-connecting-ip"] = ip;
+    if (body !== undefined) merged["content-type"] = "application/json";
     const response = await runtime.dispatchFetch("http://127.0.0.1" + path, {
-      method: "GET",
+      method,
       headers: merged,
+      body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "manual",
     });
     const text = await response.text();
@@ -191,6 +205,235 @@ try {
     401,
     "user_unauthorized",
     "foreign_project_admin_refused",
+  );
+
+  // ---- console admin writes ------------------------------------------------
+
+  const admin = (path, method, body, extra = {}) =>
+    request(path, { mode: "admin", session: consoleSession, method, body, ...extra });
+  const outsider = (path, method, body) =>
+    request(path, { mode: "admin", session: outsiderSession, method, body });
+  const foreign = (path, method, body) =>
+    request(path, { project: projectB, mode: "admin", session: consoleSession, method, body });
+  const refused = async (label, path, method, body) => {
+    expect(await outsider(path, method, body), 401, "user_unauthorized", `${label}_outsider_refused`);
+    expect(await foreign(path, method, body), 401, "user_unauthorized", `${label}_foreign_project_refused`);
+  };
+
+  // Users: POST /v1/users, PATCH name, GET, DELETE.
+  const userBody = { userId: "admin-made-user", email: "admin-made@example.test", password: "Analytical-1843", name: "Ada" };
+  await refused("users_create", "/v1/users", "POST", userBody);
+  const created = expect(await admin("/v1/users", "POST", userBody), 201, null, "console_admin_creates_user");
+  assert.equal(created.json.$id, "admin-made-user");
+  assert.equal(created.json.email, "admin-made@example.test");
+  await refused("users_update", "/v1/users/admin-made-user/name", "PATCH", { name: "Mallory" });
+  const renamed = expect(
+    await admin("/v1/users/admin-made-user/name", "PATCH", { name: "Ada Lovelace" }),
+    200,
+    null,
+    "console_admin_updates_user",
+  );
+  assert.equal(renamed.json.name, "Ada Lovelace");
+  const token = expect(
+    await admin("/v1/users/admin-made-user/tokens", "POST", {}),
+    201,
+    null,
+    "console_admin_creates_user_token",
+  );
+  assert.ok(typeof token.json.secret === "string" && token.json.secret.length > 0, "privileged admin sees the token secret");
+  const read = expect(await admin("/v1/users/admin-made-user", "GET"), 200, null, "console_admin_reads_created_user");
+  assert.equal(read.json.name, "Ada Lovelace");
+  await refused("users_delete", "/v1/users/admin-made-user", "DELETE");
+  expect(await admin("/v1/users/admin-made-user", "DELETE"), 204, null, "console_admin_deletes_user");
+  expect(await admin("/v1/users/admin-made-user", "GET"), 404, "user_not_found", "deleted_user_gone");
+
+  // Storage: POST, PUT, GET files, DELETE /v1/storage/buckets.
+  const bucketBody = { bucketId: "admin-bucket", name: "Admin bucket" };
+  await refused("buckets_create", "/v1/storage/buckets", "POST", bucketBody);
+  const bucket = expect(await admin("/v1/storage/buckets", "POST", bucketBody), 201, null, "console_admin_creates_bucket");
+  assert.equal(bucket.json.$id, "admin-bucket");
+  assert.deepEqual(bucket.json.$permissions, []);
+  await refused("buckets_update", "/v1/storage/buckets/admin-bucket", "PUT", { name: "Mallory" });
+  const updatedBucket = expect(
+    await admin("/v1/storage/buckets/admin-bucket", "PUT", { name: "Admin bucket 2" }),
+    200,
+    null,
+    "console_admin_updates_bucket",
+  );
+  assert.equal(updatedBucket.json.name, "Admin bucket 2");
+  const bucketList = expect(await admin("/v1/storage/buckets", "GET"), 200, null, "console_admin_lists_buckets");
+  assert.deepEqual(bucketList.json.buckets.map((entry) => entry.$id), ["admin-bucket"], "admin sees an ACL-less bucket");
+  const files = expect(
+    await admin("/v1/storage/buckets/admin-bucket/files", "GET"),
+    200,
+    null,
+    "console_admin_lists_bucket_files",
+  );
+  assert.equal(files.json.total, 0);
+  await refused("buckets_delete", "/v1/storage/buckets/admin-bucket", "DELETE");
+  expect(await admin("/v1/storage/buckets/admin-bucket", "DELETE"), 204, null, "console_admin_deletes_bucket");
+  expect(
+    await admin("/v1/storage/buckets/admin-bucket", "GET"),
+    404,
+    "storage_bucket_not_found",
+    "deleted_bucket_gone",
+  );
+
+  // TablesDB: the database and table already worked in admin mode; the column
+  // and index writes are the ones that required a project key.
+  expect(
+    await admin("/v1/tablesdb", "POST", { databaseId: "admin-db", name: "Admin DB" }),
+    201,
+    null,
+    "console_admin_creates_database",
+  );
+  expect(
+    await admin("/v1/tablesdb/admin-db/tables", "POST", { tableId: "books", name: "Books" }),
+    201,
+    null,
+    "console_admin_creates_table",
+  );
+  const columnPath = "/v1/tablesdb/admin-db/tables/books/columns/varchar";
+  const columnBody = { key: "title", size: 255, required: false };
+  await refused("columns_create", columnPath, "POST", columnBody);
+  const column = expect(await admin(columnPath, "POST", columnBody), 202, null, "console_admin_creates_varchar_column");
+  assert.equal(column.json.key, "title");
+  assert.equal(column.json.type, "varchar");
+  let columnState = null;
+  for (let attempt = 0; attempt < 120 && columnState?.status !== "available"; attempt += 1) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 100));
+    columnState = (await admin("/v1/tablesdb/admin-db/tables/books/columns/title", "GET")).json;
+    assert.notEqual(columnState?.status, "failed", `column failed: ${JSON.stringify(columnState)}`);
+  }
+  assert.equal(columnState?.status, "available", "admin-created column becomes available");
+  const indexBody = { key: "title_index", type: "key", columns: ["title"] };
+  await refused("indexes_create", "/v1/tablesdb/admin-db/tables/books/indexes", "POST", indexBody);
+  const index = expect(
+    await admin("/v1/tablesdb/admin-db/tables/books/indexes", "POST", indexBody),
+    202,
+    null,
+    "console_admin_creates_index",
+  );
+  assert.equal(index.json.key, "title_index");
+
+  // Usage with dimensions, the Console's "top paths" card and its gauges.
+  const minute = 60_000;
+  const base = Math.floor(now / 3_600_000) * 3_600_000 - 3_600_000;
+  for (const [path, value, offset] of [
+    ["/v1/users", 300, 0],
+    ["/v1/users", 200, 2 * minute],
+    ["/v1/storage", 700, 3 * minute],
+    ["/v1/locale", 50, 4 * minute],
+  ]) {
+    await exec(
+      "INSERT INTO platform_usage_events(project_id,metric,time_ms,value,dimensions) VALUES(?,?,?,?,?)",
+      projectA,
+      "network.inbound",
+      base + offset,
+      value,
+      JSON.stringify({ path, method: "GET" }),
+    );
+  }
+  await exec(
+    "INSERT INTO platform_usage_events(project_id,metric,time_ms,value,dimensions) VALUES(?,?,?,?,?)",
+    projectB,
+    "network.inbound",
+    base,
+    9_999,
+    JSON.stringify({ path: "/v1/users", method: "GET" }),
+  );
+  for (const [resourceId, value, offset] of [
+    ["bucket-a", 10, 0],
+    ["bucket-a", 12, minute],
+    ["bucket-b", 40, 0],
+  ]) {
+    await exec(
+      "INSERT INTO platform_usage_gauges(project_id,metric,time_ms,value,dimensions) VALUES(?,?,?,?,?)",
+      projectA,
+      "buckets.files",
+      base + offset,
+      value,
+      JSON.stringify({ resourceId, resourceType: "bucket" }),
+    );
+  }
+  const window = `startAt=${encodeURIComponent(new Date(base - minute).toISOString())}` +
+    `&endAt=${encodeURIComponent(new Date(base + 10 * minute).toISOString())}`;
+  const topPaths =
+    `/v1/usage/events?metrics[0]=network.inbound&dimensions[0]=path&${window}&orderBy=value&orderDir=desc&limit=6`;
+  expect(await outsider(topPaths, "GET"), 401, "user_unauthorized", "usage_events_outsider_refused");
+  const top = expect(await admin(topPaths, "GET"), 200, null, "usage_events_dimensions_without_interval");
+  assert.deepEqual(top.json, {
+    interval: "",
+    metrics: [
+      {
+        metric: "network.inbound",
+        points: [
+          { value: 700, path: "/v1/storage" },
+          { value: 500, path: "/v1/users" },
+          { value: 50, path: "/v1/locale" },
+        ],
+      },
+    ],
+  });
+  const limited = expect(
+    await admin(topPaths.replace("limit=6", "limit=2&offset=1"), "GET"),
+    200,
+    null,
+    "usage_events_dimensions_paged",
+  );
+  assert.deepEqual(limited.json.metrics[0].points, [
+    { value: 500, path: "/v1/users" },
+    { value: 50, path: "/v1/locale" },
+  ]);
+  const hourly = expect(
+    await admin(
+      `/v1/usage/events?metrics[0]=network.inbound&dimensions[0]=path&dimensions[1]=method&interval=1h&${window}` +
+        "&orderBy=value&orderDir=asc",
+      "GET",
+    ),
+    200,
+    null,
+    "usage_events_dimensions_with_interval",
+  );
+  const bucketTime = new Date(base).toISOString().replace("Z", "+00:00");
+  assert.equal(hourly.json.interval, "1h");
+  assert.deepEqual(
+    hourly.json.metrics[0].points.map(({ value, path, method, time }) => ({ value, path, method, hour: time?.slice(0, 13) })),
+    [
+      { value: 50, path: "/v1/locale", method: "GET", hour: bucketTime.slice(0, 13) },
+      { value: 500, path: "/v1/users", method: "GET", hour: bucketTime.slice(0, 13) },
+      { value: 700, path: "/v1/storage", method: "GET", hour: bucketTime.slice(0, 13) },
+    ],
+  );
+  const gauges = expect(
+    await admin(`/v1/usage/gauges?metrics[0]=buckets.files&dimensions[0]=resourceId&${window}&orderDir=desc`, "GET"),
+    200,
+    null,
+    "usage_gauges_dimensions_latest",
+  );
+  assert.deepEqual(
+    gauges.json.metrics[0].points.map(({ value, resourceId }) => ({ value, resourceId })),
+    [
+      { value: 40, resourceId: "bucket-b" },
+      { value: 12, resourceId: "bucket-a" },
+    ],
+  );
+  const peaks = expect(
+    await admin(
+      `/v1/usage/gauges?metrics[0]=buckets.files&dimensions[0]=resourceId&aggregate=max&interval=1h&${window}` +
+        "&orderBy=value&orderDir=asc",
+      "GET",
+    ),
+    200,
+    null,
+    "usage_gauges_dimensions_max",
+  );
+  assert.deepEqual(
+    peaks.json.metrics[0].points.map(({ value, resourceId }) => ({ value, resourceId })),
+    [
+      { value: 12, resourceId: "bucket-a" },
+      { value: 40, resourceId: "bucket-b" },
+    ],
   );
 
   // ---- plain project user -------------------------------------------------
