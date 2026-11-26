@@ -146,6 +146,14 @@ REFERENCE_DIR="${FULLBOARD_REFERENCE_DIR:-$REPO_ROOT/../appwrite-reference}"
 COMPOSE_FILE=""
 COMPOSE_PROFILE="${FULLBOARD_PARITY_COMPOSE_PROFILE:-separate}"
 REFERENCE_ENV="${FULLBOARD_PARITY_REFERENCE_ENV:-development}"
+# The sites base domain both sides own. The proxy, site and worker manifests
+# (proxy-rules, proxy-compute-mutations, site-*, worker-runtime) and their rule
+# fixtures address `*.proxy-sites.example.com`: the reference
+# (Proxy/Action.php isAppwriteOwned, validateDomainRestrictions) and the
+# candidate (project/proxy.rs disposition) only treat a domain as Appwrite-owned
+# when it sits under `_APP_DOMAIN_SITES`, so both sides get the same value
+# instead of the checkout's `.env` default and the Worker's empty one.
+SITES_DOMAIN="proxy-sites.example.com"
 REFERENCE_PORT="${FULLBOARD_PARITY_REFERENCE_PORT:-8080}"
 CANDIDATE_PORT="${FULLBOARD_PARITY_CANDIDATE_PORT:-8787}"
 REFERENCE_MQTT_PORT="${FULLBOARD_PARITY_MQTT_PORT:-9883}"
@@ -697,6 +705,7 @@ compose_cmd() {
       _APP_OPTIONS_ROUTER_FORCE_HTTPS="disabled" \
       _APP_ENV="$REFERENCE_ENV" \
       _APP_MIGRATION_HOST="localhost" \
+      _APP_DOMAIN_SITES="$SITES_DOMAIN" \
       _APP_DOCUMENTSDB="enabled" \
       _APP_VECTORSDB="enabled" \
       _APP_EDITION="self-hosted" \
@@ -1502,6 +1511,7 @@ boot_candidate() {
       --var _APP_DOMAIN:127.0.0.1 \
       --var _APP_CONSOLE_DOMAIN:127.0.0.1 \
       --var _APP_MIGRATION_HOST:localhost \
+      --var _APP_DOMAIN_SITES:"$SITES_DOMAIN" \
       --var _APP_CONSOLE_URL:"http://127.0.0.1:$CANDIDATE_PORT" \
       --var _APP_OPTIONS_FORCE_HTTPS:disabled \
       --var _APP_OPTIONS_ABUSE:disabled
@@ -2335,7 +2345,7 @@ print_compose_boot_command() {
   printf '  _APP_MQTT_PORT=%s _APP_MQTT_WSS_PORT=%s \\\n' "$REFERENCE_MQTT_PORT" "$REFERENCE_MQTT_WSS_PORT"
   printf '  _APP_CONSOLE_DOMAIN=127.0.0.1 _APP_CONSOLE_URL=%s/console \\\n' "$REFERENCE_URL"
   printf '  _APP_OPTIONS_FORCE_HTTPS=disabled _APP_OPTIONS_ROUTER_FORCE_HTTPS=disabled \\\n'
-  printf '  _APP_ENV=%s _APP_DOCUMENTSDB=enabled _APP_VECTORSDB=enabled _APP_EDITION=self-hosted \\\n' "$REFERENCE_ENV"
+  printf '  _APP_ENV=%s _APP_DOMAIN_SITES=%s _APP_DOCUMENTSDB=enabled _APP_VECTORSDB=enabled _APP_EDITION=self-hosted \\\n' "$REFERENCE_ENV" "$SITES_DOMAIN"
   printf '  _APP_OPENSSL_KEY_V1="$FULLBOARD_PARITY_OPENSSL_KEY" _APP_OPENSSL_KEY_CURRENT=1 \\\n'
   printf '  %s --project-name %s --env-file %s/.env%s' "$COMPOSE_DISPLAY" "$COMPOSE_PROJECT" "$REFERENCE_DIR_ABS" "$files"
   if [ "$COMPOSE_PROFILE" = "separate" ]; then
@@ -2469,6 +2479,7 @@ print_plan() {
     printf '  --env-file %s --env-file <tmp>/candidate-mock.env \\\n' "$DEV_VARS"
     printf '  --var _APP_ENV:development \\\n'
     printf '  --var _APP_DOMAIN:127.0.0.1 --var _APP_CONSOLE_DOMAIN:127.0.0.1 --var _APP_MIGRATION_HOST:localhost \\\n'
+    printf '  --var _APP_DOMAIN_SITES:%s \\\n' "$SITES_DOMAIN"
     printf '  --var _APP_CONSOLE_URL:%s --var _APP_OPTIONS_FORCE_HTTPS:disabled --var _APP_OPTIONS_ABUSE:disabled\n' "$candidate_display"
     printf 'curl -fsS %s/v1/health/version   # poll until 200\n' "$candidate_display"
   fi
