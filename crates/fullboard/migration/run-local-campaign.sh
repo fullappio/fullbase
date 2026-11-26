@@ -142,6 +142,7 @@ AUTO_MJS=(
   cors-proof
   database-aggregate-vector-proof
   database-bulk-concurrency-proof
+  database-import-merge-proof
   database-pagination-proof
   database-query-operators-proof
   database-relation-integrity-proof
@@ -317,6 +318,7 @@ NO_STATE_MJS=(
   backup-restore-proof
   cleanup-indexes-proof
   database-bulk-concurrency-proof
+  database-import-merge-proof
   importers-proof
   media-objects-proof
   messaging-target-sequence-proof
@@ -394,7 +396,7 @@ inventory_mjs() {
       fi
       NEEDS_BINARY["$name"]=0
       case "$stem" in
-        account-auth-proof|account-flow-proof|auth-secrets-proof|importers-proof|media-objects-proof|session-refresh-proof|messaging-target-sequence-proof|operations-proof|passkey-device-proof|project-transfers-proof|realtime-edges-proof|record-relations-proof|record-upsert-reference-proof|services-proof|session-lifecycle-proof|users-alerts-unsubscribed-proof)
+        account-auth-proof|account-flow-proof|auth-secrets-proof|database-import-merge-proof|importers-proof|media-objects-proof|session-refresh-proof|messaging-target-sequence-proof|operations-proof|passkey-device-proof|project-transfers-proof|realtime-edges-proof|record-relations-proof|record-upsert-reference-proof|services-proof|session-lifecycle-proof|users-alerts-unsubscribed-proof)
           NEEDS_BINARY["$name"]=1
           ;;
       esac
@@ -505,7 +507,7 @@ build_argv() {
     alerts-proof|backup-restore-proof|cleanup-indexes-proof|database-bulk-concurrency-proof|migrations-replay-proof|outbox-autoincrement-proof|record-search-index-proof|relation-integrity-proof|retention-proof|sql-index-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs")
       ;;
-    auth-secrets-proof|importers-proof|media-objects-proof|messaging-target-sequence-proof|project-transfers-proof|record-relations-proof|services-proof|users-alerts-unsubscribed-proof)
+    auth-secrets-proof|database-import-merge-proof|importers-proof|media-objects-proof|messaging-target-sequence-proof|project-transfers-proof|record-relations-proof|services-proof|users-alerts-unsubscribed-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BINARY")
       ;;
     operations-proof)

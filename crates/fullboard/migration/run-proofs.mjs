@@ -149,6 +149,7 @@ define(["config-coverage-proof"], {
 define(
   [
     "auth-secrets-proof",
+    "database-import-merge-proof",
     "importers-proof",
     "media-objects-proof",
     "messaging-target-sequence-proof",
