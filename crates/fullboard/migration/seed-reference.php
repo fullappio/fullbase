@@ -18,8 +18,8 @@
  *                          (required only when a storage fixture has files)
  *
  * Supported importers are `projects-sql`, `teams-sql`, `users-sql`,
- * `databases-sql`, `collections-sql`, `records-sql`, `storage-sql`, `compute-sql`
- * and `rules-sql`. A plan
+ * `databases-sql`, `collections-sql`, `records-sql`, `storage-sql`, `compute-sql`,
+ * `rules-sql` and `transactions-sql`. A plan
  * that names any other importer is rejected before a document is written, so
  * the adapter cannot silently load a subset of the shared plan.
  *
@@ -3087,6 +3087,133 @@ function seed_rule(
     echo "rule {$context}: loaded ({$domain})\n";
 }
 
+/**
+ * Loads one `transactions-sql` record: a `transactions` document and its
+ * `transactionLogs`, as `Transactions/Create.php` and `Action::stage()` write
+ * them. The fixture keeps `$createdAt`, `$updatedAt` and `expiresAt`; a missing
+ * `type` is left to the attribute default (`legacy`), which is how the
+ * reference reads a historical transaction without one. Like the candidate
+ * importer, only `create` logs are accepted, and a transaction loaded again is
+ * replaced together with its logs.
+ *
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ */
+function seed_transaction(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $record,
+): void {
+    $projectId = $record['projectId'] ?? null;
+    if (!\is_string($projectId) || $projectId === '') {
+        throw new SeedFailure('transaction record has no projectId');
+    }
+    $transaction = $record['transaction'] ?? null;
+    $logs = $record['logs'] ?? [];
+    if (!\is_array($transaction) || !\is_array($logs) || !\array_is_list($logs)) {
+        throw new SeedFailure("{$projectId}: transaction record needs a transaction object and a logs list");
+    }
+    $id = assert_seed_id($transaction['$id'] ?? null, "{$projectId}: transaction");
+    $context = "{$projectId}/transactions/{$id}";
+
+    $status = $transaction['status'] ?? null;
+    if (!\in_array($status, ['pending', 'committing', 'committed', 'failed'], true)) {
+        throw new SeedFailure("{$context}: unknown status");
+    }
+    $operations = $transaction['operations'] ?? null;
+    if (!\is_int($operations) || $operations < \count($logs)) {
+        throw new SeedFailure("{$context}: operations must be an integer covering every log");
+    }
+    $type = $transaction['type'] ?? null;
+    if ($type === '') {
+        $type = null;
+    }
+    if ($type !== null && !\in_array($type, [DATABASE_TYPE_LEGACY, DATABASE_TYPE_TABLESDB, DATABASE_TYPE_DOCUMENTSDB, DATABASE_TYPE_VECTORSDB], true)) {
+        throw new SeedFailure("{$context}: unknown type");
+    }
+    foreach (['$createdAt', '$updatedAt', 'expiresAt'] as $field) {
+        if (!\is_string($transaction[$field] ?? null)) {
+            throw new SeedFailure("{$context}: missing {$field}");
+        }
+    }
+    $permissions = $transaction['$permissions'] ?? [];
+    if (!\is_array($permissions) || \array_filter($permissions, fn ($permission) => !\is_string($permission)) !== []) {
+        throw new SeedFailure("{$context}: invalid permissions");
+    }
+
+    [$dbForProject, , $project] = load_project_database(
+        $dbForPlatform,
+        $databaseFactory,
+        $authorization,
+        $databases,
+        $projectId,
+    );
+    if ($project->isEmpty()) {
+        throw new SeedFailure("{$context}: the console project cannot own a transaction");
+    }
+
+    $existing = $authorization->skip(fn () => $dbForProject->getDocument('transactions', $id));
+    if (!$existing->isEmpty()) {
+        $authorization->skip(fn () => $dbForProject->deleteDocuments('transactionLogs', [
+            Query::equal('transactionInternalId', [(string) $existing->getSequence()]),
+        ]));
+        $authorization->skip(fn () => $dbForProject->deleteDocument('transactions', $id));
+    }
+
+    $stored = $authorization->skip(fn () => $dbForProject->createDocument('transactions', new Document([
+        '$id' => $id,
+        '$createdAt' => $transaction['$createdAt'],
+        '$updatedAt' => $transaction['$updatedAt'],
+        '$permissions' => \array_values($permissions),
+        'status' => $status,
+        'operations' => $operations,
+        'expiresAt' => $transaction['expiresAt'],
+        'type' => $type,
+    ])));
+
+    foreach ($logs as $position => $log) {
+        $logContext = "{$context}/logs/" . ($position + 1);
+        if (!\is_array($log) || ($log['action'] ?? null) !== 'create' || !\is_array($log['data'] ?? null)) {
+            throw new SeedFailure("{$logContext}: only create logs with a data object are supported");
+        }
+        $databaseId = assert_seed_id($log['databaseId'] ?? null, "{$logContext}: database");
+        $collectionId = assert_seed_id($log['collectionId'] ?? null, "{$logContext}: collection");
+        $documentId = assert_seed_id($log['documentId'] ?? null, "{$logContext}: document");
+        $data = $log['data'];
+        if (isset($data['$id']) && $data['$id'] !== $documentId) {
+            throw new SeedFailure("{$logContext}: data \$id differs from documentId");
+        }
+        $data['$id'] = $documentId;
+
+        $database = $authorization->skip(fn () => $dbForProject->getDocument('databases', $databaseId));
+        if ($database->isEmpty()) {
+            throw new SeedFailure("{$logContext}: database {$databaseId} is not loaded; put its database fixture earlier in the plan");
+        }
+        $collection = $authorization->skip(
+            fn () => $dbForProject->getDocument('database_' . $database->getSequence(), $collectionId),
+        );
+        if ($collection->isEmpty()) {
+            throw new SeedFailure("{$logContext}: collection {$collectionId} is not loaded; put its collection fixture earlier in the plan");
+        }
+
+        $authorization->skip(fn () => $dbForProject->createDocument('transactionLogs', new Document([
+            '$id' => \is_string($log['$id'] ?? null) ? $log['$id'] : Id::unique(),
+            '$permissions' => [],
+            'transactionInternalId' => (string) $stored->getSequence(),
+            'databaseInternalId' => (string) $database->getSequence(),
+            'collectionInternalId' => (string) $collection->getSequence(),
+            'documentId' => $documentId,
+            'action' => 'create',
+            'data' => $data,
+        ])));
+    }
+
+    $authorization->skip(fn () => $dbForProject->purgeCachedDocument('transactions', $id));
+    echo "transaction {$context}: loaded with " . \count($logs) . " log(s)\n";
+}
+
 $failure = null;
 
 run(function () use (&$failure): void {
@@ -3110,6 +3237,7 @@ run(function () use (&$failure): void {
             'storage-sql' => [],
             'compute-sql' => [],
             'rules-sql' => [],
+            'transactions-sql' => [],
         ];
         $lines = \file($planPath, FILE_IGNORE_NEW_LINES);
         if ($lines === false) {
@@ -3246,6 +3374,14 @@ run(function () use (&$failure): void {
                 seed_record($dbForPlatform, $databaseFactory, $authorization, $databases, $tenants, $record);
             } catch (SeedFailure $error) {
                 throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            }
+        }
+
+        foreach ($entries['transactions-sql'] as ['record' => $record, 'fixture' => $fixture]) {
+            try {
+                seed_transaction($dbForPlatform, $databaseFactory, $authorization, $databases, $record);
             } catch (\Throwable $error) {
                 throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
             }
