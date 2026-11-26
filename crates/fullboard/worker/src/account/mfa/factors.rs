@@ -15,6 +15,7 @@ use crate::{
     access::{self, Access, Denial, Scope},
     collections::decode_id,
     http, identifiers,
+    project::{self, GrantedAt},
     session::{ACTIVE_ACCOUNT, SessionUser},
 };
 
@@ -81,10 +82,18 @@ pub(crate) fn user_factors_route(method: Method, path: &str) -> Option<&str> {
     path.strip_prefix("/v1/users/")?.strip_suffix("/mfa/factors").filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
+/// `project::GRANTED` with `?3` the caller's credential proof (`{"key": digest}`
+/// or the admin console session) holding `users.read`, `?4` the request time.
+const USERS_READ: GrantedAt = GrantedAt { proof: "?3", scopes: r#"'["users.read"]'"#, now: "?4" };
+
 pub(crate) async fn user_factors(request: &Request, env: &Env, id: &str) -> Result<Response> {
-    let (project, key) = match access::require(request, env, Scope::UsersRead).await? {
-        Access::Granted { project, key_digest: Some(key), .. } => (project, key),
-        Access::Granted { .. } => return Denial::Unauthorized.response(),
+    let (project, proof) = match access::require(request, env, Scope::UsersRead).await? {
+        Access::Granted { project, session, key_digest } => {
+            match project::granted_proof(request, &project, session.as_ref(), key_digest.as_deref())? {
+                Some(proof) => (project, proof),
+                None => return Denial::Unauthorized.response(),
+            }
+        }
         Access::Denied(denial) => return denial.response(),
     };
     let Some(user) = decode_id(id) else {
@@ -92,15 +101,11 @@ pub(crate) async fn user_factors(request: &Request, env: &Env, id: &str) -> Resu
     };
     let row = env
         .d1("PLATFORM")?
-        .prepare(format!(
-            "{USER_FACTORS} AND EXISTS (SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
-             WHERE k.project_id = ?1 AND k.secret_digest = ?3 AND s.value = 'users.read'
-               AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= ?4))",
-        ))
+        .prepare(format!("{USER_FACTORS} AND {USERS_READ}"))
         .bind_refs([
             &D1Type::Text(&project),
             &D1Type::Text(&user),
-            &D1Type::Text(&key),
+            &D1Type::Text(&proof),
             &D1Type::Real(Date::now().as_millis() as f64),
         ])?
         .first::<UserFactors>(None)

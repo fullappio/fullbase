@@ -10,7 +10,7 @@
 //   - a plain project user sending `mode=admin` without a console session (401)
 //   - an ordinary project session still using the ordinary path (200)
 //   - the owner's server-side writes the Console issues in admin mode: create,
-//     update, read and delete a user; create, update, list files of and delete
+//     update, read (with its MFA factors) and delete a user; create, update, list files of and delete
 //     a bucket; create a TablesDB varchar column and index. Each statement
 //     re-proves the session through `project::GRANTED`, so the same calls from
 //     a console user outside the organization, or against a project of another
@@ -241,6 +241,14 @@ try {
     "console_admin_creates_user_token",
   );
   assert.ok(typeof token.json.secret === "string" && token.json.secret.length > 0, "privileged admin sees the token secret");
+  await refused("users_mfa_factors", "/v1/users/admin-made-user/mfa/factors", "GET");
+  const factors = expect(
+    await admin("/v1/users/admin-made-user/mfa/factors", "GET"),
+    200,
+    null,
+    "console_admin_lists_user_mfa_factors",
+  );
+  assert.deepEqual(factors.json, { totp: false, phone: false, email: false, recoveryCode: false, custom: false });
   const read = expect(await admin("/v1/users/admin-made-user", "GET"), 200, null, "console_admin_reads_created_user");
   assert.equal(read.json.name, "Ada Lovelace");
   await refused("users_delete", "/v1/users/admin-made-user", "DELETE");
