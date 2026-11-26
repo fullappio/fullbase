@@ -1,21 +1,22 @@
 # Candidate freeze — Rust Worker on Cloudflare
 
 **Branch:** `work/migration-rust-cloudflare`
-**Frozen revision:** `fd1fafbf7b524c963bc1d232551f468f0710c0ff` — *Record campaign final13: 88 automated proofs pass*, 2026-11-25 20:35 UTC
-**Frozen at:** 2026-11-25 20:45 UTC
+**Frozen revision:** `90911045e82aeeb98c8787fea8b142b309c00f2c` — *Record the first A/B execution and its two runner fixes*, 2026-11-26 02:45 UTC
+**Frozen at:** 2026-11-26 02:50 UTC
 **Reference:** Appwrite `f5ceb0b92ad128b13f81110b85f63d044d426654`
-**Bundle:** `build/index_bg.wasm` — 30,435,370 bytes, SHA-256
-`9a2347c21caeb8746669febc4556fb3769efedcefea85d8cda6e36534a469b94`
+**Bundle:** `build/index_bg.wasm` — 30,440,048 bytes, SHA-256
+`bf26d65a15f2596b74ac803a5794d90a4ce350235f16785d1a7b2f72d51fa21b`
 **Migrations:** 131 files, `0001_platform.sql` … `0200_jobs_events.sql`
 **Verification:** `verify-candidate` and `check-candidate` exit `0`
-**Manifest:** `/tmp/opencode/manifest66.json` (144 artifacts, 31,021,753 bytes)
+**Manifest:** `/tmp/opencode/manifest68.json` (144 artifacts, 31,026,431 bytes)
 
 This is candidate-side evidence only. It does not claim Appwrite A/B parity, a Cloudflare
-deployment or a Console build; those inputs are absent from this machine.
+deployment or a Console build; the parity campaign now runs but has only an empty-state
+comparison (see below).
 
 ## 1. What was frozen
 
-`/tmp/opencode/candidate-build66` contains only the release inputs a deployment reads:
+`/tmp/opencode/candidate-build68` contains only the release inputs a deployment reads:
 
 | Input | Source |
 |---|---|
@@ -30,47 +31,54 @@ No `target/`, `node_modules/`, `.wrangler/` or `.git/` path is present.
 
 ## 2. Bundle freshness
 
-`build/index_bg.wasm` was written at 2026-11-25 20:17Z by the pinned `worker-build`; it is
-newer than every `src/**/*.rs` and every migration in the frozen tree. The build exited 0.
+`build/index_bg.wasm` was written after the last `src/**/*.rs` edit (transfer cursor and video
+profile fixes) and after every migration in the frozen tree. The pinned `worker-build` exited
+0.
 
 ## 3. Proof status at the freeze
 
-Campaign final13 (bundle SHA-256 `9a2347c2…`) recorded **88 passed, 0 failed, 81 manual,
-3 skipped** on 172 entries, exit 0. The campaign ran on this revision before the freeze
-commit, and the freeze commit contains only the documentation of that run.
+- Campaign **final15**: **88 passed, 0 failed, 81 manual, 3 skipped** on 172 entries, exit 0.
+- Manual `project-list-query-proof`: **10/10** scenarios (schedules, transfers, video profiles).
+- Foundation slice: **465 passed, 0 failed** across 30 targets, exit 0.
+- Schema: migrations replay 22/22, SQL index 12/12.
+- Route audit: 843 unique reference routes called; 831 handled, 12 `general_route_not_found`
+  (9 mock OAuth2 routes gated to loopback+development, 3 native-ID-token mock endpoints not
+  ported).
 
-The last two failures were an unacknowledged malformed queue message in the consumer and a
-proof reading `queue_batch` lines from the wrong stream; both are fixed. Details are in
-[`proof-run-final.md`](proof-run-final.md) § "Campaign final13".
+## 4. A/B parity
 
-One observed instability is recorded rather than hidden: `s3-gateway-proof` failed once in
-final12 (the injected bucket-total abort did not fire) and passed in isolation and in
-final13. It uses neither the queue nor any code changed by this batch.
+Docker, PHP 8.5, Composer and buildx were installed; the reference image was built from the
+frozen checkout (`appwrite-parity:f5ceb0b9`) and the full `separate` stack booted. Two runner
+defects were fixed (managed `CANDIDATE_URL`, health 401 gate). The first one-manifest run
+(`account-lifecycle.json`, `--skip-seed`) compared 30 scenarios: both sides returned the same
+404 for every unseeded request, so there is **no seeded parity evidence yet**. The reference
+seed adapter (projects and encrypted keys created inside the container) remains the missing
+piece. See [`ab-parity.md`](ab-parity.md) §8.
 
-## 4. External blockers
+## 5. External blockers
 
-- **A/B parity**: `php`, `composer` and `docker` are absent; no reference endpoint was run.
+- **Seeded A/B parity**: reference boots, but the reference-side seeder for the shared plan
+  does not exist yet.
 - **Cloudflare deployment**: no credentials, D1/R2/queues/ingress; nothing was deployed.
-- **Console build**: `bun` and `apps/console/node_modules` are absent; the Console was not built.
+- **Console build**: the Console runs locally against the Worker (see
+  [`console-local-dev.md`](console-local-dev.md)); no production build.
 
-## 5. Verification commands
+## 6. Verification commands
 
 ```sh
-target/debug/fullboard-migration freeze-candidate /tmp/opencode/candidate-build66 \
-  > /tmp/opencode/manifest66.json
-target/debug/fullboard-migration verify-candidate /tmp/opencode/candidate-build66 \
-  /tmp/opencode/manifest66.json
-target/debug/fullboard-migration check-candidate /tmp/opencode/manifest66.json
+target/debug/fullboard-migration freeze-candidate /tmp/opencode/candidate-build68 \
+  > /tmp/opencode/manifest68.json
+target/debug/fullboard-migration verify-candidate /tmp/opencode/candidate-build68 \
+  /tmp/opencode/manifest68.json
+target/debug/fullboard-migration check-candidate /tmp/opencode/manifest68.json
 ```
 
-Both verification commands returned 0 at freeze time (`candidate manifest: 144 artifacts,
-31021753 bytes, revision fd1fafbf7b524c963bc1d232551f468f0710c0ff`, `working tree: clean`).
+Both verification commands returned 0 at freeze time (`144 artifacts, 31026431 bytes,
+revision 90911045e82aeeb98c8787fea8b142b309c00f2c`, `working tree: clean`).
 `verify-candidate` compares the checked-out revision with the frozen one, so it must run on
-`fd1fafbf`; the documentation commits after it change no deploy input. `check-candidate`
-still exits 0 on the current HEAD.
+`90911045`; documentation commits after it change no deploy input.
 
-## 6. Superseded freeze
+## 7. Superseded freezes
 
-The previous freeze was `47c5421a` / build59 (`index_bg.wasm` 30,399,245 bytes, SHA-256
-`9fd0cfcb…`, manifest `/tmp/opencode/manifest59.json`). It recorded final9's 79 passed /
-9 failed and is kept only for traceability.
+- `fd1fafbf7b` / build66 — 88/0 after the Console usage and project-select fixes.
+- `47c5421a` / build59 — final9's 79 passed / 9 failed.
