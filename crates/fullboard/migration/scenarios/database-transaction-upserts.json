@@ -1306,12 +1306,18 @@
       "id": "txn_upsert_documents_stage_delete_then_recreate",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Delete.php:37:DELETE",
       "method": "DELETE",
-      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-existing?transactionId={{documents_recreate}}",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-existing",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_recreate"
+      }
     },
     {
       "id": "txn_upsert_documents_inside_deleted",

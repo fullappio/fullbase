@@ -189,12 +189,18 @@
       "id": "txn_bulk_create_legacy_stage_delete_of_created",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Delete.php:51:DELETE",
       "method": "DELETE",
-      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-b?transactionId={{legacy_bulk}}",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-b",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_bulk"
+      }
     },
     {
       "id": "txn_bulk_create_legacy_inside_delete_masks_creation",
@@ -812,12 +818,18 @@
       "id": "txn_bulk_create_tables_stage_delete_of_created",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-create-b?transactionId={{tables_bulk}}",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-create-b",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "tables_bulk"
+      }
     },
     {
       "id": "txn_bulk_create_tables_inside_delete_masks_creation",
@@ -1257,12 +1269,18 @@
       "id": "txn_bulk_create_documents_stage_delete_of_created",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Delete.php:37:DELETE",
       "method": "DELETE",
-      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/bulk-create-b?transactionId={{documents_bulk}}",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/bulk-create-b",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_bulk"
+      }
     },
     {
       "id": "txn_bulk_create_documents_inside_delete_masks_creation",
@@ -1670,12 +1688,18 @@
       "id": "txn_bulk_create_vectors_stage_delete_of_created",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Delete.php:37:DELETE",
       "method": "DELETE",
-      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-create-b?transactionId={{vectors_bulk}}",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-create-b",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "vectors_bulk"
+      }
     },
     {
       "id": "txn_bulk_create_vectors_inside_delete_masks_creation",

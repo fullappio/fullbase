@@ -98,12 +98,18 @@
       "id": "txn_mutation_legacy_stage_delete",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Delete.php:51:DELETE",
       "method": "DELETE",
-      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/filter-legacy-b?transactionId={{legacy_write}}",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/filter-legacy-b",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_write"
+      }
     },
     {
       "id": "txn_mutation_legacy_inside_hides_deletion",
@@ -292,12 +298,18 @@
       "id": "txn_mutation_table_stage_delete",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/filter-table-b?transactionId={{table_write}}",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/filter-table-b",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "table_write"
+      }
     },
     {
       "id": "txn_mutation_table_inside_hides_deletion",
@@ -486,12 +498,18 @@
       "id": "txn_mutation_doc_stage_delete",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Delete.php:37:DELETE",
       "method": "DELETE",
-      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/filter-doc-b?transactionId={{doc_write}}",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/filter-doc-b",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "doc_write"
+      }
     },
     {
       "id": "txn_mutation_doc_inside_hides_deletion",
@@ -637,12 +655,18 @@
       "id": "txn_mutation_pending_create_deleted",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Delete.php:37:DELETE",
       "method": "DELETE",
-      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/txn-ephemeral-doc?transactionId={{doc_write}}",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/txn-ephemeral-doc",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "doc_write"
+      }
     },
     {
       "id": "txn_mutation_create_then_delete_hidden",
@@ -824,12 +848,18 @@
       "id": "txn_mutation_vector_stage_delete",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Delete.php:37:DELETE",
       "method": "DELETE",
-      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/filter-vector-b?transactionId={{vector_write}}",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/filter-vector-b",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "vector_write"
+      }
     },
     {
       "id": "txn_mutation_vector_inside_hides_deletion",
@@ -1038,12 +1068,18 @@
       "id": "txn_mutation_stage_delete_that_must_roll_back",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Delete.php:37:DELETE",
       "method": "DELETE",
-      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/filter-doc-a?transactionId={{competing_write}}",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/filter-doc-a",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "competing_write"
+      }
     },
     {
       "id": "txn_mutation_independent_update_wins",
