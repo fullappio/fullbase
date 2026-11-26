@@ -1088,7 +1088,7 @@ Remaining failures that the seed cannot fix:
   (Docker gateway vs loopback) and `accessedAt`.
 
 
-## Compute and proxy seeding — 2026-11-26
+## 14. Compute and proxy seeding — 2026-11-26
 
 `compute-sql` and `rules-sql` reference adapters (§6) run against the 105-line seeded plan
 plus nine lines, in this order after the existing entries:
