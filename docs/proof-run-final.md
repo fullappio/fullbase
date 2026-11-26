@@ -913,3 +913,18 @@ observed flake, not as a passing scenario.
 The foundation slice was re-run during the batch: `utopia-validators` 46/46 and
 `utopia-image` (unit tests and doctests) pass; the four failures recorded in
 `test-run.md` described an older tree.
+
+## Campaign final15 — freeze candidate `90911045`
+
+**88 passed, 0 failed, 81 manual, 3 seeds** on 172 entries, exit 0, work directory
+`/tmp/fullboard-campaign-final15`. Bundle `build/index_bg.wasm` 30,440,048 bytes, SHA-256
+`bf26d65a15f2596b74ac803a5794d90a4ce350235f16785d1a7b2f72d51fa21b`, built after the last
+`src/**/*.rs` edit. The candidate manifest is
+`/tmp/opencode/manifest68.json` (144 artefacts, 31,026,431 bytes); `verify-candidate` and
+`check-candidate` exit 0 on revision `90911045`.
+
+This is candidate-side evidence only: no PHP reference, no A/B parity and no Cloudflare
+deployment were involved. The later seeded A/B campaign found candidate fixes (CORS lists,
+scope-denial actor, imported user defaults); the tree no longer matches this freeze, so a
+new freeze is required before citing a candidate revision. See
+[`ab-parity.md`](ab-parity.md) §9.

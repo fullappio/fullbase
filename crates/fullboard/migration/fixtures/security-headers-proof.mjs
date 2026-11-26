@@ -110,9 +110,8 @@ const allowedHeaders = [
   "X-Requested-With",
   "X-Forwarded-For",
   "X-Forwarded-User-Agent",
-  "X-Request-Id",
 ].join(", ");
-const exposedHeaders = "X-Appwrite-Session, X-Fallback-Cookies, X-Request-Id";
+const exposedHeaders = "X-Appwrite-Session, X-Fallback-Cookies";
 const hsts = "max-age=10886400";
 const staticCache = "public, max-age=0, must-revalidate";
 const errorCache = "no-cache, no-store, must-revalidate";

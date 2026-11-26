@@ -354,11 +354,17 @@ struct Report<'a> {
 }
 
 pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
-    let [reference, candidate, manifest] = args else {
-        return Err(
-            "usage: fullboard-migration parity-http <http://loopback-a:port> <http://loopback-b:port> <manifest.json>"
-                .into(),
-        );
+    let (reference, candidate, manifest, normalize_dev_errors) = match args {
+        [reference, candidate, manifest] => (reference, candidate, manifest, false),
+        [reference, candidate, manifest, flag] if flag == "--normalize-dev-errors" => {
+            (reference, candidate, manifest, true)
+        }
+        _ => {
+            return Err(
+                "usage: fullboard-migration parity-http <http://loopback-a:port> <http://loopback-b:port> <manifest.json> [--normalize-dev-errors]"
+                    .into(),
+            );
+        }
     };
     let reference = loopback_origin(reference)?;
     let candidate = loopback_origin(candidate)?;
@@ -486,7 +492,9 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
     let mut captures_b = campaign_clock;
     for scenario in &manifest.scenarios {
         let report = match (request(&reference, scenario, &captures_a), request(&candidate, scenario, &captures_b)) {
-            (Ok(a), Ok(b)) => compare(&agent_a, &agent_b, a, b, scenario, &mut captures_a, &mut captures_b)?,
+            (Ok(a), Ok(b)) => {
+                compare(&agent_a, &agent_b, a, b, scenario, &mut captures_a, &mut captures_b, normalize_dev_errors)?
+            }
             _ => Report {
                 id: &scenario.id,
                 contract_id: &scenario.contract_id,
@@ -633,6 +641,62 @@ fn request(origin: &str, scenario: &Scenario, captures: &Captures) -> Result<Req
     }
 }
 
+/// Remove the development-only diagnostics Appwrite appends to an error body.
+/// `_APP_ENV=development` is required for the mock providers and the mock
+/// password-breach validator, but `file`, `line` and `trace` are host paths and
+/// stack frames that no other deployment reproduces. The functional error
+/// fields (`message`, `code`, `type`, `version`) stay in the comparison.
+fn strip_dev_error_fields(body: &mut Value) {
+    if let Some(object) = body.as_object_mut() {
+        if object.get("code").and_then(Value::as_u64).is_some_and(|code| code >= 400) {
+            object.remove("file");
+            object.remove("line");
+            object.remove("trace");
+        }
+    }
+}
+
+/// First few JSON pointers where two response bodies differ, for the report.
+fn json_body_paths(left: &Value, right: &Value) -> Vec<String> {
+    fn walk(left: &Value, right: &Value, path: &str, out: &mut Vec<String>) {
+        if out.len() >= 8 {
+            return;
+        }
+        match (left, right) {
+            (Value::Object(left), Value::Object(right)) => {
+                for key in left.keys().chain(right.keys().filter(|key| !left.contains_key(*key))) {
+                    if out.len() >= 8 {
+                        return;
+                    }
+                    let child = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
+                    match (left.get(key), right.get(key)) {
+                        (Some(left), Some(right)) => walk(left, right, &child, out),
+                        _ => out.push(child),
+                    }
+                }
+            }
+            (Value::Array(left), Value::Array(right)) => {
+                for index in 0..left.len().max(right.len()) {
+                    if out.len() >= 8 {
+                        return;
+                    }
+                    let child = format!("{path}/{index}");
+                    match (left.get(index), right.get(index)) {
+                        (Some(left), Some(right)) => walk(left, right, &child, out),
+                        _ => out.push(child),
+                    }
+                }
+            }
+            (left, right) if left != right => out.push(path.to_owned()),
+            _ => {}
+        }
+    }
+
+    let mut paths = Vec::new();
+    walk(left, right, "", &mut paths);
+    paths
+}
+
 fn compare<'a>(
     agent_a: &Agent,
     agent_b: &Agent,
@@ -641,6 +705,7 @@ fn compare<'a>(
     scenario: &'a Scenario,
     captures_a: &mut Captures,
     captures_b: &mut Captures,
+    normalize_dev_errors: bool,
 ) -> Result<Report<'a>> {
     let (mut a, secondary_a) = exchange(agent_a, reference, scenario)
         .map_err(|_| format!("scenario {}: reference HTTP request failed", scenario.id))?;
@@ -661,6 +726,11 @@ fn compare<'a>(
         let right = right.body_mut().read_to_vec()?;
         let equivalent = if json {
             match (serde_json::from_slice::<Value>(&left), serde_json::from_slice::<Value>(&right)) {
+                (Ok(mut left), Ok(mut right)) if normalize_dev_errors => {
+                    strip_dev_error_fields(&mut left);
+                    strip_dev_error_fields(&mut right);
+                    left == right
+                }
                 (Ok(left), Ok(right)) => left == right,
                 _ => false,
             }
@@ -752,6 +822,10 @@ fn compare<'a>(
         let parsed_a = serde_json::from_slice::<Value>(&data_a);
         let parsed_b = serde_json::from_slice::<Value>(&data_b);
         if let (Ok(mut parsed_a), Ok(mut parsed_b)) = (parsed_a, parsed_b) {
+            if normalize_dev_errors {
+                strip_dev_error_fields(&mut parsed_a);
+                strip_dev_error_fields(&mut parsed_b);
+            }
             for (pointer, expected) in &scenario.expect_json {
                 if parsed_a.pointer(pointer) != Some(expected) || parsed_b.pointer(pointer) != Some(expected) {
                     differences.push(format!("response JSON assertion at {pointer} failed"));
@@ -803,7 +877,12 @@ fn compare<'a>(
                 }
             }
             if parsed_a != parsed_b {
-                differences.push("JSON body".to_owned());
+                let paths = json_body_paths(&parsed_a, &parsed_b);
+                differences.push(if paths.is_empty() {
+                    "JSON body".to_owned()
+                } else {
+                    format!("JSON body differs at {}", paths.join(", "))
+                });
             }
         } else {
             differences.push("invalid JSON body".to_owned());

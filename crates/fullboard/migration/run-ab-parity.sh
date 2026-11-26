@@ -45,8 +45,14 @@
 #   --candidate-url URL           Existing candidate origin (compare-only).
 #   --seed-plan FILE              importer:fixture plan shared by both sides.
 #   --reference-seed-command FILE Executable that loads the same plan into the
-#                                 reference. Required in managed mode unless
-#                                 --skip-seed is passed.
+#                                 reference. Defaults to the shipped
+#                                 `seed-reference.sh`; required in managed mode
+#                                 unless --skip-seed is passed.
+#   --reference-env NAME          Reference `_APP_ENV` (`development` default,
+#                                 or `production`). Development keeps the mock
+#                                 providers and the mock breach validator; its
+#                                 error diagnostics are stripped before body
+#                                 comparison.
 #   --skip-seed                   Do not seed either side. Both sides must start
 #                                 from the same empty state.
 #   --candidate-state DIR         Candidate D1 state. Defaults to
@@ -67,6 +73,7 @@
 #                                   managed mode; never printed.
 #   FULLBOARD_PARITY_COMPOSE_PROFILE  Default compose profile.
 #   FULLBOARD_PARITY_COMPOSE_PROJECT  Compose project name (`fullboard-parity`).
+#   FULLBOARD_PARITY_REFERENCE_ENV    Default `_APP_ENV` (`development`).
 #   FULLBOARD_PARITY_REFERENCE_PORT   Default reference port.
 #   FULLBOARD_PARITY_CANDIDATE_PORT   Default candidate port.
 #   FULLBOARD_PARITY_MQTT_PORT / _WSS_PORT  Reference MQTT host ports.
@@ -103,6 +110,7 @@ OUT_DIR=""
 REFERENCE_DIR="${FULLBOARD_REFERENCE_DIR:-$REPO_ROOT/../appwrite-reference}"
 COMPOSE_FILE=""
 COMPOSE_PROFILE="${FULLBOARD_PARITY_COMPOSE_PROFILE:-separate}"
+REFERENCE_ENV="${FULLBOARD_PARITY_REFERENCE_ENV:-development}"
 REFERENCE_PORT="${FULLBOARD_PARITY_REFERENCE_PORT:-8080}"
 CANDIDATE_PORT="${FULLBOARD_PARITY_CANDIDATE_PORT:-8787}"
 REFERENCE_MQTT_PORT="${FULLBOARD_PARITY_MQTT_PORT:-9883}"
@@ -110,7 +118,7 @@ REFERENCE_MQTT_WSS_PORT="${FULLBOARD_PARITY_MQTT_WSS_PORT:-9084}"
 REFERENCE_URL=""
 CANDIDATE_URL=""
 SEED_PLAN=""
-REFERENCE_SEED_COMMAND="${FULLBOARD_REFERENCE_SEED_COMMAND:-}"
+REFERENCE_SEED_COMMAND="${FULLBOARD_REFERENCE_SEED_COMMAND:-$SCRIPT_DIR/seed-reference.sh}"
 SKIP_SEED=0
 CANDIDATE_STATE=""
 ONLY_RAW=()
@@ -498,7 +506,7 @@ validate_seed_plan() {
         continue
         ;;
     esac
-    if ! grep -q "\"$importer\" =>" "$MAIN_SOURCE" 2>/dev/null; then
+    if ! grep -q "\"$importer\"" "$MAIN_SOURCE" 2>/dev/null; then
       add_missing "seed plan line $line_no uses an unknown importer: $importer"
       continue
     fi
@@ -582,7 +590,8 @@ compose_cmd() {
       _APP_CONSOLE_URL="http://127.0.0.1:$REFERENCE_PORT/console" \
       _APP_OPTIONS_FORCE_HTTPS="disabled" \
       _APP_OPTIONS_ROUTER_FORCE_HTTPS="disabled" \
-      _APP_ENV="development" \
+      _APP_ENV="$REFERENCE_ENV" \
+      _APP_MIGRATION_HOST="localhost" \
       _APP_EDITION="self-hosted" \
       _APP_OPENSSL_KEY_V1="$PARITY_KEY" \
       _APP_OPENSSL_KEY_CURRENT="1" \
@@ -1172,6 +1181,7 @@ boot_candidate() {
       --var _APP_ENV:development \
       --var _APP_DOMAIN:127.0.0.1 \
       --var _APP_CONSOLE_DOMAIN:127.0.0.1 \
+      --var _APP_MIGRATION_HOST:localhost \
       --var _APP_CONSOLE_URL:"http://127.0.0.1:$CANDIDATE_PORT" \
       --var _APP_OPTIONS_FORCE_HTTPS:disabled
   ) >>"$OUT_DIR_ABS/candidate.log" 2>&1 &
@@ -1194,7 +1204,11 @@ boot_candidate() {
 
 parity_command_string() {
   local manifest="$1"
-  printf '%q parity-http %q %q %q' "$BINARY" "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$manifest"
+  if [ "${#COMPARATOR_FLAGS[@]}" -gt 0 ]; then
+    printf '%q parity-http %q %q %q %q' "$BINARY" "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$manifest" "${COMPARATOR_FLAGS[0]}"
+  else
+    printf '%q parity-http %q %q %q' "$BINARY" "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$manifest"
+  fi
 }
 
 record_manifest() {
@@ -1331,11 +1345,11 @@ run_campaign() {
     start_ms=$(now_ms)
     printf 'run     %-48s ... ' "$name"
     if have timeout; then
-      timeout "$MANIFEST_TIMEOUT" "$BINARY" parity-http "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$name" \
+      timeout "$MANIFEST_TIMEOUT" "$BINARY" parity-http "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$name" "${COMPARATOR_FLAGS[@]}" \
         >"$OUT_DIR_ABS/manifests/$name.jsonl" 2>"$OUT_DIR_ABS/manifests/$name.stderr.log"
       exit_code=$?
     else
-      "$BINARY" parity-http "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$name" \
+      "$BINARY" parity-http "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$name" "${COMPARATOR_FLAGS[@]}" \
         >"$OUT_DIR_ABS/manifests/$name.jsonl" 2>"$OUT_DIR_ABS/manifests/$name.stderr.log"
       exit_code=$?
     fi
@@ -1601,7 +1615,7 @@ print_compose_boot_command() {
   printf '  _APP_MQTT_PORT=%s _APP_MQTT_WSS_PORT=%s \\\n' "$REFERENCE_MQTT_PORT" "$REFERENCE_MQTT_WSS_PORT"
   printf '  _APP_CONSOLE_DOMAIN=127.0.0.1 _APP_CONSOLE_URL=%s/console \\\n' "$REFERENCE_URL"
   printf '  _APP_OPTIONS_FORCE_HTTPS=disabled _APP_OPTIONS_ROUTER_FORCE_HTTPS=disabled \\\n'
-  printf '  _APP_ENV=development _APP_EDITION=self-hosted \\\n'
+  printf '  _APP_ENV=%s _APP_EDITION=self-hosted \\\n' "$REFERENCE_ENV"
   printf '  _APP_OPENSSL_KEY_V1="$FULLBOARD_PARITY_OPENSSL_KEY" _APP_OPENSSL_KEY_CURRENT=1 \\\n'
   printf '  %s --project-name %s --env-file %s/.env%s' "$COMPOSE_DISPLAY" "$COMPOSE_PROJECT" "$REFERENCE_DIR_ABS" "$files"
   if [ "$COMPOSE_PROFILE" = "separate" ]; then
@@ -1676,13 +1690,17 @@ print_plan() {
     printf 'cd %s && %s dev --local --ip 127.0.0.1 --port %s --persist-to %s/candidate-state \\\n' \
       "$WORKER_DIR" "$WRANGLER" "$CANDIDATE_PORT" "$out_display"
     printf '  --test-scheduled --show-interactive-dev-session false --var _APP_ENV:development \\\n'
-    printf '  --var _APP_DOMAIN:127.0.0.1 --var _APP_CONSOLE_DOMAIN:127.0.0.1 \\\n'
+    printf '  --var _APP_DOMAIN:127.0.0.1 --var _APP_CONSOLE_DOMAIN:127.0.0.1 --var _APP_MIGRATION_HOST:localhost \\\n'
     printf '  --var _APP_CONSOLE_URL:%s --var _APP_OPTIONS_FORCE_HTTPS:disabled\n' "$candidate_display"
     printf 'curl -fsS %s/v1/health/version   # poll until 200\n' "$candidate_display"
   fi
   printf '\n# --- 7. parity-http for every selected manifest ---\n'
   for name in "${SELECTED[@]}"; do
-    printf '%s parity-http %s %s %s\n' "$BINARY" "$reference_display" "$candidate_display" "$SCENARIOS_DIR/$name"
+    if [ "${#COMPARATOR_FLAGS[@]}" -gt 0 ]; then
+      printf '%s parity-http %s %s %s %s\n' "$BINARY" "$reference_display" "$candidate_display" "$SCENARIOS_DIR/$name" "${COMPARATOR_FLAGS[0]}"
+    else
+      printf '%s parity-http %s %s %s\n' "$BINARY" "$reference_display" "$candidate_display" "$SCENARIOS_DIR/$name"
+    fi
   done
   printf '\n# --- 8. write %s/report.json and %s/report.md ---\n' "$out_display" "$out_display"
   printf '# --- 9. teardown ---\n'
@@ -1747,6 +1765,15 @@ while [ "$#" -gt 0 ]; do
       ;;
     --compose-profile=*)
       COMPOSE_PROFILE="${1#--compose-profile=}"
+      shift
+      ;;
+    --reference-env)
+      [ "$#" -ge 2 ] || die "--reference-env needs a value"
+      REFERENCE_ENV="$2"
+      shift 2
+      ;;
+    --reference-env=*)
+      REFERENCE_ENV="${1#--reference-env=}"
       shift
       ;;
     --compose-project)
@@ -1907,6 +1934,15 @@ case "$COMPOSE_PROFILE" in
   separate|default) ;;
   *) die "--compose-profile must be separate or default" ;;
 esac
+case "$REFERENCE_ENV" in
+  development|production) ;;
+  *) die "--reference-env must be development or production" ;;
+esac
+
+COMPARATOR_FLAGS=()
+if [ "$REFERENCE_ENV" = "development" ]; then
+  COMPARATOR_FLAGS=(--normalize-dev-errors)
+fi
 
 if [ -n "$REFERENCE_URL" ] || [ -n "$CANDIDATE_URL" ]; then
   if [ -z "$REFERENCE_URL" ] || [ -z "$CANDIDATE_URL" ]; then

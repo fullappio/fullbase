@@ -3,8 +3,8 @@
 // Exercises `crates/fullboard/worker/src/cors.rs` and the origin checks it calls,
 // through the real Worker bundle:
 //
-//   * the reference method/header/expose/credentials/max-age lists, including
-//     `X-Request-Id` in both the request and response exposure lists;
+//   * the reference method/header/expose/credentials/max-age lists, with the
+//     correlation id echoed on the wire but not added to either CORS list;
 //   * `OPTIONS` short-circuits to 204 without a project or key lookup, for a
 //     registered, unregistered, missing, opaque or malformed origin;
 //   * a simple request from a registered origin (exact host, case, custom port)
@@ -91,9 +91,8 @@ const allowedHeaders = [
   "X-Requested-With",
   "X-Forwarded-For",
   "X-Forwarded-User-Agent",
-  "X-Request-Id",
 ].join(", ");
-const exposedHeaders = "X-Appwrite-Session, X-Fallback-Cookies, X-Request-Id";
+const exposedHeaders = "X-Appwrite-Session, X-Fallback-Cookies";
 const scenarios = [];
 const limits = [];
 const seen = [];

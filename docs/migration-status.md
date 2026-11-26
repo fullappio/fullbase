@@ -277,17 +277,23 @@ Les audits postérieurs ajoutent des constats non soldés : [`upload-security.md
 la rétention et le modèle de menace.
 La preuve d'exécution reste partielle : la preuve Storage couvre 12 scénarios, dont le rejet
 du placeholder ; SigV4, VCS, avatars, webhooks et migrations attendent une revérification
-d'exécution ; aucune campagne A/B n'a tourné. La migration n'est pas déclarée terminée.
+d'exécution ; la première campagne A/B seedée a tourné le 2026-11-26 (708 scénarios passants
+sur 2 428 enregistrés) mais la parité complète n'est pas acquise. La migration n'est pas
+déclarée terminée.
 
 ## Blocages externes
 
-- **Parité A/B** : PHP, Composer, les bases et Docker ne sont pas installés sur cette machine.
-  Les scénarios croisés ne peuvent pas être exécutés et la campagne A/B n'a pas été lancée ;
-  les preuves candidate-only, D1 et Miniflare sont la limite vérifiable ici.
-- **Gel du candidat** : aucun manifeste `candidate-freeze.md` n'existe et `freeze-candidate`
-  n'a jamais tourné sur une révision committée et propre. La campagne finale ne peut pas être
-  reproductible tant que commit, hash d'arbre, hash agrégé des migrations et liste de
-  scénarios ne sont pas figés.
+- **Parité A/B** : Docker 29.1.3, Compose 2.40.3, PHP 8.5.13 et Composer 2.7.1 sont installés,
+  l'image de référence `appwrite-parity:f5ceb0b9` est construite et le runner
+  [`run-ab-parity.sh`](../crates/fullboard/migration/run-ab-parity.sh) s'exécute. Le seeder de
+  référence livré charge projets, équipes et utilisateurs ; les bases, collections,
+  enregistrements, objets Storage, lignes de messagerie, ressources compute et journaux de
+  site n'ont pas encore d'adaptateur de référence. Voir [`ab-parity.md`](ab-parity.md) §9
+  pour le rapport, les correctifs trouvés et les écarts mesurés.
+- **Gel du candidat** : le candidat est gelé à `90911045e8` avec `freeze-candidate`,
+  `verify-candidate` et `check-candidate` verts ; le bundle mesure 30 440 048 octets. HEAD
+  porte des commits de documentation supplémentaires, donc la vérification doit tourner dans
+  un worktree à la révision gelée.
 - **Déploiement Cloudflare** : les identifiants et les ressources distantes sont absents.
   `wrangler.toml` reste local (`workers_dev = false`, `preview_urls = false`, identifiant D1
   nul, buckets et files `-local`, aucune route d'entrée) ; [`provisioning.md`](provisioning.md)

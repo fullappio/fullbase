@@ -849,7 +849,13 @@ fn profile(user: &User, prefs: Map<String, Value>, line: usize) -> Result<Value>
         "passwordPwned",
         "impersonator",
     ] {
-        let Some(value) = user.fields.get(name) else { continue };
+        let Some(value) = user.fields.get(name) else {
+            // The reference document carries every declared attribute; an absent
+            // fixture field is the attribute default in its response, not an
+            // omitted key. `impersonator` defaults to false, the rest to null.
+            profile[name] = if name == "impersonator" { Value::Bool(false) } else { Value::Null };
+            continue;
+        };
         let valid = value.is_null() || if name == "emailCanonical" { value.is_string() } else { value.is_boolean() };
         if !valid {
             return Err(format!("user record {line}: invalid {name} field").into());

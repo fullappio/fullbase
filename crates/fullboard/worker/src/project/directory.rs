@@ -214,7 +214,7 @@ impl<'a> Route<'a> {
                 } else {
                     match access::require_project(request, env, Scope::Account, "console").await? {
                         Access::Granted { session: Some(user), .. } => user,
-                        Access::Denied(Denial::Scope { role, .. }) => {
+                        Access::Denied(Denial::Scope { role, .. } | Denial::ScopeActor { role, .. }) => {
                             return Denial::Scope { role, names: required }.response();
                         }
                         Access::Denied(denial) => return denial.response(),
@@ -442,9 +442,15 @@ async fn list(
     let selected = selected_fields(request)?;
     let [project, actor, session, digest, now, expiry] = user.active_bindings(Date::now().as_millis());
     let fixed = [project, actor, session, digest, now, expiry, D1Type::Text(team)];
-    match catalog_page::read_mapped_unprojected(request, db, Catalog::Projects, &source, &fixed, "Project", |response| {
-        Ok(serde_json::from_str(response)?)
-    })
+    match catalog_page::read_mapped_unprojected(
+        request,
+        db,
+        Catalog::Projects,
+        &source,
+        &fixed,
+        "Project",
+        |response| Ok(serde_json::from_str(response)?),
+    )
     .await?
     {
         Page::Rows { total, documents } => {

@@ -9,8 +9,9 @@ use crate::{
 /// `app/config/cors.php`: every CORS response advertises the same five verbs.
 const ALLOWED_METHODS: &str = "GET, POST, PUT, PATCH, DELETE";
 
-/// `app/config/cors.php` request headers, plus `X-Request-Id` so a browser SDK can
-/// send the correlation id the Worker echoes back.
+/// `app/config/cors.php` request headers, verbatim. The reference does not list
+/// `X-Request-Id` here; the correlation header is still echoed on the wire, but
+/// a browser does not need to be allowed to send it for parity.
 const ALLOWED_HEADERS: &str = concat!(
     "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, ",
     "X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, ",
@@ -19,12 +20,13 @@ const ALLOWED_HEADERS: &str = concat!(
     "X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, ",
     "X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, ",
     "X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, ",
-    "X-Forwarded-For, X-Forwarded-User-Agent, X-Request-Id",
+    "X-Forwarded-For, X-Forwarded-User-Agent",
 );
 
-/// `app/config/cors.php` exposed headers, plus `X-Request-Id`: a browser caller can
-/// read the same correlation id the observability contract prints.
-const EXPOSED_HEADERS: &str = "X-Appwrite-Session, X-Fallback-Cookies, X-Request-Id";
+/// `app/config/cors.php` exposed headers, verbatim. `X-Request-Id` stays a
+/// response header for logs and SDKs but is not part of the reference CORS
+/// surface, so it is not exposed here either.
+const EXPOSED_HEADERS: &str = "X-Appwrite-Session, X-Fallback-Cookies";
 
 /// `Cors::$maxAge` in `src/Appwrite/Network/Cors.php`: 24 hours.
 const MAX_AGE: &str = "86400";
@@ -169,14 +171,11 @@ mod tests {
         assert_eq!(ALLOWED_METHODS, "GET, POST, PUT, PATCH, DELETE");
         assert_eq!(MAX_AGE, "86400");
         let allowed: Vec<&str> = ALLOWED_HEADERS.split(", ").collect();
-        assert!(allowed.contains(&"X-Request-Id"));
+        assert!(!allowed.contains(&"X-Request-Id"));
         assert!(allowed.contains(&"X-Appwrite-Project"));
         assert!(allowed.contains(&"X-Appwrite-Key"));
         assert!(allowed.contains(&"X-Fallback-Cookies"));
         assert_eq!(allowed.iter().collect::<std::collections::BTreeSet<_>>().len(), allowed.len());
-        assert_eq!(
-            EXPOSED_HEADERS.split(", ").collect::<Vec<_>>(),
-            ["X-Appwrite-Session", "X-Fallback-Cookies", "X-Request-Id"]
-        );
+        assert_eq!(EXPOSED_HEADERS.split(", ").collect::<Vec<_>>(), ["X-Appwrite-Session", "X-Fallback-Cookies"]);
     }
 }

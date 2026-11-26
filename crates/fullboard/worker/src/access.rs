@@ -214,6 +214,14 @@ struct ProjectKey {
     track: u8,
 }
 
+fn session_actor(session: &SessionUser) -> String {
+    serde_json::from_str::<serde_json::Value>(&session.account_profile)
+        .ok()
+        .and_then(|profile| profile["email"].as_str().map(str::to_owned))
+        .filter(|email| !email.is_empty())
+        .unwrap_or_else(|| "User".to_owned())
+}
+
 pub enum Access {
     Granted { project: String, session: Option<SessionUser>, key_digest: Option<String> },
     Denied(Denial),
@@ -236,6 +244,13 @@ pub enum Denial {
     Scope {
         names: &'static [&'static str],
         role: &'static str,
+    },
+    /// A scope refusal where the reference names the credential's email (or the
+    /// synthetic key identity) before the role, instead of the generic "User".
+    ScopeActor {
+        names: &'static [&'static str],
+        role: &'static str,
+        actor: String,
     },
     /// An organization key was presented without its organization header.
     OrganizationIdMissing,
@@ -309,6 +324,11 @@ impl Denial {
                 401,
                 "general_unauthorized_scope",
                 &format!("User (role: {role}) missing scopes ({})", serde_json::to_string(names)?),
+            ),
+            Self::ScopeActor { names, role, actor } => http::error(
+                401,
+                "general_unauthorized_scope",
+                &format!("{actor} (role: {role}) missing scopes ({})", serde_json::to_string(names)?),
             ),
             Self::OrganizationIdMissing => http::error(
                 403,
@@ -741,7 +761,12 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         return Ok(if permitted {
             Access::Granted { project: project.to_owned(), session: None, key_digest: Some(digest) }
         } else {
-            Access::Denied(Denial::Scope { names: scope.names(), role: "applications" })
+            let host = request.url().ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_default();
+            Access::Denied(Denial::ScopeActor {
+                names: scope.names(),
+                role: "applications",
+                actor: format!("app.{project}@service.{host}"),
+            })
         });
     }
 
@@ -796,7 +821,8 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         _ => false,
     };
     if !permitted {
-        return Ok(Access::Denied(Denial::Scope { names: scope.names(), role }));
+        let actor = session.as_ref().map_or_else(|| "User".to_owned(), session_actor);
+        return Ok(Access::Denied(Denial::ScopeActor { names: scope.names(), role, actor }));
     }
     if let Some(user) = &session {
         if user.enabled == 0 {

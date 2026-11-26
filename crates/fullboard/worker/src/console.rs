@@ -83,7 +83,7 @@ impl Route {
                 let user = match require_console(request, env, Scope::Account).await? {
                     Access::Granted { session: Some(user), .. } => user,
                     Access::Granted { .. } => return Denial::Unauthorized.response(),
-                    Access::Denied(Denial::Scope { .. }) => {
+                    Access::Denied(Denial::Scope { .. } | Denial::ScopeActor { .. }) => {
                         // The reference console routes are declared with
                         // `projects.read`: a console project key that holds it
                         // is the server-side path, while a browser keeps using
@@ -169,9 +169,7 @@ async fn require_console(request: &Request, env: &Env, scope: Scope) -> Result<A
         }
         // An authenticated console route names `projects.read`; without a
         // session the caller is a guest, exactly as in the default path.
-        Err(Denial::Unauthorized) => {
-            Ok(Access::Denied(Denial::Scope { names: scope.names(), role: "guests" }))
-        }
+        Err(Denial::Unauthorized) => Ok(Access::Denied(Denial::Scope { names: scope.names(), role: "guests" })),
         Err(denial) => Ok(Access::Denied(denial)),
     }
 }

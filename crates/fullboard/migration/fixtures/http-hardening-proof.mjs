@@ -138,7 +138,7 @@ function assertPreflight(result, { origin = null } = {}) {
   assert.equal(result.headers.get("access-control-max-age"), "86400");
   assert.equal(result.headers.get("access-control-allow-methods"), "GET, POST, PUT, PATCH, DELETE");
   assert.match(result.headers.get("access-control-allow-headers") || "", /(^|,\s*)Content-Type(,|$)/i);
-  assert.match(result.headers.get("access-control-expose-headers") || "", /X-Request-Id/);
+  assert.equal(result.headers.get("access-control-expose-headers"), "X-Appwrite-Session, X-Fallback-Cookies");
   assert.equal(result.headers.get("server"), "Appwrite");
   // The reference does not add the security baseline to a preflight.
   assert.equal(result.headers.get("x-content-type-options"), null);

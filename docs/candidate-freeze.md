@@ -14,6 +14,12 @@ This is candidate-side evidence only. It does not claim Appwrite A/B parity, a C
 deployment or a Console build; the parity campaign now runs but has only an empty-state
 comparison (see below).
 
+> **Update 2026-11-26 (seeded campaign).** The working tree now carries the candidate fixes
+> found by the first seeded A/B campaign (CORS lists, scope-denial actor, imported user
+> defaults and console scope fallback). It no longer matches this frozen revision. Re-run
+> `freeze-candidate` / `verify-candidate` on the new tree before citing a candidate
+> revision; the bundle in this document remains the last verified freeze.
+
 ## 1. What was frozen
 
 `/tmp/opencode/candidate-build68` contains only the release inputs a deployment reads:

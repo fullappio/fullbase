@@ -5,12 +5,13 @@ boots the Rust Worker candidate, seeds both from one shared fixture plan, runs
 `fullboard-migration parity-http` for every registered HTTP manifest, writes a
 JSON and Markdown diff report, and tears everything down.
 
-**Status: the runner is implemented and has not been executed.** No PHP,
-Composer, Docker, reference checkout or reference containers exist on this
-machine. `--check` exits `2` and names each missing prerequisite. **No A/B
-parity result exists**; `docs/deployment.md` and `docs/final-report.md` record
-the same gap. The registered scenarios are comparison inputs, not measured
-parity.
+**Status: executed locally on 2026-11-26.** The reference stack, candidate
+Worker and seeded comparison run. A project/team/user seed plan passes
+`http-origins.json` 37/37 and `users-impersonation.json`; the full 124-manifest
+run is recorded in §9. Seeded parity for the remaining suites is incomplete
+because their databases, records, storage objects, compute resources and a few
+synthetic projects are not loaded by the reference adapter yet. Nothing is
+deployed and no remote parity is claimed.
 
 The candidate-only proof campaign is separate; see
 [`local-campaign.md`](local-campaign.md). This document covers only the
@@ -115,7 +116,8 @@ ports.
 | `--compose-profile NAME` | `separate` | `separate` adds `docker-compose.separate.yml` and `--profile separate`; `default` uses the combined worker/scheduler |
 | `--compose-project NAME` | `fullboard-parity` | Isolates containers and volumes from every other stack |
 | `--seed-plan FILE` | generated | `importer:fixture` per line; fixtures resolve under `crates/fullboard/migration/fixtures` |
-| `--reference-seed-command FILE` | `$FULLBOARD_REFERENCE_SEED_COMMAND` | Executable reference importer; required unless `--skip-seed` |
+| `--reference-seed-command FILE` | shipped `seed-reference.sh` | Executable reference importer; required unless `--skip-seed` |
+| `--reference-env NAME` | `development` | Reference `_APP_ENV`. Development keeps the mock providers and the mock breach validator; its `file`/`line`/`trace` error diagnostics are excluded from body comparison. Production removes those routes. |
 | `--candidate-state DIR` | `<out>/candidate-state` | D1/R2 state; reset before migrations |
 | `--only NAME[,NAME...]` | all 124 registered HTTP manifests | Filename or unique stem; repeatable |
 | `--fail-fast` | off | Stop after the first failing manifest; remaining manifests are reported as not run |
@@ -259,22 +261,62 @@ time of writing), excluding `project-oauth2-projects.jsonl`, which requires
 historical OAuth provider keys that this campaign does not configure. This
 creates every synthetic project, project key and project policy used by the
 manifests. It deliberately does **not** import users, teams, databases,
-collections, records, storage or messaging rows: those are per-suite profiles,
-and over-seeding them would break scenarios that create the same identifiers.
-Use `--seed-plan` for a suite that needs them. The runner does not invent the
-per-suite mapping described in RFC §1.
+collections, records, storage or messaging rows: those are per-suite profiles.
+Use `--seed-plan` for a suite that needs them.
+
+Several fixtures define the same project ID with different key sets
+(`parity-proxy-a`, `parity-catalog-red`, `parity-compute-a/b`). Applying those
+files in sequence leaves only the last fixture's keys, because both the D1
+importer and the reference adapter reconcile each project's keys to the file
+being applied. A seeded campaign that covers several suites should therefore
+use a merged project fixture. `fixtures/campaign-projects.json` is generated
+by `fixtures/merge-project-fixtures.mjs` from the current `*-projects.jsonl`
+files by unioning keys (scopes merged by secret), platforms, services,
+protocols, labels and auth settings; it is not matched by the default plan's
+`*-projects.jsonl` glob.
 
 `--check` runs every default/custom importer against its fixture with the
 parity key (in memory, no D1 write) and fails if an importer rejects a fixture.
 
-### Reference importer contract
+### Reference importer
 
-The reference and the candidate do not share a schema: the candidate importers
-emit SQL for D1, while the reference is Appwrite's own database and API. The
-checkout has no generic JSONL loader. The runner therefore requires one
-operator-supplied executable, `--reference-seed-command`, that loads the same
-plan into the reference. This is the only reference-side adapter; the logical
-input is identical to the candidate's because both receive the same file.
+`crates/fullboard/migration/seed-reference.sh`, with
+`crates/fullboard/migration/seed-reference.php`, is the shipped reference
+adapter. The shell wrapper:
+
+1. refuses a checkout whose HEAD differs from `PARITY_REFERENCE_COMMIT`;
+2. finds the running `appwrite` container by compose project and service labels;
+3. compares only the SHA-256 of `PARITY_OPENSSL_KEY_V1` with the container's
+   copy and refuses a mismatch;
+4. rejects any importer other than the supported set before writing;
+5. stages the plan and only the fixtures it names, then copies them and the PHP
+   loader into the container.
+
+The PHP loader runs under `Swoole\Coroutine\run` after `app/init.php`, like
+`app/cli.php`. It opens the platform database through the same
+`databaseFactory` the API uses, disables authorization, and enables
+`setPreserveDates(true)` so fixture `$createdAt`/`$updatedAt` survive the
+import. Supported importers:
+
+| Importer | What it creates |
+|---|---|
+| `projects-sql` | `projects` document, project namespace and metadata collections, audit collection, platforms, keys (fixed fixture secret, encrypted by the reference filter), project policy |
+| `teams-sql` | project or console teams with the fixture preference, labels and dates |
+| `users-sql` | project or console users with reference permissions (`read("any")` plus the user's update/delete roles), password hash fields, sessions, tokens, memberships, identities, targets, authenticators and challenges; child secrets are unwrapped from historical Appwrite envelopes and re-encrypted by the current filter |
+
+Sessions are stored with the fixture's SHA-256 digest, exactly like a reference
+session, so the synthetic cookie secrets in the manifests verify. Memberships
+resolve the team sequence before creating the link. Every project record must
+appear before its teams and users; the loader groups the plan by importer and
+fails on an unknown project rather than skipping it.
+
+Importers outside that set are refused before any document is written. In
+particular, databases, collections, records, storage objects, messaging rows,
+compute resources and site logs still need reference adapters. Two user
+fixtures carry historical provider credentials that require old instance keys
+not configured here: `identities-users.jsonl` (version 7) and
+`session-provider-users.jsonl`; keep them out of a plan until those keys are
+provided.
 
 The command is invoked once, from the repository root, with:
 
@@ -290,12 +332,21 @@ The command is invoked once, from the repository root, with:
 | `PARITY_OPENSSL_KEY_V1` | The shared parity key (never log it) |
 | `PARITY_REFERENCE_EMAIL`, `PARITY_REFERENCE_PASSWORD` | Optional console credentials |
 
-It must exit `0` only after every plan entry is loaded; stdout and stderr are
+It exits `0` only after every plan entry is loaded; stdout and stderr are
 captured in `seed/reference.log`. A non-zero exit blocks the campaign before any
-comparison. Until this adapter exists for the profiles under test, use
-`--skip-seed` with two empty fresh sides for a smoke comparison, or use
-compare-only against a reference that was restored from a snapshot prepared
-from the same fixtures.
+comparison.
+
+### Development error diagnostics
+
+The reference runs with `_APP_ENV=development` by default because the mock
+OAuth providers and the mock password-breach validator are development-only.
+Development error bodies append `file`, `line` and `trace` (host paths and
+stack frames) that no other deployment reproduces. The runner passes
+`--normalize-dev-errors` to `parity-http` in that mode; the comparator removes
+only those three top-level fields from both error bodies before equality and
+assertions. `message`, `code`, `type`, `version` and every success body are
+still compared. `--reference-env production` disables the normalization and the
+development-only routes.
 
 ## 7. Execution and report
 
@@ -474,3 +525,90 @@ whose secrets are stored through Appwrite's `encrypt` filter, so SQL insertion a
 reproduce them. The seeder must run inside the reference container and create the
 `projects`/`keys` documents through the platform database factory. Until it exists, a seeded
 A/B campaign cannot run; `--skip-seed` is a reachability and empty-state smoke only.
+
+## 9. Seeded execution — 2026-11-26 (project/team/user plan)
+
+The shipped reference adapter loads projects, teams and users. The campaign was run with a
+merged project fixture (`fixtures/campaign-projects.json`, 111 projects) plus every
+`*-teams.jsonl` and `*-users.jsonl` whose project is in that set, excluding the two user
+fixtures that need historical instance keys. The plan has 45 entries:
+
+```sh
+set -a; . /tmp/opencode/parity.env; set +a
+sg docker -c "env _APP_IMAGE=appwrite-parity _APP_VERSION=f5ceb0b9 \
+  crates/fullboard/migration/run-ab-parity.sh \
+  --out /tmp/opencode/ab-final \
+  --reference-dir /tmp/opencode/appwrite-reference \
+  --reference-port 18080 --candidate-port 18787 \
+  --seed-plan /tmp/opencode/broad2.plan"
+```
+
+Reference: `f5ceb0b92ad128b13f81110b85f63d044d426654`; candidate bundle built from the
+current tree; Docker 29.1.3, Compose 2.40.3, PHP 8.5.13, Wrangler 4.166.0. The reference ran
+with `_APP_ENV=development` and the comparator normalized only `file`/`line`/`trace` in
+error bodies.
+
+**Result: 708 passed, 1,405 failed, 315 blocked across 124 manifests (2,428 recorded
+scenarios; five manifests produced no record and are counted as fatal).** This is a
+candidate-versus-reference result, not a parity claim for the failed scenarios.
+
+Five manifests passed completely:
+
+| Manifest | Scenarios |
+|---|---:|
+| `http-origins.json` | 37/37 |
+| `oauth2-callback.json` | 2/2 |
+| `oauth2-mock.json` | 9/9 |
+| `oauth2-start.json` | 2/2 |
+| `users-impersonation.json` | 11/11 (after the user defaults fix) |
+
+The same run found and fixed these candidate divergences from the reference:
+
+- CORS listed `X-Request-Id` in both the allowed and exposed headers. The reference lists
+  neither; the correlation header is still echoed on the wire. Candidate proofs were
+  updated to the reference-verbatim lists.
+- Imported users without an explicit `impersonator` lost the reference's `false` default,
+  and imported users omitted the reference's null `emailCanonical`, `emailIsFree`,
+  `emailIsDisposable`, `emailIsCorporate`, `emailIsCanonical` and `passwordPwned` keys.
+  The importer now emits the reference document shape.
+- Scope refusals for API keys and sessions used a generic `User (role: …)` prefix. The
+  reference names the credential identity (`app.<project>@service.<host>` for keys, the
+  account email for sessions) and the role. The console and directory fallbacks that
+  deliberately catch a scope denial now match both denial shapes, so a console project key
+  holding `projects.read` still reaches the server-side console path.
+- The reference seeder must preserve fixture dates (`setPreserveDates(true)`), create
+  project namespaces and collections, set reference user permissions, and load the team
+  before its memberships; the first version silently left sessions unreadable because
+  the user document had no `read("any")` permission.
+
+The remaining failures are dominated by seed gaps rather than observed reference
+behaviour: the D1 fixture plan imports databases, collections, records, storage objects,
+messaging rows, compute resources, variables, devices and site logs, while the reference
+adapter loads only projects, teams and users. The largest failing suites are the transaction
+and record families (for example `database-transaction-bulk-upserts.json` 5 passed / 56
+failed, `record-numeric-changes.json` 5 / 56, `database-transaction-upserts.json` 5 / 50).
+Both sides return the same 404 or a schema-not-found response for the unseeded resources.
+Storage uploads, typed databases, compute variables and site logs show the same pattern.
+
+Other measured gaps that are not seed gaps:
+
+- Seven manifest families name projects that no fixture defines: `users.json`
+  (`parity-users-a/b`), `teams.json` (`parity-teams-a/b`), `session-jwt.json`
+  (`parity-jwt-a/b`), `presences.json`, `project-oauth2.json`, `storage-upload-policy.json`
+  and `storage-compression.json`. The RFC names the first three as empty starting projects but
+  the repository has no project fixtures for them.
+- The candidate deliberately refuses a standard key on a project with a service or protocol
+  disabled; the reference lets a key through. `project-controls.json` exercises that
+  difference (`controls_trusted_service_bypass`, `controls_trusted_rest_bypass`). This is a
+  policy decision, not a data gap, and needs a product ruling before changing either side.
+- Five manifests are fatal in the comparator rather than parity failures:
+  `function-recurring.json` and `native-build-results.json` time out at the 30 s request
+  budget; `oauth2-login.json` and `oauth2-return.json` use a Set-Cookie capture shape the
+  comparator rejects; `passkeys.json` carries a WebAuthn user handle the comparator rejects.
+- Project directory listings differ on `consoleAccessedAt`: the reference updates the
+  project's access timestamp while serving the directory, the candidate returns the imported
+  fixture value. The manifests do not normalize that field in the directory scenarios.
+
+No remote deployment was attempted. The evidence directory `/tmp/opencode/ab-final` contains `report.json`,
+`report.md`, the plan, seed logs and one JSONL record per manifest; it stays outside the
+repository.
