@@ -10,7 +10,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use ureq::{Agent, Body};
+use ureq::{Agent, Body, RequestExt};
 
 use crate::{REFERENCE, Result};
 
@@ -392,8 +392,8 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
         }
         // Parse both requests before starting the sequence. The URI always
         // begins with a numeric loopback origin supplied on the command line.
-        request(&reference, scenario, &names)?;
-        request(&candidate, scenario, &names)?;
+        request(&reference, scenario, &names, RequestMode::Preflight)?;
+        request(&candidate, scenario, &names, RequestMode::Preflight)?;
         for name in scenario.compare_headers.iter().chain(&scenario.require_headers) {
             HeaderName::from_bytes(name.as_bytes())?;
         }
@@ -442,17 +442,10 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
         }
         for capture in scenario.capture_header_json.values() {
             HeaderName::from_bytes(capture.header.as_bytes())?;
-            if capture.cookie.as_ref().is_some_and(|name| {
-                !capture.header.eq_ignore_ascii_case("Set-Cookie")
-                    || !capture_name(name)
-                    || capture.pointer.is_some()
-                    || capture.query.is_some()
-            }) {
+            if !valid_cookie_capture(capture) {
                 return Err(format!("scenario {}: invalid Set-Cookie capture", scenario.id).into());
             }
-            if capture.query.as_ref().is_some_and(|name| {
-                !capture.header.eq_ignore_ascii_case("Location") || !capture_name(name) || capture.pointer.is_some()
-            }) {
+            if !valid_location_query_capture(capture) {
                 return Err(format!("scenario {}: invalid Location query capture", scenario.id).into());
             }
         }
@@ -491,7 +484,10 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
     let mut captures_a = campaign_clock.clone();
     let mut captures_b = campaign_clock;
     for scenario in &manifest.scenarios {
-        let report = match (request(&reference, scenario, &captures_a), request(&candidate, scenario, &captures_b)) {
+        let report = match (
+            request(&reference, scenario, &captures_a, RequestMode::Execute),
+            request(&candidate, scenario, &captures_b, RequestMode::Execute),
+        ) {
             (Ok(a), Ok(b)) => {
                 compare(&agent_a, &agent_b, a, b, scenario, &mut captures_a, &mut captures_b, normalize_dev_errors)?
             }
@@ -536,17 +532,83 @@ fn capture_name(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
+/// RFC 6265 cookie names are HTTP tokens, so they may carry `-` and the other
+/// token punctuation. Project IDs are part of Appwrite's OAuth2 cookie name
+/// (`a_oauth2_<project>`), and project IDs are not restricted to capture names.
+fn cookie_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
+/// A Set-Cookie capture names one cookie and nothing else.
+fn valid_cookie_capture(capture: &HeaderCapture) -> bool {
+    capture.cookie.as_ref().is_none_or(|name| {
+        capture.header.eq_ignore_ascii_case("Set-Cookie")
+            && cookie_name(name)
+            && capture.pointer.is_none()
+            && capture.query.is_none()
+    })
+}
+
+/// A Location query capture names one raw query parameter and nothing else.
+fn valid_location_query_capture(capture: &HeaderCapture) -> bool {
+    capture.query.as_ref().is_none_or(|name| {
+        capture.header.eq_ignore_ascii_case("Location") && capture_name(name) && capture.pointer.is_none()
+    })
+}
+
+/// A captured value that may be interpolated into a path or query. Plain
+/// identifiers are the common case; a provider round-trips `redirect_uri` as
+/// percent-encoded text, so complete `%XX` triplets are accepted too. Raw URL
+/// delimiters, whitespace and lone `%` signs stay rejected, so the capture
+/// cannot change the request's structure.
+fn path_capture_value(value: &str) -> bool {
+    if value.is_empty() || matches!(value, "." | "..") {
+        return false;
+    }
+    let bytes = value.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            byte if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'~') => index += 1,
+            b'%' if bytes.get(index + 1).is_some_and(u8::is_ascii_hexdigit)
+                && bytes.get(index + 2).is_some_and(u8::is_ascii_hexdigit) =>
+            {
+                index += 3;
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
 fn resolve_path(scenario: &Scenario, captures: &Captures) -> Result<String> {
     let mut result = String::new();
     let mut rest = scenario.path.as_str();
     while let Some((prefix, suffix)) = rest.split_once("{{") {
         let (name, remaining) = suffix.split_once("}}").ok_or("unterminated path capture")?;
         let value = captures.get(name).ok_or("path capture was not declared in an earlier scenario")?;
-        if value.is_empty()
-            || matches!(value.as_str(), "." | "..")
-            || !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
-        {
-            return Err("captured path value is not an identifier".into());
+        if !path_capture_value(value) {
+            return Err("captured path value is not URL-safe".into());
         }
         result.push_str(prefix);
         result.push_str(value);
@@ -556,7 +618,15 @@ fn resolve_path(scenario: &Scenario, captures: &Captures) -> Result<String> {
     Ok(result)
 }
 
-fn request(origin: &str, scenario: &Scenario, captures: &Captures) -> Result<Request<Vec<u8>>> {
+#[derive(Clone, Copy)]
+enum RequestMode {
+    /// Parse and shape-check the request against placeholder captures.
+    Preflight,
+    /// Build the request that is actually sent, with real capture values.
+    Execute,
+}
+
+fn request(origin: &str, scenario: &Scenario, captures: &Captures, mode: RequestMode) -> Result<Request<Vec<u8>>> {
     let path = resolve_path(scenario, captures)?;
     if !path.starts_with('/') || path.starts_with("//") || path.contains(['#', '\\']) {
         return Err(format!("scenario {}: invalid request path", scenario.id).into());
@@ -616,7 +686,10 @@ fn request(origin: &str, scenario: &Scenario, captures: &Captures) -> Result<Req
                 .pointer_mut("/credential")
                 .filter(|value| value.is_null())
                 .ok_or("WebAuthn fixture requires a null credential field")?;
-            *destination = fixture.credential(captures)?;
+            match mode {
+                RequestMode::Preflight => fixture.validate(captures)?,
+                RequestMode::Execute => *destination = fixture.credential(captures)?,
+            }
         }
         if !header_names.contains("content-type") {
             builder = builder.header("content-type", "application/json");
@@ -918,9 +991,41 @@ fn exchange(
     scenario: &Scenario,
 ) -> Result<(Response<Body>, Option<Response<Body>>)> {
     if let Some(milliseconds) = scenario.await_status_ms {
+        // `await_status_ms` is the scenario's whole waiting budget. Every poll is
+        // bounded by the budget that remains and no request starts after it, so a
+        // single silent response cannot extend the wait the manifest declared.
+        const MIN_POLL_TIMEOUT: Duration = Duration::from_secs(1);
         let until = Instant::now() + Duration::from_millis(milliseconds);
+        let mut last = None;
         loop {
-            let mut response = agent.run(request.clone())?;
+            let now = Instant::now();
+            if last.is_some() && now >= until {
+                return Ok((last.take().expect("checked above"), None));
+            }
+            let timeout = until.saturating_duration_since(now).max(MIN_POLL_TIMEOUT);
+            let mut response = match request.clone().with_agent(agent).configure().timeout_global(Some(timeout)).run() {
+                Ok(response) => response,
+                // A poll that never answers within the declared window ends the
+                // wait with the last state that was observed, so the scenario is
+                // recorded instead of aborting the whole manifest.
+                Err(ureq::Error::Timeout(_)) if last.is_some() => {
+                    return Ok((last.take().expect("checked above"), None));
+                }
+                Err(error) => return Err(error.into()),
+            };
+            // Buffer the body before the request's global deadline can expire.
+            // The comparison of one endpoint's response happens only after the
+            // other endpoint has waited out its own poll budget, so a response
+            // left on the socket would otherwise fail its body read with
+            // `Timeout(Global)` long after the exchange succeeded here.
+            let body = match response.body_mut().read_to_vec() {
+                Ok(body) => body,
+                Err(ureq::Error::Timeout(_)) if last.is_some() => {
+                    return Ok((last.take().expect("checked above"), None));
+                }
+                Err(error) => return Err(error.into()),
+            };
+            *response.body_mut() = Body::builder().data(body);
             let mut ready = response.status().as_u16() == scenario.expected_status;
             if ready && scenario.await_expected_json {
                 ready = is_json(&response);
@@ -935,6 +1040,7 @@ fn exchange(
             if ready || Instant::now() >= until {
                 return Ok((response, None));
             }
+            last = Some(response);
             std::thread::sleep(Duration::from_millis(100).min(until.saturating_duration_since(Instant::now())));
         }
     }
@@ -1006,4 +1112,74 @@ fn is_json(response: &Response<Body>) -> bool {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
         .is_some_and(|kind| kind.eq_ignore_ascii_case("application/json") || kind.ends_with("+json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header_capture(value: Value) -> HeaderCapture {
+        serde_json::from_value(value).expect("header capture fixture")
+    }
+
+    #[test]
+    fn set_cookie_capture_accepts_project_scoped_cookie_names() {
+        // `a_oauth2_<project>` is what the reference sets; the project ID may
+        // contain `-`, which is a valid RFC 6265 cookie-name character.
+        for name in ["a_oauth2_parity-oauth-login-a", "a_oauth2_parity-oauth-refresh-a", "a_jwt_console"] {
+            let capture = header_capture(serde_json::json!({"header": "Set-Cookie", "cookie": name}));
+            assert!(valid_cookie_capture(&capture), "{name} should be a valid cookie capture");
+        }
+    }
+
+    #[test]
+    fn set_cookie_capture_rejects_malformed_names() {
+        for name in ["", "a b", "a=b", "a;b", "a,b", "a\"b", "a\nb", "a/b", "a(b)"] {
+            let capture = header_capture(serde_json::json!({"header": "Set-Cookie", "cookie": name}));
+            assert!(!valid_cookie_capture(&capture), "{name:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn set_cookie_capture_requires_one_unambiguous_selector() {
+        let wrong_header = header_capture(serde_json::json!({"header": "Location", "cookie": "a_oauth2_project"}));
+        assert!(!valid_cookie_capture(&wrong_header));
+
+        let pointer =
+            header_capture(serde_json::json!({"header": "Set-Cookie", "cookie": "a_oauth2_project", "pointer": "/a"}));
+        assert!(!valid_cookie_capture(&pointer));
+
+        let query =
+            header_capture(serde_json::json!({"header": "Set-Cookie", "cookie": "a_oauth2_project", "query": "state"}));
+        assert!(!valid_cookie_capture(&query));
+
+        let missing = header_capture(serde_json::json!({"header": "Set-Cookie"}));
+        assert!(valid_cookie_capture(&missing));
+    }
+
+    #[test]
+    fn path_capture_accepts_identifiers_and_percent_encoded_text() {
+        for value in ["abc-123", "a.b_c~d", "http%3A%2F%2Flocalhost%2Fdone", "a%2fb"] {
+            assert!(path_capture_value(value), "{value:?} should be accepted");
+        }
+    }
+
+    #[test]
+    fn path_capture_rejects_raw_delimiters_and_lone_percent() {
+        for value in ["", ".", "..", "a b", "a/b", "a?b", "a&b", "a#b", "a=b", "%", "%2", "%zz", "%2G"] {
+            assert!(!path_capture_value(value), "{value:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn location_query_capture_rejects_other_headers_and_pointers() {
+        let valid = header_capture(serde_json::json!({"header": "Location", "query": "redirect_uri"}));
+        assert!(valid_location_query_capture(&valid));
+
+        let wrong_header = header_capture(serde_json::json!({"header": "Set-Cookie", "query": "state"}));
+        assert!(!valid_location_query_capture(&wrong_header));
+
+        let pointer = header_capture(serde_json::json!({"header": "Location", "query": "state", "pointer": "/state"}));
+        assert!(!valid_location_query_capture(&pointer));
+    }
 }

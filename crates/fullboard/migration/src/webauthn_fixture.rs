@@ -46,6 +46,39 @@ enum Ceremony {
 }
 
 impl Fixture {
+    /// Structural check for the comparator's preflight pass.
+    ///
+    /// The preflight builds every request against placeholder captures, so a
+    /// captured challenge or user handle is only a name there. Its decoded
+    /// content is checked by [`Self::credential`] when the request really runs;
+    /// fixed values are checked here because they are literals.
+    pub fn validate(&self, captures: &BTreeMap<String, String>) -> Result<()> {
+        match (&self.challenge, &self.fixed_challenge) {
+            (Some(name), None) => {
+                if !captures.contains_key(name) {
+                    return Err("missing WebAuthn challenge capture".into());
+                }
+            }
+            (None, Some(_)) => {}
+            _ => return Err("WebAuthn fixture needs one challenge".into()),
+        }
+        if self.key == 0 || self.rp_id.is_empty() || self.origin.is_empty() {
+            return Err("invalid synthetic WebAuthn fixture".into());
+        }
+        if matches!(self.ceremony, Ceremony::Authenticate) {
+            match (&self.handle, &self.fixed_handle) {
+                (Some(name), None) => {
+                    if !captures.contains_key(name) {
+                        return Err("missing WebAuthn user handle capture".into());
+                    }
+                }
+                (None, Some(handle)) => validate_user_handle(handle)?,
+                _ => return Err("WebAuthn assertion needs one test user handle".into()),
+            }
+        }
+        Ok(())
+    }
+
     pub fn credential(&self, captures: &BTreeMap<String, String>) -> Result<Value> {
         let challenge = match (&self.challenge, &self.fixed_challenge) {
             (Some(name), None) => captures.get(name).ok_or("missing WebAuthn challenge capture")?,
@@ -78,9 +111,7 @@ impl Fixture {
                 (None, Some(handle)) => handle,
                 _ => return Err("WebAuthn assertion needs one test user handle".into()),
             };
-            if crate::users::passkeys::decode(handle).is_none_or(|data| data.is_empty() || data.len() > 64) {
-                return Err("invalid WebAuthn user handle".into());
-            }
+            validate_user_handle(handle)?;
             let mut signed = authenticator.clone();
             signed.extend(Sha256::digest(&client));
             let signature = signing.sign(&signed)?;
@@ -147,6 +178,13 @@ impl Fixture {
         }
         Ok(Some(encoded))
     }
+}
+
+fn validate_user_handle(handle: &str) -> Result<()> {
+    if crate::users::passkeys::decode(handle).is_none_or(|data| data.is_empty() || data.len() > 64) {
+        return Err("invalid WebAuthn user handle".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -743,6 +781,37 @@ mod tests {
         let credential = assertion(true).credential(&captures()).expect("assertion");
         let (counter, eligible) = verify_assertion(&credential, &EXPECTED, &key, 0, false).expect("valid assertion");
         assert_eq!((counter, eligible), (1, false));
+    }
+
+    #[test]
+    fn webauthn_preflight_accepts_a_captured_handle_before_its_value_exists() {
+        // The preflight only knows capture names and uses "value" placeholders.
+        // The decoded handle is checked when the request really runs.
+        let placeholders =
+            BTreeMap::from([("challenge".to_owned(), "value".to_owned()), ("handle".to_owned(), "value".to_owned())]);
+        let fixture = assertion(false);
+        fixture.validate(&placeholders).expect("structural preflight");
+        assert_eq!(
+            fixture.credential(&placeholders).expect_err("placeholder is not a user handle").to_string(),
+            "invalid WebAuthn user handle"
+        );
+    }
+
+    #[test]
+    fn webauthn_preflight_rejects_an_invalid_fixed_handle() {
+        let fixture = fixture(json!({
+            "ceremony":"authenticate","challenge":"challenge","key":2,
+            "rp_id":"localhost","origin":"http://localhost:8030",
+            "fixed_handle":"not-a-user-handle",
+        }));
+        assert!(fixture.validate(&captures()).is_err());
+    }
+
+    #[test]
+    fn webauthn_preflight_rejects_an_undeclared_captured_handle() {
+        let fixture = assertion(false);
+        let challenge_only = BTreeMap::from([("challenge".to_owned(), CHALLENGE.to_owned())]);
+        assert!(fixture.validate(&challenge_only).is_err());
     }
 
     #[test]

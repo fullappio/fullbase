@@ -592,6 +592,8 @@ compose_cmd() {
       _APP_OPTIONS_ROUTER_FORCE_HTTPS="disabled" \
       _APP_ENV="$REFERENCE_ENV" \
       _APP_MIGRATION_HOST="localhost" \
+      _APP_DOCUMENTSDB="enabled" \
+      _APP_VECTORSDB="enabled" \
       _APP_EDITION="self-hosted" \
       _APP_OPENSSL_KEY_V1="$PARITY_KEY" \
       _APP_OPENSSL_KEY_CURRENT="1" \
@@ -1615,7 +1617,7 @@ print_compose_boot_command() {
   printf '  _APP_MQTT_PORT=%s _APP_MQTT_WSS_PORT=%s \\\n' "$REFERENCE_MQTT_PORT" "$REFERENCE_MQTT_WSS_PORT"
   printf '  _APP_CONSOLE_DOMAIN=127.0.0.1 _APP_CONSOLE_URL=%s/console \\\n' "$REFERENCE_URL"
   printf '  _APP_OPTIONS_FORCE_HTTPS=disabled _APP_OPTIONS_ROUTER_FORCE_HTTPS=disabled \\\n'
-  printf '  _APP_ENV=%s _APP_EDITION=self-hosted \\\n' "$REFERENCE_ENV"
+  printf '  _APP_ENV=%s _APP_DOCUMENTSDB=enabled _APP_VECTORSDB=enabled _APP_EDITION=self-hosted \\\n' "$REFERENCE_ENV"
   printf '  _APP_OPENSSL_KEY_V1="$FULLBOARD_PARITY_OPENSSL_KEY" _APP_OPENSSL_KEY_CURRENT=1 \\\n'
   printf '  %s --project-name %s --env-file %s/.env%s' "$COMPOSE_DISPLAY" "$COMPOSE_PROJECT" "$REFERENCE_DIR_ABS" "$files"
   if [ "$COMPOSE_PROFILE" = "separate" ]; then

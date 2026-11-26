@@ -84,7 +84,7 @@ fi
 unsupported="$(
   python3 - "$PLAN" <<'PY'
 import sys
-supported = {"projects-sql", "teams-sql", "users-sql"}
+supported = {"projects-sql", "teams-sql", "users-sql", "databases-sql", "collections-sql", "records-sql"}
 seen = []
 with open(sys.argv[1], encoding="utf-8") as handle:
     for raw in handle:
@@ -98,7 +98,7 @@ print(" ".join(seen))
 PY
 )"
 if [ -n "$unsupported" ]; then
-  fail "unsupported reference importer(s): $unsupported (this adapter loads projects-sql, teams-sql and users-sql)"
+  fail "unsupported reference importer(s): $unsupported (this adapter loads projects-sql, teams-sql, users-sql, databases-sql, collections-sql and records-sql)"
 fi
 
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/seed-reference.XXXXXX")" || fail "cannot create a temporary directory"
@@ -124,7 +124,7 @@ with open(plan, encoding="utf-8") as handle:
         if not line or line.startswith("#"):
             continue
         importer, _, fixture = line.partition(":")
-        if importer not in {"projects-sql", "teams-sql", "users-sql"} or not fixture:
+        if importer not in {"projects-sql", "teams-sql", "users-sql", "databases-sql", "collections-sql", "records-sql"} or not fixture:
             sys.exit(f"invalid plan line: {line}")
         if "/" in fixture or "\\" in fixture or ".." in fixture:
             sys.exit(f"fixture must be a plain file name: {fixture}")

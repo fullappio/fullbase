@@ -13,9 +13,17 @@
  *   PARITY_SEED_PLAN       plan copied into the container (required)
  *   PARITY_SEED_FIXTURES   directory holding the plan fixtures (required)
  *
- * Only the `projects-sql` importer is supported. A plan that names any other
- * importer is rejected before a document is written, so the adapter cannot
- * silently load a subset of the shared plan.
+ * Supported importers are `projects-sql`, `teams-sql`, `users-sql`,
+ * `databases-sql`, `collections-sql` and `records-sql`. A plan that names any
+ * other importer is rejected before a document is written, so the adapter
+ * cannot silently load a subset of the shared plan.
+ *
+ * Databases, collections and records are written through the same Utopia
+ * database factory the API uses. The metadata documents keep the fixture
+ * sequence and dates; the physical schema, relationship junctions and
+ * document permissions are produced by `Database::createCollection()`,
+ * `Database::createRelationship()` and `Database::createDocuments()` rather
+ * than hand-written SQL.
  */
 
 declare(strict_types=1);
@@ -23,19 +31,27 @@ declare(strict_types=1);
 require_once '/usr/src/code/app/init.php';
 
 use Appwrite\Database\Provisioner;
+use Appwrite\Platform\Modules\Databases\Pool;
 use Swoole\Runtime;
 use Utopia\Audit\Adapter\Database as AdapterDatabase;
 use Utopia\Audit\Audit;
 use Utopia\Config\Config;
+use Utopia\Database\Attribute as DatabaseAttribute;
 use Utopia\Database\Collection;
 use Utopia\Database\Database;
 use Utopia\Database\DateTime;
 use Utopia\Database\Document;
+use Utopia\Database\Exception\Duplicate as DuplicateException;
 use Utopia\Database\Id;
+use Utopia\Database\Index as DatabaseIndex;
 use Utopia\Database\Permission as DbPermission;
 use Utopia\Database\Query;
+use Utopia\Database\Relationship;
+use Utopia\Database\RelationshipDeleteAction;
+use Utopia\Database\RelationshipType;
 use Utopia\Database\Role;
 use Utopia\Database\Validator\Authorization;
+use Utopia\Query\OrderDirection;
 
 use function Swoole\Coroutine\run;
 
@@ -48,24 +64,31 @@ final class SeedFailure extends RuntimeException
 /**
  * @return array{record: array<string, mixed>, number: int}
  */
-function decode_record(string $line, int $number): array
+function decode_record(string $line, int $number, string $fixture): array
 {
     try {
         $record = \json_decode($line, true, 512, JSON_THROW_ON_ERROR);
     } catch (JsonException $error) {
-        throw new SeedFailure("record {$number}: invalid JSON: {$error->getMessage()}");
+        throw new SeedFailure("{$fixture} record {$number}: invalid JSON: {$error->getMessage()}");
     }
 
     if (!\is_array($record) || \array_is_list($record)) {
-        throw new SeedFailure("record {$number}: expected a JSON object");
+        throw new SeedFailure("{$fixture} record {$number}: expected a JSON object");
     }
 
-    $id = $record['$id'] ?? $record['team']['$id'] ?? $record['user']['$id'] ?? null;
+    $id = $record['$id']
+        ?? $record['team']['$id']
+        ?? $record['user']['$id']
+        ?? $record['database']['$id']
+        ?? $record['collection']['$id']
+        ?? $record['document']['$id']
+        ?? $record['row']['$id']
+        ?? null;
     if (!\is_string($id) || $id === '') {
-        throw new SeedFailure("record {$number}: missing \$id");
+        throw new SeedFailure("{$fixture} record {$number}: missing \$id");
     }
 
-    return ['record' => $record, 'number' => $number];
+    return ['record' => $record, 'number' => $number, 'fixture' => $fixture];
 }
 
 /**
@@ -336,6 +359,9 @@ function document_fields(Database $db, string $group, string $collection, array 
     }
     if (\array_key_exists('$id', $record)) {
         $fields['$id'] = $record['$id'];
+    }
+    if (\array_key_exists('$sequence', $record)) {
+        $fields['$sequence'] = $record['$sequence'];
     }
     if (\array_key_exists('$permissions', $record)) {
         $fields['$permissions'] = $record['$permissions'];
@@ -885,6 +911,880 @@ function seed_user(
     echo "user {$projectId}/{$id}: loaded\n";
 }
 
+/**
+ * A fixture's positive source sequence. Databases, collections and records all
+ * carry one; it is stored on the metadata document and, for records, on the
+ * row itself, so the reference answers with the same `$sequence` as the
+ * candidate.
+ */
+function source_sequence(mixed $value, string $context): int
+{
+    if (\is_int($value) && $value > 0) {
+        return $value;
+    }
+    if (\is_string($value) && $value !== '' && \ctype_digit($value) && (int) $value > 0) {
+        return (int) $value;
+    }
+
+    throw new SeedFailure("{$context}: missing or invalid \$sequence");
+}
+
+function assert_seed_id(mixed $value, string $context): string
+{
+    if (!\is_string($value) || $value === '' || \strlen($value) > 36) {
+        throw new SeedFailure("{$context}: invalid ID");
+    }
+    if (\preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/', $value) !== 1) {
+        throw new SeedFailure("{$context}: invalid ID {$value}");
+    }
+
+    return $value;
+}
+
+function assert_database_type(mixed $value, string $context): string
+{
+    if (!\is_string($value) || !\in_array($value, [
+        DATABASE_TYPE_LEGACY,
+        DATABASE_TYPE_TABLESDB,
+        DATABASE_TYPE_DOCUMENTSDB,
+        DATABASE_TYPE_VECTORSDB,
+    ], true)) {
+        throw new SeedFailure("{$context}: unknown database type " . (\is_scalar($value) ? (string) $value : 'null'));
+    }
+
+    return $value;
+}
+
+/**
+ * The metadata collection that holds collection definitions for a database
+ * type, mirroring Databases/Http/Databases/Create::getDatabaseCollection().
+ *
+ * @return array<string, mixed>
+ */
+function database_metadata_definition(string $type): array
+{
+    $collections = Config::getParam('collections', []);
+    $definition = $type === DATABASE_TYPE_VECTORSDB
+        ? ($collections['vectorsdb']['collections'] ?? null)
+        : ($collections['databases']['collections'] ?? null);
+    if (!\is_array($definition) || !isset($definition['attributes'], $definition['indexes'])) {
+        throw new SeedFailure("metadata collection definition missing for {$type}");
+    }
+
+    return $definition;
+}
+
+/**
+ * Match Databases/Http/Databases/Create::getDatabaseDSN(): the legacy and
+ * tables products keep collections on the project database; the dedicated
+ * products resolve their own pool and store that DSN on the metadata row.
+ */
+function database_dsn(Document $project, string $type): string
+{
+    if ($type === DATABASE_TYPE_DOCUMENTSDB || $type === DATABASE_TYPE_VECTORSDB) {
+        return Pool::dsn($type, (string) $project->getAttribute('region', 'default'), $project->getAttribute('database'));
+    }
+
+    return (string) $project->getAttribute('database');
+}
+
+function ensure_database_metadata_collection(Database $dbForProject, Document $database): void
+{
+    $definition = database_metadata_definition((string) $database->getAttribute('type', DATABASE_TYPE_LEGACY));
+    try {
+        $dbForProject->createCollection(Collection::create(
+            id: 'database_' . $database->getSequence(),
+            attributes: $definition['attributes'],
+            indexes: $definition['indexes'],
+        ));
+    } catch (DuplicateException) {
+        // A re-run keeps the schema the earlier pass created.
+    }
+}
+
+/**
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ */
+function seed_database(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $record,
+): void {
+    $projectId = $record['projectId'] ?? null;
+    if (!\is_string($projectId) || $projectId === '') {
+        throw new SeedFailure('database record has no projectId');
+    }
+    $database = $record['database'] ?? null;
+    if (!\is_array($database)) {
+        throw new SeedFailure("{$projectId}: database record has no database object");
+    }
+
+    $id = assert_seed_id($database['$id'] ?? null, "{$projectId}: database");
+    $context = "{$projectId}/{$id}";
+    $sequence = source_sequence($database['$sequence'] ?? null, $context);
+    $type = assert_database_type($database['type'] ?? DATABASE_TYPE_LEGACY, $context);
+    if ($type === DATABASE_TYPE_DOCUMENTSDB && \getenv('_APP_DOCUMENTSDB') !== 'enabled') {
+        echo "database {$context}: warning: the reference has _APP_DOCUMENTSDB disabled; its HTTP routes will answer 403\n";
+    }
+    if ($type === DATABASE_TYPE_VECTORSDB && \getenv('_APP_VECTORSDB') !== 'enabled') {
+        echo "database {$context}: warning: the reference has _APP_VECTORSDB disabled; its HTTP routes will answer 403\n";
+    }
+
+    [$dbForProject, , $project] = load_project_database(
+        $dbForPlatform,
+        $databaseFactory,
+        $authorization,
+        $databases,
+        $projectId,
+    );
+    if ($project->isEmpty()) {
+        throw new SeedFailure("{$context}: the console project cannot own a database");
+    }
+
+    $name = \is_string($database['name'] ?? null) && $database['name'] !== '' ? $database['name'] : $id;
+    $description = \is_string($database['description'] ?? null) ? $database['description'] : '';
+    $fields = [
+        '$id' => $id,
+        '$sequence' => (string) $sequence,
+        '$createdAt' => \is_string($database['$createdAt'] ?? null) ? $database['$createdAt'] : null,
+        '$updatedAt' => \is_string($database['$updatedAt'] ?? null) ? $database['$updatedAt'] : null,
+        'name' => $name,
+        'description' => $description,
+        'enabled' => \is_bool($database['enabled'] ?? null) ? $database['enabled'] : true,
+        'search' => \implode(' ', [$id, $name, $description]),
+        'type' => $type,
+        'database' => database_dsn($project, $type),
+        'status' => \is_string($database['status'] ?? null) && $database['status'] !== ''
+            ? $database['status']
+            : 'ready',
+    ];
+
+    $document = document_fields($dbForProject, 'projects', 'databases', $fields);
+    $existing = $authorization->skip(fn () => $dbForProject->getDocument('databases', $id));
+    if (!$existing->isEmpty() && (string) $existing->getSequence() !== (string) $sequence) {
+        throw new SeedFailure(
+            "{$context}: already exists with sequence {$existing->getSequence()}, fixture says {$sequence}; use a fresh reference state",
+        );
+    }
+
+    if ($existing->isEmpty()) {
+        $created = $authorization->skip(fn () => $dbForProject->withPreserveSequence(
+            true,
+            fn () => $dbForProject->createDocument('databases', $document),
+        ));
+    } else {
+        unset($fields['$sequence']);
+        $created = $authorization->skip(fn () => $dbForProject->updateDocument(
+            'databases',
+            $id,
+            document_fields($dbForProject, 'projects', 'databases', $fields),
+        ));
+    }
+
+    ensure_database_metadata_collection($dbForProject, $created);
+    purge($dbForProject, $authorization, 'databases', $id);
+    echo "database {$context}: loaded\n";
+}
+
+/**
+ * Normalise an attribute fixture into the metadata document the reference
+ * stores and, for a physical attribute, the definition `Attribute::fromArray()`
+ * understands. Relationship attributes keep their flattened options and are
+ * created through `Database::createRelationship()` after every collection
+ * exists.
+ *
+ * @param array<string, mixed> $attribute
+ * @return array{metadata: array<string, mixed>, definition: array<string, mixed>|null, relationship: array<string, mixed>|null}
+ */
+function normalize_attribute(
+    array $attribute,
+    string $context,
+    string $databaseId,
+    string $databaseInternalId,
+    string $collectionId,
+    string $collectionInternalId,
+): array {
+    $key = assert_seed_id($attribute['key'] ?? null, "{$context}: attribute");
+    $type = \is_string($attribute['type'] ?? null) ? \strtolower($attribute['type']) : '';
+    if (!\in_array($type, [
+        'string', 'varchar', 'text', 'mediumtext', 'longtext', 'integer', 'bigint', 'double',
+        'float', 'boolean', 'datetime', 'point', 'linestring', 'polygon', 'email', 'url', 'ip',
+        'enum', 'vector', 'object', 'relationship',
+    ], true)) {
+        throw new SeedFailure("{$context}/{$key}: unsupported attribute type {$type}");
+    }
+    // The float endpoint stores a `double` attribute; `float` is the name the
+    // hand-authored fixtures use. Store the reference's type so the response
+    // model and the physical column agree.
+    if ($type === 'float') {
+        $type = 'double';
+    }
+    // Format shorthands are string attributes with a format, as in
+    // Databases/Http/Databases/Collections/Create::buildAttributeDocument().
+    $typeShorthand = \in_array($type, [APP_DATABASE_ATTRIBUTE_EMAIL, APP_DATABASE_ATTRIBUTE_URL, APP_DATABASE_ATTRIBUTE_IP, APP_DATABASE_ATTRIBUTE_ENUM], true)
+        ? $type
+        : null;
+    if ($typeShorthand !== null) {
+        $type = 'string';
+    }
+
+    $size = \is_int($attribute['size'] ?? null) ? $attribute['size'] : 0;
+    $required = \is_bool($attribute['required'] ?? null) ? $attribute['required'] : false;
+    $signed = \is_bool($attribute['signed'] ?? null) ? $attribute['signed'] : true;
+    $array = \is_bool($attribute['array'] ?? null) ? $attribute['array'] : false;
+    $default = $attribute['default'] ?? null;
+    $description = \is_string($attribute['description'] ?? null) ? $attribute['description'] : '';
+    $status = \is_string($attribute['status'] ?? null) && $attribute['status'] !== ''
+        ? $attribute['status']
+        : 'available';
+    $error = \is_string($attribute['error'] ?? null) ? $attribute['error'] : '';
+
+    $format = \is_string($attribute['format'] ?? null) && $attribute['format'] !== '' ? $attribute['format'] : null;
+    $formatOptions = \is_array($attribute['formatOptions'] ?? null) ? $attribute['formatOptions'] : [];
+    if ($format === null && $typeShorthand !== null) {
+        $format = $typeShorthand;
+    }
+    if ($format === null && \is_array($attribute['elements'] ?? null)) {
+        $format = APP_DATABASE_ATTRIBUTE_ENUM;
+        $formatOptions = ['elements' => \array_values($attribute['elements'])];
+    }
+    if ($format === null && \in_array($type, ['integer', 'bigint', 'float', 'double'], true)
+        && (\array_key_exists('min', $attribute) || \array_key_exists('max', $attribute))) {
+        $format = match ($type) {
+            'integer' => APP_DATABASE_ATTRIBUTE_INT_RANGE,
+            'bigint' => APP_DATABASE_ATTRIBUTE_BIGINT_RANGE,
+            default => APP_DATABASE_ATTRIBUTE_FLOAT_RANGE,
+        };
+        $formatOptions = [
+            'min' => $attribute['min'] ?? ($type === 'float' || $type === 'double' ? -\PHP_FLOAT_MAX : \PHP_INT_MIN),
+            'max' => $attribute['max'] ?? ($type === 'float' || $type === 'double' ? \PHP_FLOAT_MAX : \PHP_INT_MAX),
+        ];
+    }
+
+    $filters = \is_array($attribute['filters'] ?? null)
+        ? \array_values(\array_filter($attribute['filters'], 'is_string'))
+        : [];
+    if (($attribute['encrypt'] ?? false) === true && !\in_array('encrypt', $filters, true)) {
+        $filters[] = 'encrypt';
+    }
+
+    $options = \is_array($attribute['options'] ?? null) ? $attribute['options'] : [];
+    $relationship = null;
+    if ($type === 'relationship') {
+        $relatedCollection = assert_seed_id($attribute['relatedCollection'] ?? null, "{$context}/{$key}: related collection");
+        $relationType = $attribute['relationType'] ?? null;
+        if (!\in_array($relationType, ['oneToOne', 'oneToMany', 'manyToOne', 'manyToMany'], true)) {
+            throw new SeedFailure("{$context}/{$key}: invalid relationType");
+        }
+        $side = \is_string($attribute['side'] ?? null) && $attribute['side'] !== '' ? $attribute['side'] : 'parent';
+        if (!\in_array($side, ['parent', 'child'], true)) {
+            throw new SeedFailure("{$context}/{$key}: invalid relationship side");
+        }
+        $twoWayKey = assert_seed_id($attribute['twoWayKey'] ?? null, "{$context}/{$key}: twoWayKey");
+        $onDelete = \is_string($attribute['onDelete'] ?? null) && $attribute['onDelete'] !== ''
+            ? $attribute['onDelete']
+            : RelationshipDeleteAction::Restrict->value;
+        if (!\in_array($onDelete, [
+            RelationshipDeleteAction::Cascade->value,
+            RelationshipDeleteAction::Restrict->value,
+            RelationshipDeleteAction::SetNull->value,
+        ], true)) {
+            throw new SeedFailure("{$context}/{$key}: invalid onDelete");
+        }
+        $options = [
+            'relatedCollection' => $relatedCollection,
+            'relationType' => $relationType,
+            'twoWay' => \is_bool($attribute['twoWay'] ?? null) ? $attribute['twoWay'] : false,
+            'twoWayKey' => $twoWayKey,
+            'onDelete' => $onDelete,
+            'side' => $side,
+        ];
+        $relationship = ['key' => $key] + $options;
+    }
+
+    $metadata = [
+        '$id' => $databaseInternalId . '_' . $collectionInternalId . '_' . $key,
+        'key' => $key,
+        'description' => $description,
+        'databaseInternalId' => $databaseInternalId,
+        'databaseId' => $databaseId,
+        'collectionInternalId' => $collectionInternalId,
+        'collectionId' => $collectionId,
+        'type' => $type,
+        'status' => $status,
+        'error' => $error,
+        'size' => $size,
+        'required' => $required,
+        'signed' => $signed,
+        'default' => $default,
+        'array' => $array,
+        'format' => $format ?? '',
+        'formatOptions' => $formatOptions,
+        'filters' => $filters,
+        'options' => $options,
+    ];
+    foreach (['$createdAt', '$updatedAt'] as $field) {
+        if (\is_string($attribute[$field] ?? null)) {
+            $metadata[$field] = $attribute[$field];
+        }
+    }
+
+    if ($type === 'relationship') {
+        return ['metadata' => $metadata, 'definition' => null, 'relationship' => $relationship];
+    }
+
+    $definition = [
+        'key' => $key,
+        'type' => $type,
+        'size' => $size,
+        'required' => $required,
+        'signed' => $signed,
+        'default' => $default,
+        'array' => $array,
+        'format' => $format,
+        'formatOptions' => $formatOptions,
+        'filters' => $filters,
+        'options' => $options === [] ? null : $options,
+    ];
+
+    return ['metadata' => $metadata, 'definition' => $definition, 'relationship' => null];
+}
+
+/**
+ * @param array<string, mixed> $index
+ */
+function physical_index(array $index, string $context): DatabaseIndex
+{
+    $key = assert_seed_id($index['key'] ?? null, "{$context}: index");
+    $type = \is_string($index['type'] ?? null) ? $index['type'] : 'key';
+    $attributes = \is_array($index['attributes'] ?? null) ? \array_values(\array_filter($index['attributes'], 'is_string')) : [];
+    if ($attributes === []) {
+        throw new SeedFailure("{$context}/{$key}: index has no attributes");
+    }
+    $lengths = [];
+    foreach (\is_array($index['lengths'] ?? null) ? $index['lengths'] : [] as $length) {
+        $lengths[] = \is_int($length) ? $length : null;
+    }
+    $orders = [];
+    foreach (\is_array($index['orders'] ?? null) ? $index['orders'] : [] as $order) {
+        $orders[] = \is_string($order) && $order !== '' ? OrderDirection::from(\strtoupper($order)) : null;
+    }
+
+    return match ($type) {
+        'key' => DatabaseIndex::key($key, $attributes, $lengths, $orders),
+        'unique' => DatabaseIndex::unique($key, $attributes, $lengths, $orders),
+        'fulltext' => DatabaseIndex::fulltext($key, $attributes),
+        'trigram' => DatabaseIndex::trigram($key, $attributes),
+        'object' => \count($attributes) === 1
+            ? DatabaseIndex::object($key, $attributes[0])
+            : throw new SeedFailure("{$context}/{$key}: object index needs exactly one attribute"),
+        'spatial' => \count($attributes) === 1
+            ? DatabaseIndex::spatial($key, $attributes[0], $orders[0] ?? null)
+            : throw new SeedFailure("{$context}/{$key}: spatial index needs exactly one attribute"),
+        default => throw new SeedFailure("{$context}/{$key}: unsupported index type {$type}"),
+    };
+}
+
+/**
+ * The data-plane database for a metadata row. The tenant factory applies the
+ * same hooks the API request does (permissions, relationships, tenancy); dates
+ * and sequences are preserved because fixtures carry the reference's values.
+ *
+ * @param array<string, Database> $tenants
+ */
+function data_database(
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$tenants,
+    Document $project,
+    Document $database,
+): Database {
+    $cacheKey = $project->getId() . '/' . $database->getId();
+    if (isset($tenants[$cacheKey])) {
+        return $tenants[$cacheKey];
+    }
+
+    $type = (string) $database->getAttribute('type', DATABASE_TYPE_LEGACY);
+    $tenant = $databaseFactory->tenant($database, $project, preserveDates: true);
+    $tenant->setPreserveSequence(true);
+
+    if ($type === DATABASE_TYPE_DOCUMENTSDB || $type === DATABASE_TYPE_VECTORSDB) {
+        try {
+            $tenant->create();
+        } catch (\Throwable $error) {
+            // The metadata bootstrap is idempotent; an existing one is fine.
+            if (!$tenant->collectionExists(Database::METADATA)) {
+                throw new SeedFailure(
+                    $database->getId() . ': cannot initialise the ' . $type . ' database: ' . $error->getMessage(),
+                );
+            }
+        }
+    }
+
+    $tenants[$cacheKey] = $tenant;
+
+    return $tenant;
+}
+
+/**
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ * @param array<string, Database> $tenants
+ * @param list<array<string, mixed>> $pendingRelationships
+ */
+function seed_collection(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array &$tenants,
+    array &$pendingRelationships,
+    array $record,
+): void {
+    $projectId = $record['projectId'] ?? null;
+    if (!\is_string($projectId) || $projectId === '') {
+        throw new SeedFailure('collection record has no projectId');
+    }
+    $collection = $record['collection'] ?? null;
+    if (!\is_array($collection)) {
+        throw new SeedFailure("{$projectId}: collection record has no collection object");
+    }
+
+    $id = assert_seed_id($collection['$id'] ?? null, "{$projectId}: collection");
+    $databaseId = assert_seed_id($collection['databaseId'] ?? null, "{$projectId}/{$id}: database");
+    $context = "{$projectId}/{$databaseId}/{$id}";
+    $sequence = source_sequence($collection['$sequence'] ?? null, $context);
+
+    [$dbForProject, , $project] = load_project_database(
+        $dbForPlatform,
+        $databaseFactory,
+        $authorization,
+        $databases,
+        $projectId,
+    );
+    if ($project->isEmpty()) {
+        throw new SeedFailure("{$context}: the console project cannot own a collection");
+    }
+
+    $database = $authorization->skip(fn () => $dbForProject->getDocument('databases', $databaseId));
+    if ($database->isEmpty()) {
+        throw new SeedFailure("{$context}: database {$databaseId} is not loaded; put its database fixture earlier in the plan");
+    }
+    $databaseType = assert_database_type($database->getAttribute('type', DATABASE_TYPE_LEGACY), $context);
+    $databaseSequence = (string) $database->getSequence();
+    $metadataCollection = 'database_' . $databaseSequence;
+
+    $name = \is_string($collection['name'] ?? null) && $collection['name'] !== '' ? $collection['name'] : $id;
+    $description = \is_string($collection['description'] ?? null) ? $collection['description'] : '';
+    $permissions = \is_array($collection['$permissions'] ?? null)
+        ? \array_values(\array_filter($collection['$permissions'], 'is_string'))
+        : [];
+    $permissions = DbPermission::aggregate($permissions) ?? [];
+    $documentSecurity = \is_bool($collection['documentSecurity'] ?? null) ? $collection['documentSecurity'] : false;
+    $enabled = \is_bool($collection['enabled'] ?? null) ? $collection['enabled'] : true;
+
+    $fields = [
+        '$id' => $id,
+        '$sequence' => (string) $sequence,
+        '$createdAt' => \is_string($collection['$createdAt'] ?? null) ? $collection['$createdAt'] : null,
+        '$updatedAt' => \is_string($collection['$updatedAt'] ?? null) ? $collection['$updatedAt'] : null,
+        '$permissions' => $permissions,
+        'databaseInternalId' => $databaseSequence,
+        'databaseId' => $databaseId,
+        'name' => $name,
+        'description' => $description,
+        'enabled' => $enabled,
+        'documentSecurity' => $documentSecurity,
+        'search' => \implode(' ', [$id, $name, $description]),
+    ];
+    if ($databaseType === DATABASE_TYPE_VECTORSDB) {
+        $dimension = $collection['dimension'] ?? null;
+        if (!\is_int($dimension) || $dimension < 1) {
+            throw new SeedFailure("{$context}: vector collection has no positive dimension");
+        }
+        $fields['dimension'] = $dimension;
+    }
+
+    $existing = $authorization->skip(fn () => $dbForProject->getDocument($metadataCollection, $id));
+    if (!$existing->isEmpty() && (string) $existing->getSequence() !== (string) $sequence) {
+        throw new SeedFailure(
+            "{$context}: already exists with sequence {$existing->getSequence()}, fixture says {$sequence}; use a fresh reference state",
+        );
+    }
+    if ($existing->isEmpty()) {
+        $authorization->skip(fn () => $dbForProject->withPreserveSequence(
+            true,
+            fn () => $dbForProject->createDocument($metadataCollection, new Document($fields)),
+        ));
+    } else {
+        unset($fields['$sequence']);
+        $authorization->skip(fn () => $dbForProject->updateDocument(
+            $metadataCollection,
+            $id,
+            new Document($fields),
+        ));
+    }
+
+    $physicalAttributes = [];
+    $attributeDocuments = [];
+    $relationships = [];
+    foreach (\is_array($collection['attributes'] ?? null) ? $collection['attributes'] : [] as $attribute) {
+        if (!\is_array($attribute)) {
+            throw new SeedFailure("{$context}: attribute must be an object");
+        }
+        $normalized = normalize_attribute(
+            $attribute,
+            $context,
+            $databaseId,
+            $databaseSequence,
+            $id,
+            (string) $sequence,
+        );
+        $attributeDocuments[] = $normalized['metadata'];
+        if ($normalized['definition'] !== null) {
+            $physicalAttributes[] = DatabaseAttribute::fromArray($normalized['definition']);
+        }
+        if ($normalized['relationship'] !== null) {
+            $relationships[] = $normalized['relationship'];
+        }
+    }
+
+    $physicalIndexes = [];
+    $indexDocuments = [];
+    foreach (\is_array($collection['indexes'] ?? null) ? $collection['indexes'] : [] as $index) {
+        if (!\is_array($index)) {
+            throw new SeedFailure("{$context}: index must be an object");
+        }
+        $physicalIndexes[] = physical_index($index, $context);
+        $key = (string) ($index['key'] ?? '');
+        // The reference derives an index ID from the database and collection
+        // sequences. Use the same formula instead of trusting the fixture's
+        // `$id`: some hand-authored fixtures copy an `$id` from another
+        // collection, which cannot be a distinct document in the reference's
+        // `indexes` collection.
+        $metadata = [
+            '$id' => $databaseSequence . '_' . $sequence . '_' . $key,
+            'key' => $key,
+            'description' => \is_string($index['description'] ?? null) ? $index['description'] : '',
+            'databaseInternalId' => $databaseSequence,
+            'databaseId' => $databaseId,
+            'collectionInternalId' => (string) $sequence,
+            'collectionId' => $id,
+            'type' => \is_string($index['type'] ?? null) ? $index['type'] : 'key',
+            'status' => \is_string($index['status'] ?? null) && $index['status'] !== '' ? $index['status'] : 'available',
+            'error' => \is_string($index['error'] ?? null) ? $index['error'] : '',
+            'attributes' => \is_array($index['attributes'] ?? null) ? \array_values($index['attributes']) : [],
+            'lengths' => \is_array($index['lengths'] ?? null) ? \array_values($index['lengths']) : [],
+            'orders' => \is_array($index['orders'] ?? null) ? \array_values($index['orders']) : [],
+        ];
+        foreach (['$createdAt', '$updatedAt'] as $field) {
+            if (\is_string($index[$field] ?? null)) {
+                $metadata[$field] = $index[$field];
+            }
+        }
+        $indexDocuments[] = $metadata;
+    }
+
+    $dataDb = data_database($databaseFactory, $authorization, $tenants, $project, $database);
+    $physicalKey = $metadataCollection . '_collection_' . $sequence;
+
+    // A plan can name several fixtures that describe the same collection (the
+    // suite fixtures are snapshots of one collection at different moments).
+    // Apply them as the API would across successive create/add calls: the
+    // first definition creates the physical schema and later fixtures add the
+    // attributes and indexes the earlier ones lack. Nothing is dropped, so a
+    // record fixture written against any of the snapshots still loads.
+    $existingDefinition = null;
+    try {
+        $existingDefinition = $authorization->skip(fn () => $dataDb->findCollection($physicalKey));
+    } catch (\Throwable) {
+        $existingDefinition = null;
+    }
+
+    if ($existingDefinition === null || $existingDefinition->isEmpty()) {
+        $authorization->skip(fn () => $dataDb->createCollection(Collection::create(
+            id: $physicalKey,
+            attributes: $physicalAttributes,
+            indexes: $physicalIndexes,
+            permissions: $permissions,
+            documentSecurity: $documentSecurity,
+        )));
+    } else {
+        $presentAttributes = [];
+        foreach ($existingDefinition->getAttribute('attributes', []) as $attribute) {
+            if ($attribute instanceof Document && $attribute->getAttribute('key', '') !== '') {
+                $presentAttributes[$attribute->getAttribute('key')] = true;
+            }
+        }
+        $missingAttributes = \array_values(\array_filter(
+            $physicalAttributes,
+            fn (DatabaseAttribute $attribute): bool => !isset($presentAttributes[$attribute->key]),
+        ));
+        if ($missingAttributes !== []) {
+            $authorization->skip(fn () => $dataDb->createAttributes($physicalKey, $missingAttributes));
+        }
+
+        $presentIndexes = [];
+        foreach ($existingDefinition->getAttribute('indexes', []) as $index) {
+            if ($index instanceof Document && $index->getAttribute('key', '') !== '') {
+                $presentIndexes[$index->getAttribute('key')] = true;
+            }
+        }
+        $missingIndexes = \array_values(\array_filter(
+            $physicalIndexes,
+            fn (DatabaseIndex $index): bool => !isset($presentIndexes[$index->key]),
+        ));
+        if ($missingIndexes !== []) {
+            $authorization->skip(fn () => $dataDb->createIndexes($physicalKey, $missingIndexes));
+        }
+        if ($missingAttributes !== [] || $missingIndexes !== []) {
+            echo "collection {$context}: extended existing schema with "
+                . \count($missingAttributes) . ' attribute(s) and '
+                . \count($missingIndexes) . " index(es)\n";
+        }
+    }
+
+    foreach ($attributeDocuments as $attributeDocument) {
+        $attributeId = (string) $attributeDocument['$id'];
+        $stored = $authorization->skip(fn () => $dbForProject->getDocument('attributes', $attributeId));
+        if ($stored->isEmpty()) {
+            $authorization->skip(fn () => $dbForProject->createDocument(
+                'attributes',
+                document_fields($dbForProject, 'projects', 'attributes', $attributeDocument),
+            ));
+        }
+    }
+    foreach ($indexDocuments as $indexDocument) {
+        $indexId = (string) $indexDocument['$id'];
+        $stored = $authorization->skip(fn () => $dbForProject->getDocument('indexes', $indexId));
+        if ($stored->isEmpty()) {
+            $authorization->skip(fn () => $dbForProject->createDocument(
+                'indexes',
+                document_fields($dbForProject, 'projects', 'indexes', $indexDocument),
+            ));
+        }
+    }
+
+    foreach ($relationships as $relationship) {
+        if ($relationship['side'] !== 'parent') {
+            // The inverse side is created by createRelationship() when the
+            // fixture's parent definition is applied.
+            continue;
+        }
+        $pendingRelationships[] = [
+            'projectId' => $projectId,
+            'databaseId' => $databaseId,
+            'dataDb' => $dataDb,
+            'physicalKey' => $physicalKey,
+            'relationship' => $relationship,
+        ];
+    }
+
+    $authorization->skip(fn () => $dbForProject->purgeCachedDocument($metadataCollection, $id));
+    $authorization->skip(fn () => $dataDb->purgeCachedCollection($physicalKey));
+    echo "collection {$context}: loaded\n";
+}
+
+/**
+ * @param list<array<string, mixed>> $pendingRelationships
+ */
+function flush_relationships(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    string $projectId,
+    string $databaseId,
+    array &$pendingRelationships,
+): void {
+    if ($pendingRelationships === []) {
+        return;
+    }
+
+    [$dbForProject, , $project] = load_project_database(
+        $dbForPlatform,
+        $databaseFactory,
+        $authorization,
+        $databases,
+        $projectId,
+    );
+    $database = $authorization->skip(fn () => $dbForProject->getDocument('databases', $databaseId));
+    if ($database->isEmpty()) {
+        throw new SeedFailure("{$projectId}/{$databaseId}: database vanished before relationships were created");
+    }
+    $databaseSequence = (string) $database->getSequence();
+    $metadataCollection = 'database_' . $databaseSequence;
+
+    foreach ($pendingRelationships as $pending) {
+        $definition = $pending['relationship'];
+        $relatedCollectionId = $definition['relatedCollection'];
+        $related = $authorization->skip(fn () => $dbForProject->getDocument($metadataCollection, $relatedCollectionId));
+        if ($related->isEmpty()) {
+            throw new SeedFailure(
+                "{$projectId}/{$databaseId}/{$relatedCollectionId}: related collection for relationship {$definition['key']} is not loaded",
+            );
+        }
+        $relatedPhysical = $metadataCollection . '_collection_' . $related->getSequence();
+        $type = RelationshipType::from($definition['relationType']);
+        $onDelete = RelationshipDeleteAction::from($definition['onDelete']);
+        $builder = match ($type) {
+            RelationshipType::OneToOne => Relationship::oneToOne(...),
+            RelationshipType::OneToMany => Relationship::oneToMany(...),
+            RelationshipType::ManyToOne => Relationship::manyToOne(...),
+            RelationshipType::ManyToMany => Relationship::manyToMany(...),
+        };
+        $relationship = $builder(
+            relatedCollection: $relatedPhysical,
+            key: $definition['key'],
+            twoWay: $definition['twoWay'],
+            twoWayKey: $definition['twoWayKey'],
+            onDelete: $onDelete,
+        );
+        try {
+            $authorization->skip(fn () => $pending['dataDb']->createRelationship($pending['physicalKey'], $relationship));
+        } catch (DuplicateException) {
+            // A re-run already created the junction and both attribute sides.
+        }
+        $authorization->skip(fn () => $pending['dataDb']->purgeCachedCollection($pending['physicalKey']));
+    }
+}
+
+/**
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ * @param array<string, Database> $tenants
+ */
+function seed_record(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array &$tenants,
+    array $record,
+): void {
+    $projectId = $record['projectId'] ?? null;
+    if (!\is_string($projectId) || $projectId === '') {
+        throw new SeedFailure('record has no projectId');
+    }
+    $document = $record['document'] ?? $record['row'] ?? null;
+    if (!\is_array($document)) {
+        throw new SeedFailure("{$projectId}: record has no document or row object");
+    }
+
+    $id = assert_seed_id($document['$id'] ?? null, "{$projectId}: record");
+    $databaseId = assert_seed_id($document['$databaseId'] ?? null, "{$projectId}/{$id}: database");
+    $collectionId = assert_seed_id(
+        $document['$collectionId'] ?? $document['$tableId'] ?? null,
+        "{$projectId}/{$id}: collection",
+    );
+    $context = "{$projectId}/{$databaseId}/{$collectionId}/{$id}";
+    $sequence = source_sequence($document['$sequence'] ?? null, $context);
+
+    [$dbForProject, , $project] = load_project_database(
+        $dbForPlatform,
+        $databaseFactory,
+        $authorization,
+        $databases,
+        $projectId,
+    );
+    if ($project->isEmpty()) {
+        throw new SeedFailure("{$context}: the console project cannot own a record");
+    }
+
+    $database = $authorization->skip(fn () => $dbForProject->getDocument('databases', $databaseId));
+    if ($database->isEmpty()) {
+        throw new SeedFailure("{$context}: database {$databaseId} is not loaded; put its database fixture earlier in the plan");
+    }
+    $databaseType = (string) $database->getAttribute('type', DATABASE_TYPE_LEGACY);
+    $databaseSequence = (string) $database->getSequence();
+    $collection = $authorization->skip(fn () => $dbForProject->getDocument('database_' . $databaseSequence, $collectionId));
+    if ($collection->isEmpty()) {
+        throw new SeedFailure("{$context}: collection {$collectionId} is not loaded; put its collection fixture earlier in the plan");
+    }
+
+    // The reference's relationship hook updates the inverse side and so needs
+    // the inverse attribute. A one-way many-to-many relationship has none, and
+    // writing its value raises "Attribute not found in schema" from inside the
+    // hook. Fail with the fixture and key instead of that opaque error.
+    foreach ($collection->getAttribute('attributes', []) as $attribute) {
+        if (!$attribute instanceof Document || $attribute->getAttribute('type') !== 'relationship') {
+            continue;
+        }
+        $key = (string) $attribute->getAttribute('key', '');
+        if ($key === '' || empty($document[$key])) {
+            continue;
+        }
+        $options = $attribute->getAttribute('options', []);
+        if (!\is_array($options) || ($options['twoWay'] ?? false) !== true) {
+            throw new SeedFailure(
+                "{$context}: one-way relationship value '{$key}' is not supported by the reference write path",
+            );
+        }
+    }
+
+    // A DocumentsDB sequence is a UUIDv7 on MongoDB, not the integer the
+    // fixtures export from the SQL products. The reference cannot store the
+    // fixture value, so it assigns its own UUID and the campaign reports the
+    // remaining difference; every other database type preserves the source
+    // sequence.
+    $preserveSequence = $databaseType !== DATABASE_TYPE_DOCUMENTSDB
+        || \preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i', (string) ($document['$sequence'] ?? '')) === 1;
+    if (!$preserveSequence) {
+        echo "record {$context}: documentsdb assigns its own UUID sequence (fixture {$sequence} is not representable)\n";
+    }
+
+    $fields = [];
+    foreach ($document as $key => $value) {
+        if (!\is_string($key)) {
+            continue;
+        }
+        if (\in_array($key, ['$id', '$sequence', '$createdAt', '$updatedAt', '$permissions'], true)) {
+            $fields[$key] = $value;
+            continue;
+        }
+        if (\str_starts_with($key, '$')) {
+            continue;
+        }
+        $fields[$key] = $value;
+    }
+    $fields['$collection'] = $collectionId;
+    if (!\array_key_exists('$permissions', $fields)) {
+        $fields['$permissions'] = [];
+    }
+    if (!$preserveSequence) {
+        unset($fields['$sequence']);
+    }
+
+    $dataDb = data_database($databaseFactory, $authorization, $tenants, $project, $database);
+    $physicalKey = 'database_' . $databaseSequence . '_collection_' . $collection->getSequence();
+    $documentObject = new Document($fields);
+
+    try {
+        $authorization->skip(function () use ($dataDb, $physicalKey, $id, $sequence, $preserveSequence, $documentObject) {
+            $existing = $dataDb->getDocument($physicalKey, $id);
+            if ($preserveSequence && !$existing->isEmpty() && (string) $existing->getSequence() !== (string) $sequence) {
+                $dataDb->deleteDocument($physicalKey, $id);
+                $existing = new Document();
+            }
+
+            $dataDb->withPreserveDates(true, fn () => $dataDb->withPreserveSequence(
+                $preserveSequence,
+                fn () => $existing->isEmpty()
+                    ? $dataDb->createDocuments($physicalKey, [$documentObject])
+                    : $dataDb->updateDocument($physicalKey, $id, $documentObject),
+            ));
+        });
+    } catch (\Throwable $error) {
+        throw new SeedFailure("{$context}: " . $error->getMessage(), 0, $error);
+    }
+
+    $authorization->skip(fn () => $dataDb->purgeCachedDocument($physicalKey, $id));
+    echo "record {$context}: loaded\n";
+}
+
 $failure = null;
 
 run(function () use (&$failure): void {
@@ -898,7 +1798,14 @@ run(function () use (&$failure): void {
             throw new SeedFailure("fixtures directory not found: {$fixturesDir}");
         }
 
-        $entries = ['projects-sql' => [], 'teams-sql' => [], 'users-sql' => []];
+        $entries = [
+            'projects-sql' => [],
+            'teams-sql' => [],
+            'users-sql' => [],
+            'databases-sql' => [],
+            'collections-sql' => [],
+            'records-sql' => [],
+        ];
         $lines = \file($planPath, FILE_IGNORE_NEW_LINES);
         if ($lines === false) {
             throw new SeedFailure("cannot read plan: {$planPath}");
@@ -930,7 +1837,7 @@ run(function () use (&$failure): void {
                     continue;
                 }
                 $recordNumber++;
-                $entries[$importer][] = decode_record($fixtureLine, $recordNumber);
+                $entries[$importer][] = decode_record($fixtureLine, $recordNumber, $fixture);
             }
             echo "plan: {$importer}:{$fixture}\n";
         }
@@ -972,6 +1879,73 @@ run(function () use (&$failure): void {
 
         $databases = [];
         $teams = [];
+        $tenants = [];
+        $pendingRelationships = [];
+
+        foreach ($entries['databases-sql'] as ['record' => $record, 'fixture' => $fixture]) {
+            try {
+                seed_database($dbForPlatform, $databaseFactory, $authorization, $databases, $record);
+            } catch (SeedFailure $error) {
+                throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            }
+        }
+
+        foreach ($entries['collections-sql'] as ['record' => $record, 'fixture' => $fixture]) {
+            try {
+                seed_collection(
+                    $dbForPlatform,
+                    $databaseFactory,
+                    $authorization,
+                    $databases,
+                    $tenants,
+                    $pendingRelationships,
+                    $record,
+                );
+            } catch (SeedFailure $error) {
+                throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            }
+        }
+
+        // Relationships need both physical collections. They are applied after
+        // every collection fixture, not as each collection is created, so a
+        // fixture that lists the parent collection first still works.
+        $relationshipsByScope = [];
+        foreach ($pendingRelationships as $pending) {
+            $relationshipsByScope[$pending['projectId'] . '/' . $pending['databaseId']][] = $pending;
+        }
+        foreach ($relationshipsByScope as $scope => $scoped) {
+            [$projectId, $databaseId] = \explode('/', $scope, 2);
+            try {
+                flush_relationships(
+                    $dbForPlatform,
+                    $databaseFactory,
+                    $authorization,
+                    $databases,
+                    $projectId,
+                    $databaseId,
+                    $scoped,
+                );
+            } catch (SeedFailure $error) {
+                throw new SeedFailure("relationships in {$scope}: " . $error->getMessage(), 0, $error);
+            } catch (\Throwable $error) {
+                throw new SeedFailure("relationships in {$scope}: " . $error->getMessage(), 0, $error);
+            }
+        }
+
+        foreach ($entries['records-sql'] as ['record' => $record, 'fixture' => $fixture]) {
+            try {
+                seed_record($dbForPlatform, $databaseFactory, $authorization, $databases, $tenants, $record);
+            } catch (SeedFailure $error) {
+                throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            }
+        }
+
         foreach ($entries['teams-sql'] as ['record' => $record]) {
             seed_team($dbForPlatform, $databaseFactory, $authorization, $databases, $record);
         }
@@ -982,8 +1956,11 @@ run(function () use (&$failure): void {
         $projectCount = $dbForPlatform->count('projects');
         $keyCount = $dbForPlatform->count('keys');
         echo 'loaded ', \count($entries['projects-sql']), ' project, ',
-            \count($entries['teams-sql']), ' team and ',
-            \count($entries['users-sql']), ' user record(s); platform now has ',
+            \count($entries['teams-sql']), ' team, ',
+            \count($entries['users-sql']), ' user, ',
+            \count($entries['databases-sql']), ' database, ',
+            \count($entries['collections-sql']), ' collection and ',
+            \count($entries['records-sql']), ' record fixture record(s); platform now has ',
             "{$projectCount} project(s), {$keyCount} key(s)\n";
     } catch (\Throwable $error) {
         $failure = $error;
@@ -992,5 +1969,7 @@ run(function () use (&$failure): void {
 
 if ($failure !== null) {
     \fwrite(STDERR, 'seed-reference: ' . $failure->getMessage() . "\n");
+    \fwrite(STDERR, 'seed-reference: ' . $failure::class . ' at '
+        . \basename($failure->getFile()) . ':' . $failure->getLine() . "\n");
     exit(1);
 }
