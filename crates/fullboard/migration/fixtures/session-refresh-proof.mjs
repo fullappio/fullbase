@@ -299,7 +299,8 @@ try {
   assert.equal(rotated.status, 200);
   assert.equal(rotated.body.$id, sessionId);
   assert.equal(rotated.body.userId, userId);
-  assert.equal(rotated.body.current, true);
+  // Sessions/Update.php never sets `current`; the model default is false.
+  assert.equal(rotated.body.current, false);
   assert.equal(rotated.body.secret, "");
   assert.equal(rotated.body.providerAccessToken, "refreshed-123456");
   assert.equal(rotated.body.providerRefreshToken, "tuvwxyz");

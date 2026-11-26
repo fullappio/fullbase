@@ -305,7 +305,7 @@
       },
       "expect_json": {
         "/userId": "device-two",
-        "/current": true
+        "/current": false
       },
       "expect_json_from_capture": {
         "/$id": "second_session_id"
@@ -521,7 +521,7 @@
       },
       "expect_json": {
         "/userId": "device-one",
-        "/current": true
+        "/current": false
       },
       "expect_json_from_capture": {
         "/$id": "first_session_id"

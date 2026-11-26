@@ -16,7 +16,7 @@
         "/$id": "parity-refresh-session",
         "/providerAccessToken": "refreshed-123456",
         "/providerRefreshToken": "tuvwxyz",
-        "/current": true,
+        "/current": false,
         "/secret": ""
       },
       "expect_duration": [
