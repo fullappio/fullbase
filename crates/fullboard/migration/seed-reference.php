@@ -114,6 +114,7 @@ function decode_record(string $line, int $number, string $fixture): array
         ?? $record['token']['$id']
         ?? $record['resource']['$id']
         ?? $record['rule']['$id']
+        ?? $record['transaction']['$id']
         ?? null;
     if (($record['kind'] ?? null) === 'part') {
         throw new SeedFailure("{$fixture} record {$number}: multipart part records are not representable; the reference local device stores the joined file");
