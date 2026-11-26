@@ -232,10 +232,11 @@ CLOUDFLARE_CF_FETCH_PATH=<out>/candidate-cf.json \
 wrangler dev --local --ip 127.0.0.1 --port 8787 \
   --persist-to <out>/candidate-state --test-scheduled \
   --show-interactive-dev-session false \
+  --env-file .dev.vars --env-file <tmp>/candidate-mock.env \
   --var _APP_ENV:development --var _APP_DOMAIN:127.0.0.1 \
-  --var _APP_CONSOLE_DOMAIN:127.0.0.1 \
+  --var _APP_CONSOLE_DOMAIN:127.0.0.1 --var _APP_MIGRATION_HOST:localhost \
   --var _APP_CONSOLE_URL:http://127.0.0.1:8787 \
-  --var _APP_OPTIONS_FORCE_HTTPS:disabled
+  --var _APP_OPTIONS_FORCE_HTTPS:disabled --var _APP_OPTIONS_ABUSE:disabled
 ```
 
 Both sides run with `_APP_ENV=development` so the mock and OAuth fixture routes
@@ -292,6 +293,24 @@ remained in teams, session-jwt, users, presences or account-devices, and the
 blocked counts fell to teams 0, session-jwt 4, users 0. The newly executed
 scenarios expose differences of their own; they are not part of this change.
 
+Two settings mirror what the reference already has. The reference `.env` sets
+`_APP_OPTIONS_ABUSE=disabled`, so the candidate gets the same value; otherwise
+the candidate alone answers `429` once a manifest family repeats one route (the
+62 OAuth2 start scenarios hit the same endpoint). The reference signs its mock
+OIDC id-tokens with a key it generates on first use; the candidate reads that
+key from `_APP_MOCK_OIDC_PRIVATE_JWK` and answers `404` on the id-token, JWKS
+and native-audience mock routes without it. The runner generates a throwaway
+RSA JWK per run with Node into its private temporary directory, which is
+removed at teardown, and passes it with `--env-file`. Because `--env-file`
+replaces Wrangler's implicit `.dev.vars` loading, `.dev.vars` is passed
+explicitly first.
+
+`wrangler dev` runs the `[build]` command from `wrangler.toml`, so the
+candidate is always rebuilt from the checkout the runner lives in. A checkout
+without a warm `target/` needs a longer `--health-timeout` for the first run,
+or a prior `worker-build`. Do not symlink another checkout's `build/` output
+into it: the build writes through the links.
+
 ## 6. Seeding
 
 Seeding is one resolved plan applied to both sides. A plan line is
@@ -311,8 +330,12 @@ plan is copied to `<out>/seed-plan.txt`, hashed into the report, and handed to
 the reference importer unchanged.
 
 The default plan imports every importable `*-projects.jsonl` fixture (66 at the
-time of writing), excluding `project-oauth2-projects.jsonl`, which requires
-historical OAuth provider keys that this campaign does not configure. This
+time of writing), excluding `project-oauth2-projects.jsonl`: its second project
+carries an envelope sealed with the synthetic historical key
+`fullboard-parity-oauth2-v1`, which a campaign keyed with the parity key cannot
+open. `project-oauth2-campaign-projects.jsonl` carries the same two projects
+with the settings in clear and deterministic key metadata, and is imported
+instead. This
 creates every synthetic project, project key and project policy used by the
 manifests. It deliberately does **not** import users, teams, databases,
 collections, records, storage or messaging rows: those are per-suite profiles.
@@ -327,7 +350,13 @@ use a merged project fixture. `fixtures/campaign-projects.json` is generated
 by `fixtures/merge-project-fixtures.mjs` from the current `*-projects.jsonl`
 files by unioning keys (scopes merged by secret), platforms, services,
 protocols, labels and auth settings; it is not matched by the default plan's
-`*-projects.jsonl` glob.
+`*-projects.jsonl` glob. It also merges the two singular OAuth2 start fixtures,
+`oauth2-provider-project.jsonl` (`parity-oauth-wire`, `-custom`, `-private`,
+`-oidc-discovery`) and `oauth2-fixed-project.jsonl` (`parity-oauth-fixed`). A
+platform without a `type` is written as `web`, the default `seed-reference.php`
+already applies; the D1 importer would otherwise store an empty type that the
+candidate's registered-hosts view ignores, and every redirect URL check on
+those projects would fail on the candidate only.
 
 `--check` runs every default/custom importer against its fixture with the
 parity key (in memory, no D1 write) and fails if an importer rejects a fixture.
@@ -358,7 +387,7 @@ import. Supported importers:
 | `projects-sql` | `projects` document, project namespace and metadata collections, audit collection, platforms, keys (fixed fixture secret, encrypted by the reference filter), project policy |
 | `teams-sql` | project or console teams with the fixture preference, labels and dates |
 | `storage-sql` | buckets (the `buckets` document and its `bucket_<sequence>` collection with the bucket permissions and file-security flag, as `Storage/Http/Buckets/Create.php`), completed plaintext files (bytes written to the project's storage device at the path `Files/Create.php` computes, document with the fixture sequence, dates, permissions, signature, MIME type, sizes and chunk counts) and file resource tokens (fresh secret, since fixtures carry none and the manifests normalise `/secret`) |
-| `users-sql` | project or console users with reference permissions (`read("any")` plus the user's update/delete roles), password hash fields, sessions, tokens, memberships, identities, targets, authenticators and challenges; child secrets are unwrapped from historical Appwrite envelopes and re-encrypted by the current filter |
+| `users-sql` | project or console users with reference permissions (`read("any")` plus the user's update/delete roles), password hash fields, sessions, tokens, memberships, identities, targets, authenticators and challenges; child secrets are unwrapped from historical Appwrite envelopes and re-encrypted by the current filter. Each child gets the permissions the reference API writes (owner read/update/delete; for a membership `read("any")` plus owner and team-owner update/delete) unless the fixture sets `$permissions`: account routes delete tokens and sessions and list identities without skipping authorization, so a child without them fails with `user_unauthorized` or reads as empty |
 
 Sessions are stored with the fixture's SHA-256 digest, exactly like a reference
 session, so the synthetic cookie secrets in the manifests verify. Memberships
@@ -393,7 +422,9 @@ need reference adapters. Two user
 fixtures carry historical provider credentials that require old instance keys
 not configured here: `identities-users.jsonl` (version 7) and
 `session-provider-users.jsonl`; keep them out of a plan until those keys are
-provided.
+provided. `identities-campaign-users.jsonl` is `identities-users.jsonl` with its
+one version-7 refresh credential replaced by the plaintext the manifest expects
+(`synthetic-historic-refresh-credential`); use it in a campaign plan.
 
 The command is invoked once, from the repository root, with:
 
@@ -795,3 +826,62 @@ Evidence: `/tmp/opencode/storage-2` (six manifests) and `/tmp/opencode/storage-3
 `9e5b3001db`), outside the repository. Both runs served the prebuilt bundle with the
 worktree's `[build]` command removed for the run only: `wrangler dev` otherwise
 rebuilds the Worker in the checkout it is started from.
+
+## 13. OAuth2 and identities seed fixes — 2026-11-26
+
+Targeted runs against `/tmp/opencode/ab-integrated-2` (the full seeded run with
+`/tmp/opencode/final.plan`). The plan `/tmp/opencode/plan-oauth.plan` is
+`final.plan` plus `users-sql:identities-campaign-users.jsonl`, with
+`campaign-projects.json` regenerated as described in §6. Evidence:
+`/tmp/opencode/oauth-3` (23 manifests; reference and candidate booted, seeded,
+compared and torn down by the runner), plus `/tmp/opencode/oauth-4`
+(`project-oauth2`, `http-origins`, `email-tokens` after the key metadata fix:
+36/2/0, 37/0/0, 21/3/0).
+
+| Manifest | Before p/f/b | After p/f/b | Root cause of the 404s |
+|---|---|---|---|
+| `oauth2-provider-start.json` | 0/49/0 | 48/1/0 | `parity-oauth-wire`/`-custom` live in `oauth2-provider-project.jsonl`, which the merge never read |
+| `oauth2-pkce-start.json` | 0/13/0 | 13/0/0 | same project; once seeded, the candidate alone rate-limited the repeated start route |
+| `oauth2-fixed.json` | 0/2/0 | 2/0/0 | `parity-oauth-fixed` lives in `oauth2-fixed-project.jsonl` |
+| `project-oauth2.json` | 0/38/0 | 36/2/0 | `parity-oauth2-a/b` excluded (historical envelope) |
+| `oidc-mock.json` | 0/4/0 | 4/0/0 | candidate had no `_APP_MOCK_OIDC_PRIVATE_JWK` |
+| `native-oidc.json` | 0/11/19 | 8/15/7 | same; the remainder is a candidate body-reading defect |
+| `identities.json` | 8/25/0 | 24/9/0 | users not seeded (version-7 envelope), then identities without owner permissions |
+| `email-tokens.json` | 4/17/3 | 21/3/0 | reference tokens/sessions without owner permissions; candidate platform without type |
+| `oauth2-login.json` | 6/2/5 | 6/2/5 | manifest pattern (see below) |
+
+Neighbouring suites that use the same seeders and typed platforms did not
+regress and several improved: `account-session-invalidation` 12/12/1 → 19/5/1,
+`email-login` 18/3/3 → 23/1/0, `teams` 5/5/12 → 7/3/12, `account-mfa` 18/4/0 →
+19/3/0, `account-contact` 23/9/0 → 24/8/0; `http-origins`,
+`users-impersonation`, `oauth2-start`, `oauth2-mock`, `oauth2-callback`,
+`oauth2-return`, `account-tokens`, `account-lifecycle` and `session-jwt` are
+unchanged.
+
+Remaining failures that the seed cannot fix:
+
+- Manifest expectations that the frozen reference does not meet:
+  `oauth2_provider_start_wordpress` (the reference config names
+  `Appwrite\Auth\OAuth2\Wordpress` while the class file is `WordPress.php`, so
+  PSR-4 autoload fails and the reference answers `project_provider_unsupported`);
+  `project_oauth2_legacy_denies_other_organization` (reference `401
+  user_unauthorized` from `app/controllers/shared/api.php` for a console user
+  outside the project's organization); `oauth2_login_*_returns` (the reference
+  appends an empty fragment, `…state=local-session#`, via `URL::unparse`, which
+  `[?&]state=…(?:&|$)` rejects); `identity_owner_cursor_is_scoped` (both sides
+  `400 general_cursor_not_found`); `identity_shared_address_still_reserved` (the
+  reference's guest `findOne('identities')` cannot read owner-permissioned
+  identities and creates the account); the two identity GraphQL mutations (both
+  sides `204`).
+- Candidate defects, listed for a Worker follow-up: native id-token sign-in
+  reads a consumed body; impersonated `GET /v1/account/identities` returns an
+  empty list; `GET /v1/users/identities` masks provider tokens for an API key;
+  the invalid-query message omits the reason; OAuth2 success redirects omit the
+  reference's trailing `#`; `wordpress` starts instead of answering
+  `project_provider_unsupported`; the legacy `PATCH /v1/projects/{id}/oauth2`
+  projection (`project_oauth2_legacy_updates_masked_projection`) differs on the
+  embedded keys' `secret`, `accessedAt` and `$updatedAt` once the fixture keys
+  carry deterministic `$id`/`name`/dates (`/tmp/opencode/oauth-4`).
+- Environment noise not normalized by the manifests: session `ip`/country
+  (Docker gateway vs loopback) and `accessedAt`.
+
