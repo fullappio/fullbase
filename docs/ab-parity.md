@@ -1087,3 +1087,69 @@ Remaining failures that the seed cannot fix:
 - Environment noise not normalized by the manifests: session `ip`/country
   (Docker gateway vs loopback) and `accessedAt`.
 
+
+## Compute and proxy seeding — 2026-11-26
+
+`compute-sql` and `rules-sql` reference adapters (§6) run against the 105-line seeded plan
+plus nine lines, in this order after the existing entries:
+
+```text
+compute-sql:deployment-mutations-compute.jsonl
+compute-sql:project-variable-resources.jsonl
+compute-sql:proxy-compute.jsonl
+compute-sql:site-static-compute.jsonl
+compute-sql:function-event-resources.jsonl
+rules-sql:compute-activation-rules.jsonl
+rules-sql:proxy-rules.jsonl
+rules-sql:site-static-rules.jsonl
+rules-sql:worker-runtime-rules.jsonl
+```
+
+Targeted run (`--only` these eleven manifests in registration order, all 114 plan lines
+seeded on both sides). Before is the 105-line full campaign, where these resources were not
+seeded on either side; most scenarios answered 404 on both.
+
+| Manifest | Before passed / total | After passed / failed / blocked |
+|---|---:|---:|
+| `proxy-rules.json` | 5 / 29 | 12 / 8 / 9 |
+| `proxy-compute-mutations.json` | 2 / 25 | 2 / 8 / 15 |
+| `site-static.json` | 0 / 17 | 0 / 16 / 1 |
+| `worker-runtime.json` | 0 / 6 | 0 / 6 / 0 |
+| `compute-variables.json` | 1 / 19 | 5 / 14 / 0 |
+| `project-variables.json` | 4 / 21 | 8 / 13 / 0 |
+| `function-events.json` | 1 / 9 | 4 / 5 / 0 |
+| `compute-catalog.json` | 1 / 13 | 10 / 3 / 0 |
+| `compute-activation.json` | 1 / 14 | 13 / 1 / 0 |
+| `deployment-mutations.json` | 5 / 18 | 14 / 4 / 0 |
+| `deployment-downloads.json` | 2 / 8 | 3 / 5 / 0 |
+
+Remaining failures, by cause (bodies were captured from both kept sides before teardown):
+
+- Reference-seeder limit (no build, no artifact, no Worker bundle or site assets on either
+  side): site domain serving (`site-static`, reference 500, candidate 503), function and SSR
+  domains (`worker-runtime`, `/variables` hosts in `project-variables`), execution results in
+  `compute-variables` and `function-events`. The candidate side also needs the
+  `site-assets`/`worker-bundle` object steps, which `run-ab-parity.sh` does not run because
+  they are not `*-sql` importers.
+- Fixture problem: `parity-proxy-a/b` have no `teamId`, and the reference's variable create
+  builds `Role::team('')` and answers 500 (`Role "team" must have an ID value`); the
+  following variable scenarios cascade to 404 on the reference. Function and site fixtures
+  without `$createdAt`/`$updatedAt` get the reference's current time, the candidate `""`.
+  `deployment-mutations-compute.jsonl` has more ready deployments than
+  `compute-catalog.json` counts (`/total`). `proxy-compute.jsonl` gives two deployments
+  sequence `921`.
+- Candidate differences: a secret variable's `value` is `null` on the candidate and `""` on
+  the reference (the manifests assert `null`); a function without `interval` reads `null` on
+  the candidate and `0` (the `Func` model default) on the reference; the reference fulltext
+  rule search `imported-deployment-a` matches all four `imported-*` rules, the candidate one;
+  a newly created API rule's origin is refused (403) by the candidate; redirect rules created
+  through the API do not route on the candidate (404 vs 302); `deploymentCreatedAt` and the
+  manual rule's `$updatedAt` differ after deleting the active deployment.
+- Manifest or environment: `deployment-downloads` reads archives that only
+  `deployment-uploads.json` creates; proxy create/verify `logs` and `records` come from live
+  DNS checks; `proxy_create_disallows_reserved_site_prefix` (201/201) and
+  `proxy_foreign_cursor_hidden` (400/400) agree on both sides but not with the expectation;
+  `deployment-mutations` runs after `compute-activation` has moved the active deployments.
+
+Evidence: `/tmp/opencode/compute-6` (full plan) and `/tmp/opencode/compute-5` (reduced plan,
+same counts); bodies in `/tmp/opencode/compute-4-probe` and `/tmp/opencode/compute-6-probe`.
