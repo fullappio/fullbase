@@ -5,7 +5,7 @@ use worker::{
 };
 
 use crate::{
-    database_queries::{Catalog, Order, QueryError, QueryPlan},
+    database_queries::{self, Catalog, Order, QueryError, QueryPlan},
     http,
 };
 
@@ -41,10 +41,10 @@ pub async fn first(
     }
     let plan = match QueryPlan::parse(request, catalog, fixed_args.len()) {
         Ok(plan) => plan,
-        Err(error) => return rejected(error),
+        Err(error) => return rejected(error, request, catalog),
     };
     if plan.cursor.is_some() || plan.offset != 0 {
-        return rejected(QueryError::Unsupported);
+        return rejected(QueryError::Unsupported, request, catalog);
     }
     let mut args: Vec<_> =
         fixed_args.iter().copied().chain(plan.values.iter().map(String::as_str)).map(D1Type::Text).collect();
@@ -132,7 +132,7 @@ async fn read_mapped_inner(
     }
     let plan = match QueryPlan::parse(request, catalog, fixed_args.len()) {
         Ok(plan) => plan,
-        Err(error) => return rejected(error),
+        Err(error) => return rejected(error, request, catalog),
     };
     if plan.post_filtered() {
         return read_filtered(db, plan, source, fixed_args, entity, model).await;
@@ -340,9 +340,11 @@ fn project(row: CatalogRow, plan: &QueryPlan<'_>) -> Result<Map<String, Value>> 
     Ok(document)
 }
 
-fn rejected(error: QueryError) -> Result<Page> {
+fn rejected(error: QueryError, request: &Request, catalog: Catalog<'_>) -> Result<Page> {
     let response = match error {
-        QueryError::Invalid => http::error(400, "general_query_invalid", "Invalid query"),
+        QueryError::Invalid => {
+            http::error(400, "general_query_invalid", &database_queries::invalid_message(request, catalog))
+        }
         QueryError::Unsupported => {
             http::error(501, "general_query_unsupported", "This catalog query method has not been ported to D1.")
         }

@@ -593,6 +593,27 @@ pub fn pagination(request: &Request, default_limit: usize) -> Result<(usize, usi
     Ok((offset.unwrap_or(0), limit.unwrap_or(default_limit), include_total))
 }
 
+/// The reason the reference gives for an invalid catalog list query, when it
+/// has one. Its list actions append `Query::search('search', $term)` after
+/// parsing `queries`, so a collection without a `search` attribute fails in
+/// `Database::find` with the Utopia `Documents` validator description, but
+/// only once every other query is valid.
+pub fn invalid_message(request: &Request, catalog: Catalog<'_>) -> String {
+    const GENERIC: &str = "Invalid query";
+    if !matches!(catalog, Catalog::Identities | Catalog::ComputeDeployments) {
+        return GENERIC.to_owned();
+    }
+    let Ok(url) = request.url() else { return GENERIC.to_owned() };
+    if !url.query_pairs().any(|(key, value)| key == "search" && !value.is_empty()) {
+        return GENERIC.to_owned();
+    }
+    let others = url.query_pairs().filter(|(key, _)| key != "search");
+    match QueryPlan::parse_pairs(others, catalog, 0, 25) {
+        Ok(_) => "Invalid query: Attribute not found in schema: search".to_owned(),
+        Err(_) => GENERIC.to_owned(),
+    }
+}
+
 impl<'a> QueryPlan<'a> {
     pub fn parse(request: &Request, catalog: Catalog<'a>, fixed_parameters: usize) -> Result<Self, QueryError> {
         let url = request.url().map_err(|_| QueryError::Invalid)?;
@@ -2776,7 +2797,7 @@ fn missing_fulltext(request: &Request, catalog: Catalog<'_>) -> Option<String> {
 pub fn reject(error: QueryError, request: &Request, catalog: Catalog<'_>) -> worker::Result<Response> {
     match error {
         QueryError::Invalid => {
-            let message = missing_fulltext(request, catalog).unwrap_or_else(|| "Invalid query".to_owned());
+            let message = missing_fulltext(request, catalog).unwrap_or_else(|| invalid_message(request, catalog));
             http::error(400, "general_query_invalid", &message)
         }
         QueryError::Unsupported => http::error(
