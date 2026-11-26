@@ -923,6 +923,12 @@ function seed_user(
             'joined' => \is_string($membership['joined'] ?? null) ? $membership['joined'] : null,
             'confirm' => \is_bool($membership['confirm'] ?? null) ? $membership['confirm'] : false,
         ]);
+        // Keep the fixture dates, which the candidate importer stores as well.
+        foreach (['$createdAt', '$updatedAt'] as $date) {
+            if (\is_string($membership[$date] ?? null) && $membership[$date] !== '') {
+                $child[$date] = $membership[$date];
+            }
+        }
         if (\array_key_exists('secret', $membership)) {
             $child['secret'] = open_legacy($membership['secret']);
         }
