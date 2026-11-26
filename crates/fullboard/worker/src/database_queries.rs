@@ -1640,12 +1640,16 @@ impl<'a> QueryPlan<'a> {
             Catalog::ComputeResources(_) => ("resource_rowid", "platform_compute_search"),
             _ => return Err(QueryError::Unsupported),
         };
-        let expression = terms
-            .split_whitespace()
-            .filter(|term| term.chars().any(char::is_alphanumeric))
-            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" AND ");
+        let expression = if matches!(self.catalog, Catalog::ProxyRules) {
+            rule_search_expression(terms)
+        } else {
+            terms
+                .split_whitespace()
+                .filter(|term| term.chars().any(char::is_alphanumeric))
+                .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+                .collect::<Vec<_>>()
+                .join(" AND ")
+        };
         if expression.is_empty() {
             return Ok("0".to_owned());
         }
@@ -1964,6 +1968,38 @@ fn catalog_search_fields(catalog: Catalog<'_>) -> Option<&'static [&'static str]
         ]),
         _ => None,
     }
+}
+
+/// PostgreSQL's `english` text-search stop words (`tsearch_data/english.stop`).
+const ENGLISH_STOP_WORDS: &str = "i me my myself we our ours ourselves you your yours yourself yourselves he him his himself she her \
+     hers herself it its itself they them their theirs themselves what which who whom this that these \
+     those am is are was were be been being have has had having do does did doing a an the and but if or \
+     because as until while of at by for with about against between into through during before after \
+     above below to from up down in out on off over under again further then once here there when where \
+     why how all any both each few more most other some such no nor not only own same so than too very s \
+     t can will just don should now";
+
+/// The rule list's `search` as the reference PostgreSQL builder runs it:
+/// `PreparesSearchTerms` turns every character other than a letter, digit,
+/// underscore or space into a separator, and `Builder\PostgreSQL::
+/// compileSearchExpression()` joins the words with ` or ` for
+/// `websearch_to_tsquery`, which drops English stop words. A term wrapped in
+/// double quotes stays one phrase. Stemming is not reproduced.
+fn rule_search_expression(terms: &str) -> String {
+    let exact = terms.len() >= 2 && terms.starts_with('"') && terms.ends_with('"');
+    let words = terms
+        .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .filter(|word| !ENGLISH_STOP_WORDS.split_whitespace().any(|stop| stop == word))
+        .collect::<Vec<_>>();
+    if words.is_empty() {
+        return String::new();
+    }
+    if exact {
+        return format!("\"{}\"", words.join(" "));
+    }
+    words.iter().map(|word| format!("\"{word}\"")).collect::<Vec<_>>().join(" OR ")
 }
 
 fn fulltext_expression(terms: &str) -> String {
