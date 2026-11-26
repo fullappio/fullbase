@@ -942,6 +942,12 @@ function seed_user(
             'secret' => open_legacy($session['secret'] ?? ''),
         ]);
         $child = with_owner_permissions($child, $id);
+        // A session's sequence is internal (the Session model never returns it)
+        // and links to devices are resolved after load. Writing the fixture's
+        // value would not advance the table's identity sequence, so the next
+        // session the API creates in this project would collide with it
+        // (Unique index violation, HTTP 500). Let the database assign it.
+        unset($child['$sequence']);
         $authorization->skip(fn () => $db->createDocument('sessions', document_fields($db, $group, 'sessions', $child)));
     }
 
