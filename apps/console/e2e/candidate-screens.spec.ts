@@ -624,7 +624,7 @@ test.describe('candidate screens', () => {
           await expect(drawer).toBeVisible()
           await drawer
             .locator(
-              'input#title, input[name="title"], [data-column="title"] input',
+              '#title, [name="title"], [data-column="title"] input, [data-column="title"] textarea',
             )
             .first()
             .fill(row.title)
@@ -790,11 +790,12 @@ test.describe('candidate screens', () => {
       'Download returns the uploaded bytes',
       async () => {
         const { bucketId, fileId } = readState()
-        // The download URL the Console builds, fetched with the browser's session.
+        // The download URL the Console builds (FileInspectorPanel: getFileDownload +
+        // withAdminMode), fetched with the browser's session.
         const bytes = await page.evaluate(
           async ({ api, bucketId, fileId, projectId }) => {
             const response = await fetch(
-              `${api}/storage/buckets/${bucketId}/files/${fileId}/download?project=${projectId}`,
+              `${api}/storage/buckets/${bucketId}/files/${fileId}/download?project=${projectId}&mode=admin`,
               {
                 credentials: 'include',
                 headers: { 'X-Appwrite-Project': projectId },
