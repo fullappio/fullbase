@@ -367,6 +367,36 @@ fn expires_at(now: i64, input: &Input, change: Change<'_>) -> std::result::Resul
     })
 }
 
+/// Metadata as the reference returns it after its database round trip. The presence document
+/// stores `metadata` through the `json` filter, and every response is the document decoded with
+/// `json_decode($value, true)`: nested objects become PHP arrays, so an empty one encodes back
+/// as `[]` and one keyed `"0".."n-1"` in order encodes as a list. Only an empty top level is
+/// turned back into `{}` (`Model\Presence::filter`). Reference: `Presences/State.php`
+/// `normalizeMetadata`, `Response/Model/Presence.php` `filter`; observed body for
+/// `{"device":{}}` is `{"device":[]}`.
+fn stored_metadata(metadata: &Value) -> Value {
+    match php_array(metadata) {
+        Value::Array(values) if values.is_empty() => json!({}),
+        value => value,
+    }
+}
+
+fn php_array(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            // `array_is_list()`: PHP turns the canonical keys "0", "1", … into integers.
+            let list = map.keys().enumerate().all(|(index, key)| *key == index.to_string());
+            if list {
+                Value::Array(map.values().map(php_array).collect())
+            } else {
+                Value::Object(map.iter().map(|(key, value)| (key.clone(), php_array(value))).collect())
+            }
+        }
+        Value::Array(values) => Value::Array(values.iter().map(php_array).collect()),
+        value => value.clone(),
+    }
+}
+
 async fn write(
     db: &D1Database,
     actor: &Actor<'_>,
@@ -448,7 +478,7 @@ async fn write(
             payload["status"] = json!(status);
         }
         if let Some(metadata) = &input.metadata {
-            payload["metadata"] = metadata.clone();
+            payload["metadata"] = stored_metadata(metadata);
         } else if matches!(change, Change::Upsert(_)) || item.is_none() {
             payload["metadata"] = json!({});
         }

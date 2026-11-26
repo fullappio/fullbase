@@ -640,7 +640,7 @@ pub(crate) fn account_profile(id: &str, name: &str, email: Option<&str>, timesta
 
 pub(crate) fn contact_target(user: &str, provider: &str, address: &str, stamp: &str) -> Result<Value> {
     Ok(json!({ "$id": identifiers::unique()?, "$createdAt": stamp, "$updatedAt": stamp,
-        "name": "", "userId": user, "providerId": "", "providerType": provider, "identifier": address, "expired": false }))
+        "name": "", "userId": user, "providerId": null, "providerType": provider, "identifier": address, "expired": false }))
 }
 
 pub(crate) fn valid_email(value: &str) -> Option<Email> {
