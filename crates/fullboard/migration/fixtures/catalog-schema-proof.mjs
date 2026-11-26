@@ -13,7 +13,7 @@
 //     DocumentsDB and VectorsDB;
 //   * collection/table create with every inline attribute type, defaults,
 //     required/array flags and the five index types;
-//   * index validation failures and the attribute/index dependency cycle;
+//   * index validation failures and the deletion of an indexed attribute (never refused);
 //   * attribute and index listing shapes, totals, limit/offset and cursors;
 //   * collection `purge`, database-delete cleanup of cached lists, record
 //     relations and rows, and re-creation with the same identifiers;
@@ -792,15 +792,13 @@ try {
   assert.deepEqual(tableIndex.columns, ["loc"]);
   passed("table_shapes");
 
-  const dependency = expect(
-    await request("DELETE", "/v1/tablesdb/catalog-tables/tables/all-columns/columns/plain"),
-    409,
-    "column dependency",
-  );
-  assert.equal(dependency.type, "column_index_dependency");
+  // An index does not block the deletion of a column it uses. `Attributes/Delete.php` asks
+  // utopia-php/database 10.1.4 `Validator/IndexDependency`, which refuses only an array attribute
+  // and only on an adapter with `IndexArrayCast` (MySQL); the reference runs on PostgreSQL.
+  // `database-write-semantics-proof.mjs` covers the index pruning the deletion job then does.
+  expect(await request("DELETE", "/v1/tablesdb/catalog-tables/tables/all-columns/columns/plain"), 204, "indexed column delete");
   expect(await request("DELETE", "/v1/tablesdb/catalog-tables/tables/all-columns/indexes/by-plain"), 204, "index delete");
   await settleDeleted("catalog-tables", "all-columns", "index", "by-plain");
-  expect(await request("DELETE", "/v1/tablesdb/catalog-tables/tables/all-columns/columns/plain"), 204, "column delete");
   await settleDeleted("catalog-tables", "all-columns", "attribute", "plain");
   const goneColumn = expect(
     await request("GET", "/v1/tablesdb/catalog-tables/tables/all-columns/columns/plain"),
@@ -808,31 +806,24 @@ try {
     "column gone",
   );
   assert.equal(goneColumn.type, "column_not_found");
-  passed("table_index_dependency_cycle");
+  passed("table_indexed_column_delete");
 
-  const legacyDependency = expect(
+  // Same rule on the legacy route, with a key and a trigram index on the attribute.
+  expect(
     await request("DELETE", "/v1/databases/catalog-db/collections/all-types/attributes/plain"),
-    409,
-    "attribute dependency",
+    204,
+    "indexed legacy attribute delete",
   );
-  assert.equal(legacyDependency.type, "index_dependency");
   expect(await request("DELETE", "/v1/databases/catalog-db/collections/all-types/indexes/by-plain"), 204, "legacy index delete");
   await settleDeleted("catalog-db", "all-types", "index", "by-plain");
-  const stillIndexed = expect(
-    await request("DELETE", "/v1/databases/catalog-db/collections/all-types/attributes/plain"),
-    409,
-    "still indexed",
-  );
-  assert.equal(stillIndexed.type, "index_dependency");
   expect(
     await request("DELETE", "/v1/databases/catalog-db/collections/all-types/indexes/trigram-plain"),
     204,
     "legacy trigram delete",
   );
   await settleDeleted("catalog-db", "all-types", "index", "trigram-plain");
-  expect(await request("DELETE", "/v1/databases/catalog-db/collections/all-types/attributes/plain"), 204, "legacy attribute delete");
   await settleDeleted("catalog-db", "all-types", "attribute", "plain");
-  passed("attribute_index_dependency_cycle");
+  passed("attribute_indexed_delete");
 
   // Index validation on the dedicated route reports the reference codes.
   const unknownIndex = expect(

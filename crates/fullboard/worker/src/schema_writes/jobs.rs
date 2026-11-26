@@ -133,6 +133,9 @@ pub(super) async fn apply(db: &D1Database, id: &str) -> Result<bool> {
         statements.push(db.prepare(fulltext_mark()).bind_refs(args[..4].iter())?);
     }
     if deleting {
+        if job.kind == "attribute" {
+            statements.extend(prune_indexes(db, &args, &settled)?);
+        }
         statements.push(
             db.prepare(format!(
                 "DELETE FROM platform_collection_schema
@@ -210,6 +213,58 @@ pub(super) async fn apply(db: &D1Database, id: &str) -> Result<bool> {
         .pop()
         .ok_or_else(super::missing_result)?;
     Ok(pending.pending != 0)
+}
+
+// When a deleted attribute settles, the reference worker (`Workers/Databases::deleteAttribute`)
+// splices it out of every index of the collection, with the length and order at its position.
+// An index left without attributes is deleted; one left identical (attributes and orders) to
+// another index of the collection is deleted too. An earlier index (by position) that this
+// deletion also reshaped counts with its new shape, a later one with its old shape, as in the
+// reference's in-place loop.
+fn prune_indexes(db: &D1Database, args: &[D1Type<'_>; 7], settled: &str) -> Result<Vec<D1PreparedStatement>> {
+    let pruned = |alias: &str| {
+        format!(
+            "CASE WHEN EXISTS (SELECT 1 FROM json_each({alias}.definition, '$.attributes') a WHERE a.value = ?6)
+             THEN (SELECT json_remove({alias}.definition, '$.attributes[' || p.at || ']', '$.lengths[' || p.at || ']',
+                       '$.orders[' || p.at || ']')
+                   FROM (SELECT min(CAST(a.key AS INTEGER)) AS at FROM json_each({alias}.definition, '$.attributes') a
+                         WHERE a.value = ?6) p)
+             ELSE {alias}.definition END"
+        )
+    };
+    let (mine, theirs) = (pruned("i"), pruned("other"));
+    let guard = format!("EXISTS ({SOURCE}) AND ({settled})");
+    let affected =
+        "kind = 'index' AND EXISTS (SELECT 1 FROM json_each(definition, '$.attributes') a WHERE a.value = ?6)";
+    Ok(vec![
+        db.prepare(format!(
+            "DELETE FROM platform_collection_schema WHERE rowid IN (
+               SELECT i.rowid FROM platform_collection_schema i
+               WHERE i.project_id = ?2 AND i.database_id = ?3 AND i.collection_id = ?4 AND i.kind = 'index'
+                 AND EXISTS (SELECT 1 FROM json_each(i.definition, '$.attributes') a WHERE a.value = ?6)
+                 AND json_array_length(i.definition, '$.attributes') > 1
+                 AND EXISTS (
+                   SELECT 1 FROM platform_collection_schema other
+                   WHERE other.project_id = ?2 AND other.database_id = ?3 AND other.collection_id = ?4
+                     AND other.kind = 'index' AND other.key <> i.key
+                     AND (other.position < i.position
+                          OR NOT EXISTS (SELECT 1 FROM json_each(other.definition, '$.attributes') a WHERE a.value = ?6))
+                     AND ({theirs}) -> '$.attributes' = ({mine}) -> '$.attributes'
+                     AND coalesce(({theirs}) -> '$.orders', '[]') = coalesce(({mine}) -> '$.orders', '[]')))
+             AND {guard}"
+        ))
+        .bind_refs(args.iter())?,
+        db.prepare(format!(
+            "UPDATE platform_collection_schema AS i SET definition = {mine}
+             WHERE {ADDRESS} AND {affected} AND {guard}"
+        ))
+        .bind_refs(args.iter())?,
+        db.prepare(format!(
+            "DELETE FROM platform_collection_schema
+             WHERE {ADDRESS} AND kind = 'index' AND json_array_length(definition, '$.attributes') = 0 AND {guard}"
+        ))
+        .bind_refs(args.iter())?,
+    ])
 }
 
 // The reference controller rejects an attribute that an index of its own

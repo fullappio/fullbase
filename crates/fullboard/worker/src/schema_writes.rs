@@ -274,9 +274,9 @@ impl<'a> Route<'a> {
                     return context.delete_relationship(&current, env).await;
                 }
                 if self.operation == Operation::Delete {
-                    if snapshot.indexed != 0 {
-                        return self.dependency(&key);
-                    }
+                    // The reference's IndexDependency validator only refuses an array attribute on an
+                    // adapter with `IndexArrayCast` (MySQL). Its PostgreSQL adapter never refuses: the
+                    // deletion job removes the attribute from every index instead (see `jobs::apply`).
                     if current.get("status").and_then(Value::as_str) == Some("deleting") && snapshot.active_job != 0 {
                         return Ok(Response::empty()?.with_status(204));
                     }
