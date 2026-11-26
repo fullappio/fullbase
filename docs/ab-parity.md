@@ -1156,3 +1156,35 @@ Remaining failures, by cause (bodies were captured from both kept sides before t
 
 Evidence: `/tmp/opencode/compute-6` (full plan) and `/tmp/opencode/compute-5` (reduced plan,
 same counts); bodies in `/tmp/opencode/compute-4-probe` and `/tmp/opencode/compute-6-probe`.
+
+## 15. Seed-state fixes — 2026-11-26 (targeted database manifests)
+
+Snapshot: seeder and importers at `88737084ff`, the same Worker bundle for both
+columns below (`index_bg.wasm` SHA-256 `8b4e1ee6…`), reference
+`f5ceb0b92ad128b13f81110b85f63d044d426654`. Ten manifests:
+`record-numeric-changes`, `database-transaction-dependent-numeric`,
+`-bulk-creates`, `-bulk-upserts`, `-upserts`, `record-attribute-operators`,
+`database-transaction-queries`, `-mutations`, `-operations`,
+`database-transactions`.
+
+| Run | Importers / plan | Passed / 624 |
+|---|---|---|
+| `/tmp/opencode/seedfix-0` (control) | old importers, `final.plan` (§11) | 455 |
+| `/tmp/opencode/seedfix-1` | merged imports, `plan-seedfix.plan` (§11 plan + `database-transaction-bulk-upserts-records.jsonl` + both `*-transactions.jsonl`) | 553 |
+
+`/tmp/opencode/seedfix-2` loads `database-transaction-bulk-upserts-tables-records.jsonl`
+instead of `database-transaction-upserts-records.jsonl` and runs
+`database-transaction-bulk-upserts` alone: 79/81. `/tmp/opencode/seedfix-3` reruns
+`database-transaction-bulk-creates` after the imported create log was completed from
+the schema: 54/77, with `commit_preserves_historical_record` now passing.
+
+Of the 71 remaining failures in `seedfix-1` (bulk-creates taken from `seedfix-3`),
+42 return the same status from both sides and fail only the manifest's own
+assertions (for example `*_stage_delete_of_created`: 404 on both, the manifest
+expects 204). That is campaign state or manifest drift, not a candidate
+difference. 28 are body differences and 1 is a status difference
+(`txn_operations_documents_reject_other_project`, 400 against 404). Among the body
+differences, the Worker stages a create or upsert with every attribute filled while
+the reference's staged view shows the submitted data (`/count`, `/phase` on
+`txn_upsert_*_stage_*` and `txn_bulk_create_legacy_read_historical_pending_record`).
+This is a candidate-versus-reference result, not a parity claim.
