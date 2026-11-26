@@ -147,14 +147,30 @@ pub enum Credentials {
 #[derive(Clone, Deserialize)]
 struct Project {
     id: String,
+    #[serde(default)]
     display_name: Option<String>,
+    // A `select` query keeps only the requested fields in the source row. The
+    // list routes rebuild the full project from this struct, so the fields it
+    // reads must default instead of failing deserialization; the projection is
+    // applied to the final response.
+    #[serde(default = "empty_object")]
     auth_policy: String,
+    #[serde(default = "empty_object")]
     services: String,
+    #[serde(default = "empty_object")]
     project_metadata: String,
+    #[serde(default)]
     rest_enabled: u8,
+    #[serde(default)]
     graphql_enabled: u8,
+    #[serde(default)]
     account_enabled: u8,
+    #[serde(default)]
     locale_enabled: u8,
+}
+
+fn empty_object() -> String {
+    "{}".to_owned()
 }
 
 impl<'a> Route<'a> {

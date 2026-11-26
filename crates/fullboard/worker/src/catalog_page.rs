@@ -93,6 +93,36 @@ pub async fn read_mapped(
     entity: &'static str,
     model: impl Fn(&str) -> Result<Map<String, Value>>,
 ) -> Result<Page> {
+    read_mapped_inner(request, db, catalog, source, fixed_args, entity, true, model).await
+}
+
+/// Same as [`read_mapped`] but leaves the raw source document untouched. The
+/// caller rebuilds a model whose keys differ from the stored JSON and applies
+/// the `select` projection to that model; filtering the raw document would
+/// drop every field (`id`/`display_name` versus `$id`/`name`).
+pub async fn read_mapped_unprojected(
+    request: &Request,
+    db: &D1Database,
+    catalog: Catalog<'_>,
+    source: &str,
+    fixed_args: &[D1Type<'_>],
+    entity: &'static str,
+    model: impl Fn(&str) -> Result<Map<String, Value>>,
+) -> Result<Page> {
+    read_mapped_inner(request, db, catalog, source, fixed_args, entity, false, model).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn read_mapped_inner(
+    request: &Request,
+    db: &D1Database,
+    catalog: Catalog<'_>,
+    source: &str,
+    fixed_args: &[D1Type<'_>],
+    entity: &'static str,
+    project_response: bool,
+    model: impl Fn(&str) -> Result<Map<String, Value>>,
+) -> Result<Page> {
     if over_limit(request) {
         return Ok(Page::Rejected(http::error(
             400,
@@ -186,7 +216,9 @@ pub async fn read_mapped(
         .into_iter()
         .map(|row| {
             let mut record = model(&row.response)?;
-            plan.project(&mut record);
+            if project_response {
+                plan.project(&mut record);
+            }
             Ok(record)
         })
         .collect::<Result<Vec<_>>>()?;

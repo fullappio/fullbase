@@ -439,9 +439,10 @@ async fn list(
             {RAW_PROJECT} AS response
             {visible}"#
     );
+    let selected = selected_fields(request)?;
     let [project, actor, session, digest, now, expiry] = user.active_bindings(Date::now().as_millis());
     let fixed = [project, actor, session, digest, now, expiry, D1Type::Text(team)];
-    match catalog_page::read_mapped(request, db, Catalog::Projects, &source, &fixed, "Project", |response| {
+    match catalog_page::read_mapped_unprojected(request, db, Catalog::Projects, &source, &fixed, "Project", |response| {
         Ok(serde_json::from_str(response)?)
     })
     .await?
@@ -450,12 +451,35 @@ async fn list(
             let mut projects = Vec::with_capacity(documents.len());
             for document in documents {
                 let project: Project = serde_json::from_value(Value::Object(document))?;
-                projects.push(project_response(env, db, user, &project, format, keys_visible).await?);
+                let mut response = project_response(env, db, user, &project, format, keys_visible).await?;
+                if !selected.is_empty() {
+                    response.retain(|name, _| selected.iter().any(|field| field == name));
+                }
+                projects.push(response);
             }
             private_json(&json!({"total":total,"projects":projects}))
         }
         Page::Rejected(response) => Ok(response),
     }
+}
+
+/// The `select` values of the request, in order. The list routes rebuild the
+/// project before answering, so the projection is applied to that final model.
+fn selected_fields(request: &Request) -> Result<Vec<String>> {
+    let mut fields = Vec::new();
+    for (key, value) in request.url()?.query_pairs() {
+        if key != "queries[]" && !key.starts_with("queries[") {
+            continue;
+        }
+        let Ok(query) = serde_json::from_str::<Value>(&value) else { continue };
+        if query.get("method").and_then(Value::as_str) != Some("select") {
+            continue;
+        }
+        if let Some(values) = query.get("values").and_then(Value::as_array) {
+            fields.extend(values.iter().filter_map(Value::as_str).map(str::to_owned));
+        }
+    }
+    Ok(fields)
 }
 
 async fn list_team(
