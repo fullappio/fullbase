@@ -689,15 +689,18 @@ versus candidate differences on a fresh state (for example
 `/tmp/opencode/part-snapshot`, `/tmp/opencode/part-single`,
 `/tmp/opencode/part-reseed`, outside the repository.
 
-Cost per group in that run: candidate copy and boot 2–4 s; reference reset
-about 105 s in `snapshot` mode (with the earlier 60 s stop grace) against
-about 230 s in `reseed` mode, of which about 190 s is the reference seed
-command. The first group also pays the reference boot and seed (about 2 min)
-and, in `snapshot` mode, the copy of about 1.9 GB of volumes (mostly
-PostgreSQL); the candidate is migrated and seeded once (about 2.5 min). For
-the full 15-group run the estimate is about 45 min in `snapshot` mode and about
-75 min in `reseed` mode, including the roughly 15 min of comparisons that the
-single-state run of §11 took.
+Cost per group: candidate copy and boot 2–4 s. Reference reset in `snapshot`
+mode 57 s (stop with 10 s grace 13 s, copy back 18 s, fingerprint check 13 s,
+boot and health 13 s; re-measured on `database-many-to-many` +
+`database-many-to-one`, `/tmp/opencode/part-snapshot2`, same results as
+above) against about 230 s in `reseed` mode, of which about 190 s is the
+reference seed command. The first group also pays the reference boot and seed
+(about 2 min) and, in `snapshot` mode, the clean stop and the copy of about
+1.9 GB of volumes (mostly PostgreSQL); the candidate is migrated and seeded
+once (about 2.5 min). For the full 15-group run the estimate is about 35–40 min
+in `snapshot` mode and about 75 min in `reseed` mode, each including the
+roughly 15 min of comparisons that the single-state run of §11 took (about
+22 min end to end).
 
 ## 8. Teardown
 
