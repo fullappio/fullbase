@@ -277,8 +277,8 @@ Les audits postérieurs ajoutent des constats non soldés : [`upload-security.md
 la rétention et le modèle de menace.
 La preuve d'exécution reste partielle : la preuve Storage couvre 12 scénarios, dont le rejet
 du placeholder ; SigV4, VCS, avatars, webhooks et migrations attendent une revérification
-d'exécution ; la première campagne A/B seedée a tourné le 2026-11-26 (708 scénarios passants
-sur 2 428 enregistrés) mais la parité complète n'est pas acquise. La migration n'est pas
+d'exécution ; la première campagne A/B seedée a tourné le 2026-11-26 (722 scénarios passants
+sur 2 517 enregistrés) mais la parité complète n'est pas acquise. La migration n'est pas
 déclarée terminée.
 
 ## Blocages externes

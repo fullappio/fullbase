@@ -537,7 +537,7 @@ fixtures that need historical instance keys. The plan has 45 entries:
 set -a; . /tmp/opencode/parity.env; set +a
 sg docker -c "env _APP_IMAGE=appwrite-parity _APP_VERSION=f5ceb0b9 \
   crates/fullboard/migration/run-ab-parity.sh \
-  --out /tmp/opencode/ab-final \
+  --out /tmp/opencode/ab-final2 \
   --reference-dir /tmp/opencode/appwrite-reference \
   --reference-port 18080 --candidate-port 18787 \
   --seed-plan /tmp/opencode/broad2.plan"
@@ -548,7 +548,7 @@ current tree; Docker 29.1.3, Compose 2.40.3, PHP 8.5.13, Wrangler 4.166.0. The r
 with `_APP_ENV=development` and the comparator normalized only `file`/`line`/`trace` in
 error bodies.
 
-**Result: 708 passed, 1,405 failed, 315 blocked across 124 manifests (2,428 recorded
+**Result: 722 passed, 1,478 failed, 317 blocked across 124 manifests (2,517 recorded
 scenarios; five manifests produced no record and are counted as fatal).** This is a
 candidate-versus-reference result, not a parity claim for the failed scenarios.
 
@@ -609,6 +609,6 @@ Other measured gaps that are not seed gaps:
   project's access timestamp while serving the directory, the candidate returns the imported
   fixture value. The manifests do not normalize that field in the directory scenarios.
 
-No remote deployment was attempted. The evidence directory `/tmp/opencode/ab-final` contains `report.json`,
+No remote deployment was attempted. The evidence directory `/tmp/opencode/ab-final2` contains `report.json`,
 `report.md`, the plan, seed logs and one JSONL record per manifest; it stays outside the
 repository.
