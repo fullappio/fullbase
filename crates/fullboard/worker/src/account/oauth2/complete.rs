@@ -307,7 +307,8 @@ async fn finish_login(
     const SUCCESS: &str = "/auth/oauth2/success";
     let mut url = Url::parse(&state.success)?;
     let console = Url::parse(&targets.console(SUCCESS)?)?;
-    let mut params: std::collections::BTreeMap<String, String> = url.query_pairs().into_owned().collect();
+    let mut params = Query::parse(&url);
+    let mut native = false;
     if state.token {
         let token: serde_json::Map<String, Value> = issued.json().await?;
         for field in ["secret", "userId"] {
@@ -315,7 +316,7 @@ async fn finish_login(
             if value.is_empty() {
                 return Err(worker::Error::RustError("OAuth2 login token response is incomplete".to_owned()));
             }
-            params.insert(field.to_owned(), value.to_owned());
+            params.set(field, value.to_owned());
         }
     } else if url.host_str() == console.host_str() && url.path() == SUCCESS {
         let key = session::cookie_name(&project);
@@ -323,19 +324,16 @@ async fn finish_login(
         let credential = fallback[&key].as_str().ok_or_else(|| {
             worker::Error::RustError("OAuth2 session did not provide a browser credential".to_owned())
         })?;
-        params.insert("project".to_owned(), project.clone());
-        params.insert("key".to_owned(), key);
-        params.insert("secret".to_owned(), credential.to_owned());
+        params.set("project", project.clone());
+        params.set("key", key);
+        params.set("secret", credential.to_owned());
         url = Url::parse(&format!("appwrite-callback-{project}://"))?;
+        native = true;
     }
     if !state.state.is_empty() {
-        params.insert("state".to_owned(), state.state.clone());
+        params.set("state", state.state.clone());
     }
-    url.set_query(None);
-    if !params.is_empty() {
-        url.query_pairs_mut().extend_pairs(params);
-    }
-    let mut response = redirect(url.as_str())?;
+    let mut response = redirect(&params.unparse(url, native))?;
     for cookie in issued.headers().get_all("Set-Cookie")? {
         response.headers_mut().append("Set-Cookie", &cookie)?;
     }
@@ -428,16 +426,51 @@ fn failure(
     let mut url = Url::parse(&state.failure)?;
     let console = Url::parse(&targets.console(FAILURE)?)?;
     let native = url.host_str() == console.host_str() && url.path() == FAILURE;
-    let mut params: std::collections::BTreeMap<String, String> = url.query_pairs().into_owned().collect();
+    let mut params = Query::parse(&url);
     if !state.state.is_empty() {
-        params.insert("state".to_owned(), state.state.clone());
+        params.set("state", state.state.clone());
     }
-    params.insert("error".to_owned(), json!({"message":message,"type":kind,"code":code}).to_string());
+    params.set("error", json!({"message":message,"type":kind,"code":code}).to_string());
     if native {
-        params.insert("project".to_owned(), project.to_owned());
+        params.set("project", project.to_owned());
         url = Url::parse(&format!("appwrite-callback-{project}://"))?;
     }
-    url.set_query(None);
-    url.query_pairs_mut().extend_pairs(params);
-    redirect(url.as_str())
+    redirect(&params.unparse(url, native))
+}
+
+/// The redirect query as the reference `URL::parseQuery` holds it: a repeated
+/// key keeps its first position and its last value, and a later assignment
+/// replaces a key in place or appends it.
+struct Query(Vec<(String, String)>);
+
+impl Query {
+    fn parse(url: &Url) -> Self {
+        let mut query = Self(Vec::new());
+        for (key, value) in url.query_pairs() {
+            query.set(&key, value.into_owned());
+        }
+        query
+    }
+
+    fn set(&mut self, key: &str, value: String) {
+        match self.0.iter_mut().find(|(name, _)| name == key) {
+            Some(entry) => entry.1 = value,
+            None => self.0.push((key.to_owned(), value)),
+        }
+    }
+
+    /// `URL::unparse` writes the fragment of every URL that went through
+    /// `URL::parse`, which defaults it to `''`, so the redirect ends in `#`
+    /// when the application URL had none. The native callback is built from a
+    /// scheme alone and carries no fragment.
+    fn unparse(self, mut url: Url, native: bool) -> String {
+        url.set_query(None);
+        if !self.0.is_empty() {
+            url.query_pairs_mut().extend_pairs(self.0);
+        }
+        if !native && url.fragment().is_none() {
+            url.set_fragment(Some(""));
+        }
+        url.into()
+    }
 }
