@@ -673,7 +673,7 @@ try {
       cookie: "owner-a",
       mode: "admin",
       project: "proj-a",
-      json: { keyId: "legacy-created", name: "Legacy created", scopes: ["project.read"], expire: "" },
+      json: { keyId: "legacy-created", name: "Legacy created", scopes: ["project.read"], expire: null },
     }),
     201,
     "create a key for the legacy expansion",
@@ -695,8 +695,12 @@ try {
   }
   assert.equal(project.authEmailPassword, true);
   assert.equal(project.authAnonymous, false);
-  assert.equal(project.authPasskey, true);
-  assert.equal(project.authLDAP, true);
+  // The reference hides passkey (V29, < 2.4.0) and LDAP (V30, < 2.8.0) before V26
+  // expands the flags, and V26::expandAuthMethods skips a method a newer filter
+  // removed (src/Appwrite/Utopia/Response/Filters/V26.php:178-181), so a 1.9.4
+  // project carries neither flag.
+  assert.equal(Object.hasOwn(project, "authPasskey"), false, "1.9.4 hides passkey (V29)");
+  assert.equal(Object.hasOwn(project, "authLDAP"), false, "1.9.4 hides LDAP (V30)");
   assert.equal(project.authLimit, 7);
   assert.equal(project.authDuration, 3600);
   assert.equal(project.authSessionsLimit, 3);
@@ -832,11 +836,11 @@ try {
     "owner of another organization cannot update proj-b",
   );
   labels = expect(
-    await request("PUT", "/project/labels", { cookie: "owner-b", mode: "admin", project: "proj-b", json: { labels: ["owner-b"] } }),
+    await request("PUT", "/project/labels", { cookie: "owner-b", mode: "admin", project: "proj-b", json: { labels: ["ownerb"] } }),
     200,
     "owner-b updates its own project",
   );
-  assert.deepEqual(labels.labels, ["owner-b"]);
+  assert.deepEqual(labels.labels, ["ownerb"]);
   project = expect(await request("GET", "/project", { key: metadataKey, project: "proj-a" }), 200, "proj-a is untouched");
   assert.deepEqual(project.labels, ["beta"]);
   const legacyB = expect(
