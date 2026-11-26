@@ -19,7 +19,7 @@
  *
  * Supported importers are `projects-sql`, `teams-sql`, `users-sql`,
  * `databases-sql`, `collections-sql`, `records-sql`, `storage-sql`, `compute-sql`,
- * `rules-sql` and `transactions-sql`. A plan
+ * `rules-sql`, `transactions-sql` and `devices-sql`. A plan
  * that names any other importer is rejected before a document is written, so
  * the adapter cannot silently load a subset of the shared plan.
  *
@@ -115,6 +115,7 @@ function decode_record(string $line, int $number, string $fixture): array
         ?? $record['resource']['$id']
         ?? $record['rule']['$id']
         ?? $record['transaction']['$id']
+        ?? $record['device']['$id']
         ?? null;
     if (($record['kind'] ?? null) === 'part') {
         throw new SeedFailure("{$fixture} record {$number}: multipart part records are not representable; the reference local device stores the joined file");
@@ -3215,6 +3216,73 @@ function seed_transaction(
     echo "transaction {$context}: loaded with " . \count($logs) . " log(s)\n";
 }
 
+/**
+ * Load one `devices-sql` record: the account-switching device document of
+ * app/config/collections/common.php (`devices`). Sessions name their device by
+ * `deviceId` in the user fixtures; the reference joins them on
+ * `deviceInternalId` (the `subQueryDeviceSessions` filter), so this links them
+ * after the device exists. The active session is kept only when exactly one
+ * session of this device has that ID, like the `devices-sql` importer.
+ *
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ */
+function seed_device(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $record,
+): void {
+    $projectId = $record['projectId'] ?? null;
+    if (!\is_string($projectId) || $projectId === '') {
+        throw new SeedFailure('device record has no projectId');
+    }
+    $device = $record['device'] ?? null;
+    if (!\is_array($device) || !\is_string($device['$id'] ?? null) || $device['$id'] === '') {
+        throw new SeedFailure("{$projectId}: device record has no device \$id");
+    }
+    if (!\is_string($device['secret'] ?? null) || $device['secret'] === '') {
+        throw new SeedFailure("{$projectId}/{$device['$id']}: device record has no secret digest");
+    }
+
+    [$db, $group] = load_project_database($dbForPlatform, $databaseFactory, $authorization, $databases, $projectId);
+    $id = $device['$id'];
+    $active = \is_string($device['activeSessionId'] ?? null) ? $device['activeSessionId'] : '';
+
+    $document = document_fields($db, $group, 'devices', $device, [
+        'activeSessionId' => '',
+        'activeSessionInternalId' => '',
+    ]);
+    $document->removeAttribute('sessions');
+    $existing = $authorization->skip(fn () => $db->getDocument('devices', $id));
+    $created = $existing->isEmpty()
+        ? $authorization->skip(fn () => $db->createDocument('devices', $document))
+        : $authorization->skip(fn () => $db->updateDocument('devices', $id, $document));
+    $sequence = (string) $created->getSequence();
+
+    $held = $authorization->skip(fn () => $db->find('sessions', [
+        Query::equal('deviceId', [$id]),
+        Query::limit(APP_LIMIT_SUBQUERY),
+    ]));
+    $matches = [];
+    foreach ($held as $session) {
+        $authorization->skip(fn () => $db->updateDocument('sessions', $session->getId(), new Document([
+            'deviceInternalId' => $sequence,
+        ])));
+        if ($active !== '' && $session->getId() === $active) {
+            $matches[] = $session;
+        }
+    }
+    if (\count($matches) === 1) {
+        $authorization->skip(fn () => $db->updateDocument('devices', $id, new Document([
+            'activeSessionId' => $matches[0]->getId(),
+            'activeSessionInternalId' => (string) $matches[0]->getSequence(),
+        ])));
+    }
+    $db->purgeCachedDocument('devices', $id);
+}
+
 $failure = null;
 
 run(function () use (&$failure): void {
@@ -3239,6 +3307,7 @@ run(function () use (&$failure): void {
             'compute-sql' => [],
             'rules-sql' => [],
             'transactions-sql' => [],
+            'devices-sql' => [],
         ];
         $lines = \file($planPath, FILE_IGNORE_NEW_LINES);
         if ($lines === false) {
@@ -3412,6 +3481,14 @@ run(function () use (&$failure): void {
         }
         foreach ($entries['users-sql'] as ['record' => $record]) {
             seed_user($dbForPlatform, $databaseFactory, $authorization, $databases, $teams, $record);
+        }
+        // Devices follow users: their sessions must exist to be linked.
+        foreach ($entries['devices-sql'] as ['record' => $record, 'fixture' => $fixture]) {
+            try {
+                seed_device($dbForPlatform, $databaseFactory, $authorization, $databases, $record);
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            }
         }
 
         // Storage in dependency order whatever the fixture order: every bucket,
