@@ -22,7 +22,7 @@ pub struct Route<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Kind {
+pub(crate) enum Kind {
     Attribute,
     Index,
 }
@@ -41,6 +41,14 @@ impl Kind {
             (Self::Attribute, true) => ("column_not_found", "Column"),
             (Self::Index, false) => ("index_not_found", "Index"),
             (Self::Index, true) => ("column_index_not_found", "Index"),
+        }
+    }
+
+    /// Reference `AttributeRelationship`/`ColumnRelationship` declare no `default`
+    /// rule, so `Response::output()` leaves it out of a relationship entry.
+    pub(crate) fn to_model(self, entry: &mut Map<String, Value>) {
+        if matches!(self, Self::Attribute) && entry.get("type").and_then(Value::as_str) == Some("relationship") {
+            entry.remove("default");
         }
     }
 
@@ -163,6 +171,7 @@ impl<'a> Route<'a> {
                 return http::error(404, code, &format!("{name} with the requested key '{key}' could not be found."));
             };
             let mut entry: Map<String, Value> = serde_json::from_str(&value)?;
+            kind.to_model(&mut entry);
             if self.tables() {
                 kind.to_table_model(&mut entry);
             }
@@ -183,6 +192,7 @@ impl<'a> Route<'a> {
         let Some(parent) = parent else { return database_missing(&database) };
         let Some(value) = parent.response else { return self.collection_missing(&collection) };
         let mut base: Map<String, Value> = serde_json::from_str(&value)?;
+        to_model(&mut base);
         if self.tables() {
             to_table_model(&mut base);
         }
@@ -214,8 +224,9 @@ impl<'a> Route<'a> {
         };
         match catalog_page::read(request, db, catalog, &source, &args, entity).await? {
             Page::Rows { total, mut documents } => {
-                if self.tables() {
-                    for item in &mut documents {
+                for item in &mut documents {
+                    to_model(item);
+                    if self.tables() {
                         to_table_model(item);
                     }
                 }
@@ -257,8 +268,9 @@ impl<'a> Route<'a> {
         let fixed = [project, proof, scopes, database, collection, kind.stored_name()];
         match catalog_page::read(request, db, catalog, &source, &fixed, entity).await? {
             Page::Rows { total, mut documents } => {
-                if self.tables() {
-                    for item in &mut documents {
+                for item in &mut documents {
+                    kind.to_model(item);
+                    if self.tables() {
                         kind.to_table_model(item);
                     }
                 }
@@ -337,6 +349,14 @@ pub(crate) const COLLECTION_RESPONSE: &str = "json_set(c.response,
           AND collection_id = c.id AND kind = 'attribute'
     ) AS w), 0)
 )";
+
+fn to_model(collection: &mut Map<String, Value>) {
+    if let Some(items) = collection.get_mut("attributes").and_then(Value::as_array_mut) {
+        for entry in items.iter_mut().filter_map(Value::as_object_mut) {
+            Kind::Attribute.to_model(entry);
+        }
+    }
+}
 
 fn to_table_model(collection: &mut Map<String, Value>) {
     rename(collection, "documentSecurity", "rowSecurity");

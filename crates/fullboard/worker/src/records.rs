@@ -273,7 +273,29 @@ impl<'a> Route<'a> {
                     None => missing_record(id),
                 };
             }
-            return target.respond(request, env, id.as_deref()).await;
+            let population = if matches!(request.method(), Method::Post | Method::Patch) && !bulk {
+                write_population(request, &db, &fixed[..3]).await?
+            } else {
+                None
+            };
+            let response = target.respond(request, env, id.as_deref()).await?;
+            let Some(population) = population else { return Ok(response) };
+            let read: Vec<_> = roles.iter().map(|role| permission("read", role)).collect();
+            let read = serde_json::to_string(&read)?;
+            let expansion = RelationExpansion {
+                db: &db,
+                env,
+                project: &project,
+                database: &database,
+                collection: &collection,
+                permissions: &read,
+                privilege: fixed[4],
+                family: self.family,
+                tables: self.tables(),
+                staged: false,
+                columns: &population.columns,
+            };
+            return expansion.populate_response(response, population.created.as_ref()).await;
         }
         if id.is_none() && !privileged && parent.record_security != Some(1) && parent.collection_granted == 0 {
             return Denial::Unauthorized.response();
@@ -386,6 +408,14 @@ impl<'a> Route<'a> {
             }
         }
         let relations = plan.relations.clone();
+        // Without a select every attribute is read; a select keeps only what it names.
+        let projected = !(plan.selections.iter().any(|name| name == "*")
+            || (plan.selections.is_empty() && plan.relations.is_empty()));
+        let inbound = if staged || projected {
+            Vec::new()
+        } else {
+            inbound_one_way(&db, &project, &database, &collection).await?
+        };
         // An expanded page depends on rows outside the cached collection, so it is
         // never served from the list cache in this slice. A collection with an
         // encrypted attribute is never cached, so neither plaintext nor envelopes
@@ -479,8 +509,9 @@ impl<'a> Route<'a> {
                     };
                     record_model(&mut record, &columns, self.tables(), staged);
                     populate_relations(&db, &project, &database, &collection, &columns, &mut record, staged).await?;
+                    unpopulated_relations(&mut record, &columns, staged, projected, &inbound);
                     expansion.expand(std::slice::from_mut(&mut record), &relations).await?;
-                    default_relations(&mut record, &columns);
+                    default_relations(&mut record, &columns, staged);
                     decrypt_record(env, &mut record, &encrypted)?;
                     let mut response = http::json_response(&record)?;
                     response.headers_mut().set("X-Debug-Operations", "1")?;
@@ -515,7 +546,8 @@ impl<'a> Route<'a> {
                                 record_model(record, &columns, self.tables(), staged);
                                 populate_relations(&db, &project, &database, &collection, &columns, record, staged)
                                     .await?;
-                                default_relations(record, &columns);
+                                unpopulated_relations(record, &columns, staged, projected, &inbound);
+                                default_relations(record, &columns, staged);
                             }
                             if !documents.is_empty() {
                                 cache::store_documents(&context, &keys.documents, &documents, ttl).await;
@@ -552,10 +584,11 @@ impl<'a> Route<'a> {
                 for record in &mut documents {
                     record_model(record, &columns, self.tables(), staged);
                     populate_relations(&db, &project, &database, &collection, &columns, record, staged).await?;
+                    unpopulated_relations(record, &columns, staged, projected, &inbound);
                 }
                 expansion.expand(&mut documents, &relations).await?;
                 for record in &mut documents {
-                    default_relations(record, &columns);
+                    default_relations(record, &columns, staged);
                     decrypt_record(env, record, &encrypted)?;
                 }
                 http::json_response(&json!({ "total": total, group: documents }))
@@ -694,7 +727,10 @@ async fn shaped_read(
             plan.project(&mut record);
             record_model(&mut record, columns, tables, staged);
             populate_relations(db, project, database, collection, columns, &mut record, staged).await?;
-            default_relations(&mut record, columns);
+            let projected = !(plan.selections.iter().any(|name| name == "*")
+                || (plan.selections.is_empty() && plan.relations.is_empty()));
+            unpopulated_relations(&mut record, columns, staged, projected, &[]);
+            default_relations(&mut record, columns, staged);
             decrypt_record(env, &mut record, encrypted)?;
             if let Some(distance) = distance {
                 record.insert("$distance".to_owned(), distance);
@@ -783,6 +819,34 @@ async fn columns_and_encrypted(db: &D1Database, args: &[&str]) -> Result<(Vec<Re
         columns.push(serde_json::from_str(&row.definition)?);
     }
     Ok((columns, encrypted))
+}
+
+#[derive(Deserialize)]
+struct InboundKey {
+    key: String,
+}
+
+/// The keys a one-way `oneToMany` relationship of another collection keeps on
+/// this one. The reference adds that column to the related table and lists the
+/// child side in its own metadata even when the relationship is one-way, so a
+/// plain read returns it (the parent id, or `null`) while a populated read drops it.
+async fn inbound_one_way(db: &D1Database, project: &str, database: &str, collection: &str) -> Result<Vec<String>> {
+    let rows = db
+        .prepare(
+            "SELECT json_extract(definition, '$.twoWayKey') AS key FROM platform_collection_schema
+             WHERE project_id = ?1 AND database_id = ?2 AND kind = 'attribute'
+               AND json_extract(definition, '$.type') = 'relationship'
+               AND json_extract(definition, '$.relationType') = 'oneToMany'
+               AND json_extract(definition, '$.relatedCollection') = ?3
+               AND NOT coalesce(json_extract(definition, '$.twoWay'), 0)
+               AND coalesce(json_extract(definition, '$.status'), 'available') = 'available'
+               AND json_type(definition, '$.twoWayKey') = 'text'",
+        )
+        .bind_refs([project, database, collection].map(D1Type::Text).iter())?
+        .all()
+        .await?
+        .results::<InboundKey>()?;
+    Ok(rows.into_iter().map(|row| row.key).collect())
 }
 
 /// The declared indexes of a record collection. Only a read needs them, to
@@ -880,6 +944,11 @@ async fn populate_relations(
     record: &mut Map<String, Value>,
     staged: bool,
 ) -> Result<()> {
+    // A committed read skips relationships like the reference's `skipRelationships()`
+    // read: a `manyToMany` key has no column, so it is not part of the row.
+    if !staged {
+        return Ok(());
+    }
     let Some(id) = record.get("$id").and_then(Value::as_str).map(str::to_owned) else { return Ok(()) };
     for column in columns
         .iter()
@@ -977,7 +1046,7 @@ impl RelationExpansion<'_> {
             }
             if !owners.is_empty() {
                 let mut resolved: HashMap<String, Vec<String>> = HashMap::new();
-                for row in self.virtual_rows(column, &owners).await? {
+                for row in self.virtual_rows(self.collection, column, &owners).await? {
                     resolved.entry(row.owner).or_default().push(row.id);
                 }
                 for (document, candidate) in documents.iter().zip(candidates.iter_mut()) {
@@ -998,9 +1067,27 @@ impl RelationExpansion<'_> {
             if !related.is_empty() {
                 let (related_columns, related_encrypted) =
                     columns_and_encrypted(self.db, &[self.project, self.database, related_collection]).await?;
+                let inbound = if self.staged {
+                    Vec::new()
+                } else {
+                    inbound_one_way(self.db, self.project, self.database, related_collection).await?
+                };
                 for document in related.values_mut() {
+                    for key in &inbound {
+                        document.entry(key.clone()).or_insert(Value::Null);
+                    }
                     record_model(document, &related_columns, self.tables, false);
                     decrypt_record(self.env, document, &related_encrypted)?;
+                    if !self.staged {
+                        // A nested `select('*')` reads the related row whole and populates
+                        // none of its own relationships; the inverse key is dropped.
+                        related_row(document, &related_columns);
+                        if column.two_way()
+                            && let Some(key) = column.two_way_key.as_deref()
+                        {
+                            document.remove(key);
+                        }
+                    }
                 }
             }
             for ((document, candidate), inline) in documents.iter_mut().zip(candidates).zip(inline) {
@@ -1018,11 +1105,17 @@ impl RelationExpansion<'_> {
                             .collect(),
                     )
                 } else {
-                    ids.first()
-                        .and_then(|id| {
-                            related.get(id).cloned().map(Value::Object).or_else(|| inline_value(inline.as_ref(), id))
-                        })
-                        .unwrap_or(Value::Null)
+                    match ids.first() {
+                        None => Value::Null,
+                        Some(id) => related
+                            .get(id)
+                            .cloned()
+                            .map(Value::Object)
+                            .or_else(|| inline_value(inline.as_ref(), id))
+                            // The reference sets an empty `Document` for a related id the
+                            // caller cannot read; it serializes as `[]`.
+                            .unwrap_or_else(|| if self.staged { Value::Null } else { Value::Array(Vec::new()) }),
+                    }
                 };
                 document.insert(key.clone(), value);
             }
@@ -1030,9 +1123,136 @@ impl RelationExpansion<'_> {
         Ok(())
     }
 
+    /// Populates every relationship of `documents` the way the reference's
+    /// `Relationships::populateDocuments()` does after a create or an update.
+    ///
+    /// A key the row stores becomes its related document (`[]` when the caller cannot
+    /// read it, unchanged when absent or `null`); a key the row does not store becomes
+    /// the list of related documents, `[]` when there is none. Related documents are
+    /// populated in turn without the inverse key, and at the third level every
+    /// relationship key is dropped (`Database::RELATION_MAX_DEPTH`). Related rows are
+    /// read through `records()`, so the caller's read permissions apply.
+    fn populate<'b>(
+        &'b self,
+        documents: &'b mut [Map<String, Value>],
+        collection: &'b str,
+        columns: &'b [RecordColumn],
+        depth: usize,
+        skip: Option<&'b str>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + 'b>> {
+        Box::pin(async move {
+            if documents.is_empty() {
+                return Ok(());
+            }
+            // `populateOneToManyRelationshipsBatch()` removes the child side of a
+            // one-way `oneToMany` from every populated document.
+            for key in inbound_one_way(self.db, self.project, self.database, collection).await? {
+                for document in documents.iter_mut() {
+                    document.remove(&key);
+                }
+            }
+            for column in columns.iter().filter(|column| column.kind == "relationship" && column.available()) {
+                let key = column.key.as_str();
+                if skip == Some(key) {
+                    continue;
+                }
+                if depth + 1 >= RELATION_MAX_DEPTH {
+                    for document in documents.iter_mut() {
+                        document.remove(key);
+                    }
+                    continue;
+                }
+                let Some(related_collection) = column.related_collection.as_deref() else { continue };
+                // Per document: the related ids to place, or `None` to leave the key as it is.
+                let mut wanted: Vec<Option<Vec<String>>> = Vec::with_capacity(documents.len());
+                if column.stores_relation_key() {
+                    for document in documents.iter() {
+                        wanted.push(match document.get(key) {
+                            None | Some(Value::Null) => None,
+                            value => Some(value_ids(value)),
+                        });
+                    }
+                } else {
+                    let owners: Vec<String> = documents
+                        .iter()
+                        .filter_map(|document| document.get("$id").and_then(Value::as_str).map(str::to_owned))
+                        .collect();
+                    let mut resolved: HashMap<String, Vec<String>> = HashMap::new();
+                    if !owners.is_empty() {
+                        for row in self.virtual_rows(collection, column, &owners).await? {
+                            resolved.entry(row.owner).or_default().push(row.id);
+                        }
+                    }
+                    for document in documents.iter() {
+                        let id = document.get("$id").and_then(Value::as_str).unwrap_or_default();
+                        wanted.push(Some(resolved.remove(id).unwrap_or_default()));
+                    }
+                }
+                let mut ids: Vec<String> = Vec::new();
+                for id in wanted.iter().flatten().flatten() {
+                    if !ids.contains(id) {
+                        ids.push(id.clone());
+                    }
+                }
+                let readable = self.readable(related_collection, &ids).await?;
+                // One copy per place the related document appears, populated together.
+                let mut related: Vec<Map<String, Value>> = Vec::new();
+                let mut placed: Vec<Option<Vec<Option<usize>>>> = Vec::with_capacity(documents.len());
+                for ids in &wanted {
+                    placed.push(ids.as_ref().map(|ids| {
+                        ids.iter()
+                            .map(|id| {
+                                readable.get(id).map(|document| {
+                                    related.push(document.clone());
+                                    related.len() - 1
+                                })
+                            })
+                            .collect()
+                    }));
+                }
+                if !related.is_empty() {
+                    let (related_columns, related_encrypted) =
+                        columns_and_encrypted(self.db, &[self.project, self.database, related_collection]).await?;
+                    for document in related.iter_mut() {
+                        record_model(document, &related_columns, self.tables, false);
+                        decrypt_record(self.env, document, &related_encrypted)?;
+                        related_row(document, &related_columns);
+                    }
+                    let inverse = column.two_way().then_some(column.two_way_key.as_deref()).flatten();
+                    self.populate(&mut related, related_collection, &related_columns, depth + 1, inverse).await?;
+                    if let Some(inverse) = inverse {
+                        for document in related.iter_mut() {
+                            document.remove(inverse);
+                        }
+                    }
+                }
+                let list = column.relation_list();
+                for (document, placed) in documents.iter_mut().zip(placed) {
+                    let Some(placed) = placed else { continue };
+                    let mut values = placed.into_iter().map(|index| {
+                        index.map_or_else(|| Value::Array(Vec::new()), |index| Value::Object(related[index].clone()))
+                    });
+                    let value = if list {
+                        // An unreadable related document is left out of a list.
+                        Value::Array(values.filter(Value::is_object).collect())
+                    } else {
+                        values.next().unwrap_or(Value::Null)
+                    };
+                    document.insert(key.to_owned(), value);
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// The related ids of a virtual relation for each owner, ordered like the
     /// unexpanded ids `populate_relations` returns.
-    async fn virtual_rows(&self, column: &RecordColumn, owners: &[String]) -> Result<Vec<RelatedRow>> {
+    async fn virtual_rows(
+        &self,
+        collection: &str,
+        column: &RecordColumn,
+        owners: &[String],
+    ) -> Result<Vec<RelatedRow>> {
         let Some(related) = column.related_collection.as_deref() else { return Ok(Vec::new()) };
         let owners = serde_json::to_string(owners)?;
         let path;
@@ -1042,18 +1262,18 @@ impl RelationExpansion<'_> {
                     "SELECT parent_id AS owner, child_id AS id FROM platform_record_relations
                      WHERE project_id=?1 AND database_id=?2 AND parent_collection_id=?3
                        AND parent_key=?4 AND parent_id IN (SELECT CAST(value AS TEXT) FROM json_each(?5))
-                     ORDER BY parent_id, child_id"
+                     ORDER BY parent_id, rowid"
                         .to_owned(),
-                    vec![self.project, self.database, self.collection, &column.key, &owners],
+                    vec![self.project, self.database, collection, &column.key, &owners],
                 )
             } else {
                 (
                     "SELECT child_id AS owner, parent_id AS id FROM platform_record_relations
                      WHERE project_id=?1 AND database_id=?2 AND child_collection_id=?3
                        AND child_key=?4 AND child_id IN (SELECT CAST(value AS TEXT) FROM json_each(?5))
-                     ORDER BY child_id, parent_id"
+                     ORDER BY child_id, rowid"
                         .to_owned(),
-                    vec![self.project, self.database, self.collection, &column.key, &owners],
+                    vec![self.project, self.database, collection, &column.key, &owners],
                 )
             }
         } else {
@@ -1101,6 +1321,95 @@ impl RelationExpansion<'_> {
     }
 }
 
+/// What a single immediate create or update needs to populate its response.
+struct WritePopulation {
+    columns: Vec<RecordColumn>,
+    /// The keys a create supplied; `None` for an update.
+    created: Option<BTreeSet<String>>,
+}
+
+/// Reads the schema and a copy of the body before the write consumes it. A staged
+/// write answers with its pending view and a bulk write with a list; neither is
+/// populated here.
+async fn write_population(request: &Request, db: &D1Database, scope: &[&str]) -> Result<Option<WritePopulation>> {
+    if request.url()?.query_pairs().any(|(key, _)| key == "transactionId") {
+        return Ok(None);
+    }
+    let columns = columns(db, scope).await?;
+    if !columns.iter().any(|column| column.kind == "relationship" && column.available()) {
+        return Ok(None);
+    }
+    let Ok(body) = request.clone()?.json::<Map<String, Value>>().await else { return Ok(None) };
+    if body.get("transactionId").is_some_and(|value| !value.is_null()) {
+        return Ok(None);
+    }
+    let created = if request.method() == Method::Post {
+        if ["rows", "documents"]
+            .iter()
+            .any(|group| body.get(*group).and_then(Value::as_array).is_some_and(|items| !items.is_empty()))
+        {
+            return Ok(None);
+        }
+        let Some(data) = body.get("data").and_then(Value::as_object) else { return Ok(None) };
+        Some(data.keys().cloned().collect())
+    } else {
+        None
+    };
+    Ok(Some(WritePopulation { columns, created }))
+}
+
+impl RelationExpansion<'_> {
+    /// The reference returns a created or updated record with its relationships
+    /// populated (`Database::createDocuments()`/`updateDocument()` run
+    /// `populateDocuments()` before the response). A create returns only the stored
+    /// keys it was given; an update returns every column of the row.
+    async fn populate_response(&self, response: Response, created: Option<&BTreeSet<String>>) -> Result<Response> {
+        let status = response.status_code();
+        if !matches!(status, 200 | 201) {
+            return Ok(response);
+        }
+        let headers = response.headers().clone();
+        let mut response = response;
+        let bytes = response.bytes().await?;
+        let mut document = match serde_json::from_slice::<Map<String, Value>>(&bytes) {
+            Ok(document) if document.get("$id").is_some_and(Value::is_string) => document,
+            _ => return Ok(Response::from_bytes(bytes)?.with_status(status).with_headers(headers)),
+        };
+        for column in self.columns.iter().filter(|column| column.kind == "relationship" && column.available()) {
+            if !column.stores_relation_key() {
+                continue;
+            }
+            match created {
+                Some(supplied) if !supplied.contains(&column.key) => {
+                    document.remove(&column.key);
+                }
+                Some(_) => {}
+                None => {
+                    document.entry(column.key.clone()).or_insert(Value::Null);
+                }
+            }
+        }
+        self.populate(std::slice::from_mut(&mut document), self.collection, self.columns, 0, None).await?;
+        let body = serde_json::to_vec(&document)?;
+        Ok(Response::from_bytes(body)?.with_status(status).with_headers(headers))
+    }
+}
+
+/// `Database::RELATION_MAX_DEPTH`: relationships are populated two levels deep.
+const RELATION_MAX_DEPTH: usize = 3;
+
+/// A related row as the reference reads it: every column it stores, `null` when
+/// unset, and none of the relationship keys it does not store.
+fn related_row(document: &mut Map<String, Value>, columns: &[RecordColumn]) {
+    for column in columns.iter().filter(|column| column.kind == "relationship" && column.available()) {
+        if column.stores_relation_key() {
+            document.entry(column.key.clone()).or_insert(Value::Null);
+        } else {
+            document.remove(&column.key);
+        }
+    }
+}
+
 fn value_ids(value: Option<&Value>) -> Vec<String> {
     match value {
         Some(Value::Array(items)) => items.iter().filter_map(relation_string).collect(),
@@ -1127,7 +1436,38 @@ fn inline_value(inline: Option<&Value>, id: &str) -> Option<Value> {
     }
 }
 
-fn default_relations(record: &mut Map<String, Value>, columns: &[RecordColumn]) {
+/// The relationship keys of a committed read that no select expanded, as the
+/// reference's `skipRelationships()` read returns them: a key the row stores is its
+/// column (the related id, or `null` when the read is not projected), and a key the
+/// row does not store (`oneToMany` parent, `manyToOne` child, `manyToMany`) is not
+/// part of the row at all.
+fn unpopulated_relations(
+    record: &mut Map<String, Value>,
+    columns: &[RecordColumn],
+    staged: bool,
+    projected: bool,
+    inbound: &[String],
+) {
+    if staged {
+        return;
+    }
+    for key in inbound {
+        record.entry(key.clone()).or_insert(Value::Null);
+    }
+    for column in columns.iter().filter(|column| column.kind == "relationship" && column.available()) {
+        if !column.stores_relation_key() {
+            record.remove(&column.key);
+        } else if !projected && !record.contains_key(&column.key) {
+            record.insert(column.key.clone(), Value::Null);
+        }
+    }
+}
+
+/// A pending transaction view keeps every relationship key, `[]` or `null` when unset.
+fn default_relations(record: &mut Map<String, Value>, columns: &[RecordColumn], staged: bool) {
+    if !staged {
+        return;
+    }
     for column in columns.iter().filter(|column| column.kind == "relationship" && column.available()) {
         if record.contains_key(&column.key) {
             continue;

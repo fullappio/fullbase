@@ -123,7 +123,7 @@ pub(crate) fn relationship(
 ) -> Definition {
     let definition = map(json!({
         "key": key, "type": "relationship", "description": description,
-        "status": "available", "error": "", "required": false, "array": false, "default": null,
+        "status": "available", "error": "", "required": false, "array": false,
         "relatedCollection": related, "relationType": relation_type,
         "twoWay": two_way, "twoWayKey": two_way_key, "onDelete": on_delete, "side": side,
         "$createdAt": now, "$updatedAt": now

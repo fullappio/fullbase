@@ -656,6 +656,7 @@ impl Mutation<'_> {
         let Value::Object(mut fields) = payload else {
             return payload;
         };
+        crate::collections::Kind::Attribute.to_model(&mut fields);
         if self.route.tables
             && let Some(related) = fields.remove("relatedCollection")
         {
@@ -729,11 +730,11 @@ impl Mutation<'_> {
 
     /// Rename a relationship attribute and/or change its delete action.
     ///
-    /// The reference accepts `newKey`, `onDelete` and `description` here. Its
-    /// migration destination notes that utopia's partner update throws on a
-    /// one-way relationship, so a delete-action change on one-way is rejected
-    /// with `relationship_value_invalid` instead of being stored on one side
-    /// only. A two-way change updates both rows.
+    /// The reference accepts `newKey`, `onDelete` and `description` here.
+    /// utopia-php/database 10.1.4 `updateRelationship()` keeps the child side of a
+    /// one-way relationship in its own metadata, so a one-way delete-action change
+    /// is stored like any other (the one-way relationship has a single row here).
+    /// A two-way change updates both rows.
     async fn update_relationship(&self, current: &Map<String, Value>, body: Map<String, Value>) -> Result<Response> {
         let [project, database, collection, kind, key, ..] = self.args;
         let next = match body.get("newKey") {
@@ -757,13 +758,6 @@ impl Mutation<'_> {
         };
         if current.get("status").and_then(Value::as_str).is_some_and(|value| value != "available") {
             return self.route.error(400, "not_available", "The requested attribute or column is not yet available.");
-        }
-        if !two_way && on_delete != current_on_delete {
-            return http::error(
-                400,
-                "relationship_value_invalid",
-                "The delete constraint of a one-way relationship cannot be changed.",
-            );
         }
         if next != key {
             let conflict = self

@@ -357,6 +357,11 @@ impl RecordColumn {
         self.status.as_deref().is_none_or(|status| status == "available")
     }
 
+    /// Whether the relationship is readable from both collections.
+    pub fn two_way(&self) -> bool {
+        self.two_way
+    }
+
     /// Whether the relation value is stored on this record as a related id.
     pub fn stores_relation_key(&self) -> bool {
         let side = self.side.as_deref().unwrap_or("parent");
