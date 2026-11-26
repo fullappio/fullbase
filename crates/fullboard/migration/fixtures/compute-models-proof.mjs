@@ -1098,13 +1098,29 @@ async function main() {
   assert.equal(secretVariable.$id, "secret-variable");
   assert.equal(secretVariable.key, "SECRET");
   assert.equal(secretVariable.secret, true);
-  assert.equal(secretVariable.value, null);
+  // Reference `Variable::filter()` nulls a secret value and `Response::output()`
+  // (src/Appwrite/Utopia/Response.php) then writes the `value` rule default `''`.
+  assert.equal(secretVariable.value, "");
   assert.equal(secretVariable.resourceType, "function");
   assert.equal(secretVariable.resourceId, "function-model");
   assert.equal("$permissions" in secretVariable, false);
   expectIso(secretVariable.$createdAt, "variable $createdAt");
   const readSecret = await ok(project, "GET", "/functions/function-model/variables/secret-variable");
-  assert.equal(readSecret.value, null);
+  assert.equal(readSecret.value, "");
+  const sealedBefore = await db
+    .prepare("SELECT sealed FROM platform_compute_variables WHERE project_id=? AND id='secret-variable'")
+    .bind(project)
+    .first();
+  assert.ok(sealedBefore?.sealed, "the secret value is sealed");
+  const redescribed = await ok(project, "PUT", "/functions/function-model/variables/secret-variable", {
+    json: { description: "Secret proof variable, renamed" },
+  });
+  assert.equal(redescribed.value, "");
+  const sealedAfter = await db
+    .prepare("SELECT sealed FROM platform_compute_variables WHERE project_id=? AND id='secret-variable'")
+    .bind(project)
+    .first();
+  assert.equal(sealedAfter.sealed, sealedBefore.sealed, "a description-only update keeps the sealed secret");
   passed("variable_model_secret");
 
   const publicVariable = await ok(project, "POST", "/functions/function-model/variables", {
@@ -1136,7 +1152,7 @@ async function main() {
   assert.equal(functionWithVars.vars.length, 2);
   const secretVars = functionWithVars.vars.find((variable) => variable.key === "SECRET");
   assert.equal(secretVars.secret, true);
-  assert.equal(secretVars.value, null);
+  assert.equal(secretVars.value, "");
   assert.deepEqual([...Object.keys(secretVars)].sort(), [...VARIABLE_FIELDS].sort());
   assert.equal(functionWithVars.live, false, "changing variables marks the function not live");
   passed("function_vars_submodel");

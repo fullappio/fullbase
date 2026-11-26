@@ -10,7 +10,7 @@
       "expect_json": {
         "/total": 3,
         "/variables/0/$id": "project-label",
-        "/variables/2/value": null
+        "/variables/2/value": ""
       },
       "headers": {
         "x-appwrite-project": "parity-proxy-a",
@@ -26,7 +26,7 @@
       "expect_json": {
         "/total": 0,
         "/variables/0/$id": "project-private",
-        "/variables/0/value": null
+        "/variables/0/value": ""
       },
       "headers": {
         "x-appwrite-project": "parity-proxy-a",
@@ -40,7 +40,7 @@
       "path": "/v1/project/variables/project-private",
       "expected_status": 200,
       "expect_json": {
-        "/value": null,
+        "/value": "",
         "/resourceId": "",
         "/resourceType": "project"
       },
@@ -56,7 +56,7 @@
       "path": "/v1/project/variables/project-private",
       "expected_status": 200,
       "expect_json": {
-        "/value": null,
+        "/value": "",
         "/functionId": ""
       },
       "headers": {
@@ -306,7 +306,7 @@
       "expect_json": {
         "/resourceType": "project",
         "/secret": true,
-        "/value": null
+        "/value": ""
       },
       "headers": {
         "x-appwrite-project": "parity-proxy-a",

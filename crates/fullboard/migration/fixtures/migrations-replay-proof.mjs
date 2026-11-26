@@ -63,13 +63,14 @@ const migrations = resolve(here, "../../worker/migrations");
 const migrationFiles = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
 const sources = migrationFiles.map((file) => ({ file, sql: readFileSync(resolve(migrations, file), "utf8") }));
 
-// Measured on 2026-11-25 over the 131 migrations in the tree. `platform_record_search`
+// Measured on 2026-11-25 over the 131 migrations in the tree; 0201 (2026-11-26)
+// redefines one view and adds no object, so only the file count moved. `platform_record_search`
 // is external-content since 0132, so it creates four shadow tables and the other
 // twelve FTS5 tables five each (64 in total). Update these numbers with the
 // migration that changes the schema; a mismatch means the replay no longer
 // produces the schema the rest of the repository expects.
 const EXPECTED = {
-  migrations: 131,
+  migrations: 132,
   plainTables: 155,
   ftsTables: 13,
   shadowTables: 64,

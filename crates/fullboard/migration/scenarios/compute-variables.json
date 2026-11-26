@@ -12,7 +12,7 @@
         "x-appwrite-key": "standard_synthetic_variables_admin_a"
       },
       "expect_json": {
-        "/value": null,
+        "/value": "",
         "/secret": true,
         "/resourceType": "function"
       }
@@ -30,7 +30,7 @@
       "expect_json": {
         "/total": 0,
         "/variables/0/$id": "env-secret",
-        "/variables/0/value": null
+        "/variables/0/value": ""
       }
     },
     {
@@ -146,7 +146,7 @@
       "expect_json": {
         "/$id": "secret-api",
         "/secret": true,
-        "/value": null
+        "/value": ""
       },
       "json_body": {
         "variableId": "secret-api",
@@ -205,7 +205,7 @@
         "x-appwrite-key": "standard_synthetic_variables_admin_a"
       },
       "expect_json": {
-        "/value": null,
+        "/value": "",
         "/secret": true
       },
       "json_body": {
@@ -299,7 +299,7 @@
         "x-appwrite-key": "standard_synthetic_variables_admin_a"
       },
       "expect_json": {
-        "/value": null,
+        "/value": "",
         "/secret": true
       },
       "json_body": {
@@ -321,7 +321,7 @@
         "x-appwrite-key": "standard_synthetic_variables_admin_a"
       },
       "expect_json": {
-        "/value": null,
+        "/value": "",
         "/secret": true
       },
       "normalize_json_pointers": [

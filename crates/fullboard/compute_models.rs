@@ -483,7 +483,8 @@ fn variable(input: &Map<String, Value>) -> Value {
     let mut safe = document(VARIABLE, input);
     if !matches!(input.get("secret"), None | Some(Value::Null | Value::Bool(false))) {
         safe.insert("secret".to_owned(), Value::Bool(true));
-        safe.insert("value".to_owned(), Value::Null);
+        // `Variable::filter()` + `Response::output()`: the rule default `''`.
+        safe.insert("value".to_owned(), Value::String(String::new()));
     }
     Value::Object(safe)
 }
@@ -717,7 +718,8 @@ mod tests {
         let vars = document["vars"].as_array().expect("vars array");
         assert_eq!(vars.len(), 2);
         assert_eq!(vars[0]["secret"], json!(true));
-        assert_eq!(vars[0]["value"], Value::Null);
+        // Reference `Response::output()` writes the `value` rule default `''`.
+        assert_eq!(vars[0]["value"], json!(""));
         assert_eq!(vars[0]["key"], json!("API_KEY"));
         assert!(!vars[0].as_object().expect("variable").contains_key("$permissions"));
         assert_eq!(vars[1]["secret"], json!(false));

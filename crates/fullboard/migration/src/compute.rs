@@ -101,6 +101,12 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         if let Some(timeout) = resource.timeout {
             document.insert("timeout".to_owned(), timeout.into());
         }
+        // The reference `functions` collection declares `interval` with
+        // `default: 0` (app/config/collections/projects.php), and
+        // `Database::encode()` stores that default for a missing or null value.
+        if kind == "function" && document.get("interval").is_none_or(Value::is_null) {
+            document.insert("interval".to_owned(), 0.into());
+        }
         for field in ["scheduleNext", "schedulePrevious"] {
             if let Some(value) = resource.profile.get(field).and_then(Value::as_str) {
                 document.insert(field.to_owned(), value.into());

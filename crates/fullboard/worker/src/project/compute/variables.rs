@@ -299,7 +299,9 @@ impl Owner<'_> {
         let new_model = json!({
             "$id":id,"$createdAt":created,"$updatedAt":stamp,"key":fields.key,
             "description":fields.description,"secret":fields.secret,
-            "value":if fields.secret {None} else {fields.value},"resourceId":self.resource,"resourceType":self.name()
+            // `Variable::filter()` nulls a secret value and `Response::output()`
+            // then writes the rule default, `''`.
+            "value":if fields.secret {Some("")} else {fields.value},"resourceId":self.resource,"resourceType":self.name()
         });
         let payload = new_model.to_string();
 
@@ -480,7 +482,8 @@ fn fields<'a>(
     Ok(Fields {
         key,
         description: description.or_else(|| prior["description"].as_str()).unwrap_or_default(),
-        value: value.or_else(|| prior["value"].as_str()),
+        // A secret's rendered value is `''`, never the stored one: keep its seal.
+        value: value.or_else(|| if prior["secret"] == true { None } else { prior["value"].as_str() }),
         secret: secret.or_else(|| prior["secret"].as_bool()).unwrap_or(true),
     })
 }
