@@ -113,7 +113,13 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
         Ok(params) => params,
         Err(response) => return Ok(response),
     };
-    let series = aggregate(&db, &project, endpoint, &params).await?;
+    let series = match aggregate(&db, &project, endpoint, &params).await {
+        Ok(series) => series,
+        Err(error) => {
+            worker::console_error!("usage aggregate failed: {error}");
+            return Err(error);
+        }
+    };
     http::json_response(&json!({
         "interval": params.interval.map_or("", |interval| interval.label),
         "metrics": series,
@@ -942,16 +948,22 @@ async fn gauge_groups(db: &D1Database, project: &str, metric: &str, params: &Par
             grouping.join(", "),
         )
     } else {
+        // The outer query reads the inner aliases only. Repeating the inner
+        // expressions would reference `dimensions` and `time_ms` through a
+        // subquery that exposes neither.
+        let mut outer = Vec::new();
+        if bucket.is_some() {
+            outer.push("bucket".to_owned());
+        }
+        // `dimension_columns` returns the full `expr AS dN` list for the inner
+        // select; the outer projection must name the alias alone.
+        outer.extend((0..dims.len()).map(|index| format!("d{index}")));
+        outer.push("value".to_owned());
         format!(
             "SELECT {} FROM (
                SELECT {} FROM ({GAUGE_SOURCE}) WHERE {filters}
              ) WHERE rn=1 ORDER BY {order} LIMIT ?{limit} OFFSET ?{offset}",
-            select
-                .iter()
-                .filter(|column| *column != "time_ms" && *column != "rn")
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", "),
+            outer.join(", "),
             select.join(", "),
         )
     };
