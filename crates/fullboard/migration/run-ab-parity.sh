@@ -598,6 +598,10 @@ compose_cmd() {
 set_reference_urls() {
   REFERENCE_HTTPS_PORT=$((REFERENCE_PORT + 1))
   REFERENCE_URL="http://127.0.0.1:$REFERENCE_PORT"
+  # Managed mode boots the candidate on this port; the health poll and the
+  # comparator both read CANDIDATE_URL, which was previously only set by
+  # `--candidate-url` in compare-only mode.
+  CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT"
 }
 
 build_compose_arrays() {
@@ -1007,7 +1011,11 @@ wait_for_http() {
     if [ "$code" = "200" ]; then
       code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "$url/v1/health/db" 2>>"$log" || true)
       printf '%s %s /v1/health/db -> %s\n' "$(now_iso)" "$label" "${code:-000}" >>"$log"
-      if [ "$code" = "200" ]; then
+      # `/v1/health/db` is gated by the `health.read` scope on both sides; a
+      # guest call answers 401 once the project row and the auth gate are
+      # served. A 401 therefore proves the reference answered with its database
+      # loaded, while a 5xx or a connection error does not.
+      if [ "$code" = "200" ] || [ "$code" = "401" ]; then
         return 0
       fi
     fi
