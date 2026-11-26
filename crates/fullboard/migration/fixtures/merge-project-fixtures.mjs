@@ -19,6 +19,13 @@
 // `project-oauth2-campaign-projects.jsonl` carries the same settings in clear
 // and is merged instead. The OAuth2 start fixtures use a singular file name
 // (`oauth2-*-project.jsonl`) and are merged explicitly.
+//
+// Project variables (`variables`, or the historical `varsProject`) are unioned
+// by `$id` like keys. `runtime-metadata-projects.jsonl` is the one fixture whose
+// variables are left out: its `APPWRITE_FUNCTION_PROJECT_ID` shadow variable on
+// `parity-proxy-a` changes the project variable list that
+// `scenarios/project-variables.json` asserts, so the runtime-metadata suite
+// keeps its own per-suite plan.
 
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,6 +34,7 @@ import { fileURLToPath } from "node:url";
 const directory = dirname(fileURLToPath(import.meta.url));
 const excluded = new Set(["project-oauth2-projects.jsonl", "campaign-projects.json"]);
 const included = new Set(["oauth2-fixed-project.jsonl", "oauth2-provider-project.jsonl"]);
+const variablesExcluded = new Set(["runtime-metadata-projects.jsonl"]);
 
 const files = readdirSync(directory)
   .filter((name) => (name.endsWith("-projects.jsonl") || included.has(name)) && !excluded.has(name))
@@ -46,8 +54,10 @@ for (const file of files) {
       const base = structuredClone(record);
       base.keys = [];
       base.platforms = [];
+      delete base.variables;
+      delete base.varsProject;
       projects.set(id, base);
-      children.set(id, { keys: new Map(), platforms: new Map() });
+      children.set(id, { keys: new Map(), platforms: new Map(), variables: new Map() });
     }
     const base = projects.get(id);
     for (const field of ["apis", "services", "auths", "prefs", "oAuthProviders"]) {
@@ -91,6 +101,15 @@ for (const file of files) {
         merged.keys.set(key.secret, structuredClone(key));
       }
     }
+    if (!variablesExcluded.has(file)) {
+      for (const variable of record.variables ?? record.varsProject ?? []) {
+        const existing = merged.variables.get(variable.$id);
+        if (existing && JSON.stringify(existing) !== JSON.stringify(variable)) {
+          throw new Error(`${file}: project ${id} variable ${variable.$id} differs from an earlier fixture`);
+        }
+        merged.variables.set(variable.$id, structuredClone(variable));
+      }
+    }
     for (const source of record.platforms ?? []) {
       // A platform without a type is a web hostname: seed-reference.php
       // defaults it to `web`, while the D1 importer would store an empty type
@@ -110,6 +129,9 @@ const output = [...projects.keys()].sort().map((id) => {
   const merged = children.get(id);
   record.keys = [...merged.keys.values()];
   record.platforms = [...merged.platforms.values()];
+  if (merged.variables.size > 0) {
+    record.variables = [...merged.variables.values()];
+  }
   return JSON.stringify(record);
 });
 
