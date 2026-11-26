@@ -29,11 +29,16 @@
 // The OAuth2 section exercises the mock provider, a custom auth0 domain served
 // by an outbound stub (token and userinfo at the configured address), provider
 // error relays, browser binding, token single-use/revocation and project
-// isolation. A second Miniflare instance without `_APP_SMS_PROVIDER` proves the
-// documented 503 `general_phone_disabled` refusal.
+// isolation, and the reference `URL::unparse` shape of the success and failure
+// redirects (query order and the trailing `#`). It also covers
+// `POST /v1/account/sessions/id-token` reading its JSON body after the
+// impersonation probe, the impersonated `GET /v1/account/identities` list
+// (target rows, provider tokens blanked) and the reference reason for a
+// `search` on `GET /v1/users/identities`. A second Miniflare instance without
+// `_APP_SMS_PROVIDER` proves the documented 503 `general_phone_disabled` refusal.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
@@ -59,6 +64,9 @@ const failure = "http://localhost/v1/mock/tests/general/oauth2/failure";
 const customDomain = "custom.example.test";
 const results = [];
 const customRequests = [];
+// The mock native OIDC provider is offered only with a signing key, as in the
+// A/B candidate (`run-ab-parity.sh` generates one per run).
+const mockOidcJwk = JSON.stringify(generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "jwk" }));
 
 const passed = (scenario) => {
   results.push({ id: "account-auth-proof:" + scenario, status: "passed" });
@@ -150,6 +158,7 @@ let runtime = new Miniflare(
       _APP_OPENSSL_KEY_V1: opensslKey,
       _APP_OPENSSL_KEY_CURRENT: "1",
       _APP_SMS_PROVIDER: "mock",
+      _APP_MOCK_OIDC_PRIVATE_JWK: mockOidcJwk,
       _APP_PWNED_PASSWORDS_DSN: "mock://localhost",
       AUTH_EMAIL_FROM: "proof@localhost.test",
       _APP_CONSOLE_URL: "http://localhost",
@@ -162,7 +171,10 @@ const stamp = "2026-01-01T00:00:00.000Z";
 
 let db;
 
-function profile(id, { name = id, email = "", phone = "", phoneVerification = false, targets = [] } = {}) {
+function profile(
+  id,
+  { name = id, email = "", phone = "", phoneVerification = false, targets = [], impersonator = false } = {},
+) {
   return {
     $id: id,
     $createdAt: stamp,
@@ -180,7 +192,7 @@ function profile(id, { name = id, email = "", phone = "", phoneVerification = fa
     prefs: {},
     targets,
     accessedAt: stamp,
-    impersonator: false,
+    impersonator,
     impersonatorUserId: null,
   };
 }
@@ -560,7 +572,10 @@ try {
   assert.equal(mockLocation.searchParams.get("state")?.length > 0, true);
   assert.ok(mockJar[`a_oauth2_${project}`], "start sets the browser binding cookie");
   const mockComplete = await oauthComplete(mockStart.location, mockJar);
-  assert.equal(mockComplete.location, `${success}?state=proof`);
+  // The reference builds every success and failure redirect with
+  // `URL::unparse(URL::parse(...))` (src/Appwrite/URL/URL.php:79), and
+  // `URL::parse` defaults the fragment to '', so the Location ends in `#`.
+  assert.equal(mockComplete.location, `${success}?state=proof#`);
   const mockCookie = mockComplete.headers
     .getSetCookie()
     .map((line) => line.split(";", 1)[0])
@@ -573,6 +588,8 @@ try {
   const tokenStart = await oauthStart("token", "mock", project, { jar: tokenJar });
   assert.equal(tokenStart.status, 301);
   const tokenComplete = await oauthComplete(tokenStart.location, {});
+  // Reference order: the application query, then `secret`, `userId`, `state`.
+  assert.match(tokenComplete.location, /^[^?#]+\?secret=[^&#]+&userId=[^&#]+&state=proof#$/);
   const tokenSuccess = new URL(tokenComplete.location);
   assert.equal(tokenSuccess.origin + tokenSuccess.pathname, success);
   assert.equal(tokenSuccess.searchParams.get("state"), "proof");
@@ -590,6 +607,112 @@ try {
   });
   assert.equal(tokenReplay.body.type, "user_invalid_token");
   passed("oauth2_mock_session_and_token_flows_revoke_the_login_token");
+
+  // --- Native ID-token sign-in reads its own JSON body ---------------------
+  // The impersonation-selector probe must not consume the body the route then
+  // parses; a consumed body answered 400 "The request body could not be read".
+  const nativeMalformed = await request(project, "POST", "/account/sessions/id-token", {
+    json: { provider: "mock", idToken: "not-a-compact-token" },
+    status: 401,
+  });
+  assert.equal(nativeMalformed.body.type, "user_oauth2_token_invalid");
+  assert.equal(nativeMalformed.body.message, "Malformed token");
+  const nativeDisabled = await request(other, "POST", "/account/sessions/id-token", {
+    json: { provider: "mock", idToken: "not-a-compact-token" },
+    status: 412,
+  });
+  assert.equal(nativeDisabled.body.type, "project_provider_disabled");
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const nativeClaims = {
+    iss: "https://localhost/v1/mock",
+    sub: "account-auth-native",
+    aud: "aud-account-auth",
+    email: "native-account@example.test",
+    email_verified: true,
+    iat: issuedAt,
+    exp: issuedAt + 3600,
+  };
+  const minted = await request(
+    project,
+    "GET",
+    `/mock/tests/general/oauth2/id-token?claims=${encodeURIComponent(JSON.stringify(nativeClaims))}`,
+  );
+  assert.equal(typeof minted.body.token, "string");
+  const nativeSession = await request(project, "POST", "/account/sessions/id-token", {
+    json: {
+      provider: "mock",
+      idToken: minted.body.token,
+      name: "Native Account",
+      accessToken: "native-provider-access",
+      accessTokenExpiry: 300,
+    },
+    status: 201,
+  });
+  assert.equal(nativeSession.body.provider, "mock");
+  assert.equal(nativeSession.body.providerUid, "account-auth-native");
+  assert.equal(nativeSession.body.providerAccessToken, "native-provider-access");
+  assert.equal(nativeSession.body.current, true);
+  assert.deepEqual(nativeSession.body.factors, ["email", "oauth2"]);
+  passed("native_id_token_sign_in_reads_the_json_body");
+
+  // --- Impersonated identity reads ----------------------------------------
+  // `access::require` substitutes the target for an impersonating actor; the
+  // target's identities are listed with the provider tokens blanked, like the
+  // reference model filter for an impersonated request.
+  const nativeUser = nativeSession.body.userId;
+  const nativeCookie = `a_session_${project}=${nativeSession.body.secret || JSON.parse(nativeSession.headers.get("x-fallback-cookies"))[`a_session_${project}`]}`;
+  const ownIdentities = await request(project, "GET", "/account/identities", { cookie: nativeCookie });
+  assert.equal(ownIdentities.body.total, 1);
+  assert.equal(ownIdentities.body.identities[0].userId, nativeUser);
+  assert.equal(ownIdentities.body.identities[0].providerAccessToken, "native-provider-access");
+  await addUser(project, "identity-inspector", { email: "inspector@example.test", impersonator: true });
+  const inspector = await addSession(project, "identity-inspector", "identity-inspector-secret");
+  await addUser(project, "identity-plain", { email: "plain@example.test" });
+  const plain = await addSession(project, "identity-plain", "identity-plain-secret");
+  for (const headers of [
+    { "x-appwrite-impersonate-user-id": nativeUser },
+    { "x-appwrite-impersonate-user-email": "NATIVE-ACCOUNT@EXAMPLE.TEST" },
+  ]) {
+    const seen = await request(project, "GET", "/account/identities", { cookie: inspector.cookie, headers });
+    assert.equal(seen.body.total, ownIdentities.body.total, JSON.stringify(headers));
+    assert.deepEqual(
+      seen.body.identities.map((identity) => identity.$id),
+      ownIdentities.body.identities.map((identity) => identity.$id),
+    );
+    for (const identity of seen.body.identities) {
+      assert.equal(identity.userId, nativeUser);
+      assert.equal(identity.providerAccessToken, "");
+      assert.equal(identity.providerRefreshToken, "");
+      assert.equal(identity.providerIdToken, "");
+    }
+  }
+  const unlinkAsTarget = await request(project, "DELETE", `/account/identities/${ownIdentities.body.identities[0].$id}`, {
+    cookie: inspector.cookie,
+    headers: { "x-appwrite-impersonate-user-id": nativeUser },
+    status: 403,
+  });
+  assert.equal(unlinkAsTarget.body.type, "user_impersonation_read_only");
+  const ignoredSelector = await request(project, "GET", "/account/identities", {
+    cookie: plain.cookie,
+    headers: { "x-appwrite-impersonate-user-id": nativeUser },
+  });
+  assert.equal(ignoredSelector.body.total, 0, "a user without the impersonator flag keeps its own identities");
+  passed("impersonated_identity_list_shows_the_target_without_provider_tokens");
+
+  // --- Identity list query reasons ----------------------------------------
+  // `Users/Identities/XList.php` appends `Query::search('search', ...)`; the
+  // identities collection has no `search` attribute, so `Database::find`
+  // rejects it with the Utopia `Documents` validator description.
+  const usersRead = "standard_account_auth_proof_users_read";
+  const searchRejected = await request(project, "GET", "/users/identities?search=identity", {
+    key: usersRead,
+    status: 400,
+  });
+  assert.equal(searchRejected.body.type, "general_query_invalid");
+  assert.equal(searchRejected.body.message, "Invalid query: Attribute not found in schema: search");
+  const emptySearch = await request(project, "GET", "/users/identities?search=", { key: usersRead });
+  assert.ok(emptySearch.body.total >= 1, "an empty search term is not a query");
+  passed("identity_list_search_reports_the_reference_reason");
 
   // --- OAuth2 callback and complete errors -------------------------------
   const badProvider = await request(project, "GET", "/account/sessions/oauth2/not-a-provider", {
@@ -669,6 +792,7 @@ try {
   );
   assert.match(unbound.location, /^http:\/\/localhost\/v1\/mock\/tests\/general\/oauth2\/failure/);
   assert.match(unbound.location, /user_oauth2_state_invalid/);
+  assert.match(unbound.location, /\?state=proof&error=[^&#]+#$/, "failure redirect keeps the reference order and fragment");
 
   const errorJar = {};
   const errorStart = await oauthStart("session", "mock", project, { jar: errorJar });
