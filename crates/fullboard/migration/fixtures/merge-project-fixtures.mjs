@@ -20,6 +20,9 @@
 // and is merged instead. The OAuth2 start fixtures use a singular file name
 // (`oauth2-*-project.jsonl`) and are merged explicitly.
 //
+// The owning team (`teamId`, `teamInternalId`) comes from whichever fixture
+// names it; two fixtures naming different teams for one project are refused.
+//
 // Project variables (`variables`, or the historical `varsProject`) are unioned
 // by `$id` like keys. `runtime-metadata-projects.jsonl` is the one fixture whose
 // variables are left out: its `APPWRITE_FUNCTION_PROJECT_ID` shadow variable on
@@ -84,6 +87,18 @@ for (const file of files) {
     }
     for (const field of ["$createdAt", "$updatedAt", "$sequence"]) {
       base[field] ??= record[field];
+    }
+    // A project belongs to one organization. The first fixture may omit it
+    // (most suites never read it), so take the owning team from whichever
+    // fixture names it, and refuse two fixtures that name different teams.
+    for (const field of ["teamId", "teamInternalId"]) {
+      if (record[field] === null || record[field] === undefined) {
+        continue;
+      }
+      if (base[field] !== null && base[field] !== undefined && base[field] !== record[field]) {
+        throw new Error(`${file}: project ${id} ${field} ${record[field]} differs from an earlier fixture (${base[field]})`);
+      }
+      base[field] = record[field];
     }
 
     const merged = children.get(id);
