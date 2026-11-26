@@ -180,8 +180,7 @@
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
-        "/$sequence",
-        "/eventAt"
+        "/$sequence"
       ]
     },
     {
