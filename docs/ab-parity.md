@@ -1189,3 +1189,43 @@ differences, the Worker stages a create or upsert with every attribute filled wh
 the reference's staged view shows the submitted data (`/count`, `/phase` on
 `txn_upsert_*_stage_*` and `txn_bulk_create_legacy_read_historical_pending_record`).
 This is a candidate-versus-reference result, not a parity claim.
+
+## 16. Full partitioned execution — 2026-11-26
+
+Snapshot: candidate revision `1f9d559c35`, Worker bundle built from it (SHA-256
+`d43bd22f…`, newer than every source file), reference
+`f5ceb0b92ad128b13f81110b85f63d044d426654`. All fixes from §11–§15 are merged:
+storage, compute/rules, OAuth2 and identities, transactions and devices seeding;
+importer merge semantics; client-address equalisation; relationship shapes;
+body-only write parameters; console admin writes; encoded server session
+secrets.
+
+```sh
+set -a; . /tmp/opencode/parity.env; set +a
+flock /tmp/opencode/ab-campaign.lock sg docker -c "env _APP_IMAGE=appwrite-parity _APP_VERSION=f5ceb0b9 \
+  crates/fullboard/migration/run-ab-parity.sh --out /tmp/opencode/ab-final-partitioned \
+  --reference-dir /tmp/opencode/appwrite-reference --reference-port 18080 --candidate-port 18787 \
+  --seed-plan crates/fullboard/migration/ab-seed.plan \
+  --partitions crates/fullboard/migration/ab-partitions.json --reference-reset snapshot \
+  --skip-candidate-build --health-timeout 600"
+```
+
+The plan (`crates/fullboard/migration/ab-seed.plan`, 129 entries, SHA-256
+`c9036493…`) is versioned with the partitions (15 groups). Wall time 52 min
+(21:06–21:58 UTC), including the reference boot, seed and 14 snapshot restores
+(every restore matched all 16 volume fingerprints).
+
+**Result: 2,260 passed, 668 failed, 89 blocked across 124 manifests (3,017
+scenarios, no fatal manifest).** §11 recorded 1,489 / 1,378 / 150 on the same
+scenario count. 535 of the 668 failures return the same status on both sides
+(body or manifest-expectation differences); 133 differ in status. This is a
+candidate-versus-reference result, not a parity claim.
+
+Fourteen manifests pass completely: `database-transaction-operators.json` (32), `database-transaction-queries.json` (72), `http-origins.json` (37), `oauth2-callback.json` (2), `oauth2-fixed.json` (2), `oauth2-mock.json` (9), `oauth2-pkce-start.json` (13), `oauth2-return.json` (5), `oauth2-start.json` (2), `oidc-mock.json` (4), `presences.json` (8), `record-numeric-changes.json` (70), `teams.json` (22), `users-impersonation.json` (11).
+
+The largest remaining groups are relationship cascades and deletes, passkeys,
+transaction bulk creates and nested updates, compute/proxy suites that need a
+real build on the reference (a reference-seeder limit), messaging (no
+reference messaging seeder yet) and `project-controls.json` (22, pending the
+product decision of §9). Evidence: `/tmp/opencode/ab-final-partitioned`,
+outside the repository.
