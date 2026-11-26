@@ -14,13 +14,15 @@ use crate::{
     catalog_page::{self, Page},
     database_queries::Catalog,
     databases::valid_id,
-    http, identifiers,
+    http, identifiers, project,
 };
 
 pub(super) const DEFAULT_LIMIT: u64 = 30_000_000;
-const KEY_VALID: &str = "SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) a
-    WHERE k.project_id = ?1 AND ?2 <> '' AND k.secret_digest = ?3 AND a.value = 'buckets.write'
-      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?4 AS INTEGER))";
+/// Bucket writes re-prove the caller in the statement: `?3` is the credential
+/// proof (`{"key": digest}` or the admin console session) that must hold
+/// `buckets.write` through `project::GRANTED`, `?4` the request time.
+const WRITE_GRANTED: project::GrantedAt =
+    project::GrantedAt { proof: "?3", scopes: r#"'["buckets.write"]'"#, now: "?4" };
 
 #[derive(Deserialize)]
 pub(super) struct BucketSettings {
@@ -100,15 +102,16 @@ pub(super) async fn respond(
             None => bucket_missing(),
         };
     }
-    let Some(digest) = actor.key.as_deref() else {
+    let Some(proof) = actor.proof.clone() else {
         return Denial::Unauthorized.response();
     };
+    let gate = format!("(?2 <> '' AND {WRITE_GRANTED})");
     let now = Date::now().as_millis().to_string();
     if matches!(action, BucketAction::Delete) {
         let Some(id) = id else {
             return bucket_missing();
         };
-        return delete(&db, [&actor.project, id, digest, &now]).await;
+        return delete(&db, &gate, [&actor.project, id, &proof, &now]).await;
     }
     let creating = matches!(action, BucketAction::Create);
     let body = match request.json::<Map<String, Value>>().await {
@@ -140,7 +143,7 @@ pub(super) async fn respond(
         data.insert("$permissions".to_owned(), json!([]));
     }
     let timestamp = time();
-    let mut args = [actor.project.as_str(), id, digest, &now].into_iter().map(D1Type::Text).collect::<Vec<_>>();
+    let mut args = [actor.project.as_str(), id, &proof, &now].into_iter().map(D1Type::Text).collect::<Vec<_>>();
     if creating {
         data.insert("$id".to_owned(), Value::from(id));
         data.insert("$createdAt".to_owned(), Value::from(timestamp.as_str()));
@@ -154,7 +157,7 @@ pub(super) async fn respond(
     let sql = if creating {
         format!(
             "INSERT INTO platform_storage_buckets (project_id, id, generation, response, policy_revision)
-                 SELECT ?1, ?2, ?6, ?5, 1 WHERE EXISTS ({KEY_VALID})
+                 SELECT ?1, ?2, ?6, ?5, 1 WHERE {gate}
                  ON CONFLICT (project_id, id) DO NOTHING RETURNING response"
         )
     } else {
@@ -163,7 +166,7 @@ pub(super) async fn respond(
                    SET response = CASE WHEN json_patch(response, ?5) = response THEN response
                                       ELSE json_set(json_patch(response, ?5), '$."$updatedAt"', ?6) END,
                        policy_revision = policy_revision + 1
-                   WHERE project_id = ?1 AND id = ?2 AND EXISTS ({KEY_VALID}) RETURNING response"#
+                   WHERE project_id = ?1 AND id = ?2 AND {gate} RETURNING response"#
         )
     };
     let result = db.prepare(sql).bind_refs(args.iter())?.first::<String>(Some("response")).await?;
@@ -173,7 +176,7 @@ pub(super) async fn respond(
         } else {
             200
         })),
-        None if !key_valid(&db, [&actor.project, id, digest, &now]).await? => Denial::Unauthorized.response(),
+        None if !key_valid(&db, &gate, [&actor.project, id, &proof, &now]).await? => Denial::Unauthorized.response(),
         None if creating => http::error(
             409,
             "storage_bucket_already_exists",
@@ -244,17 +247,17 @@ fn settings(body: &Map<String, Value>, creating: bool) -> std::result::Result<Ma
     Ok(data)
 }
 
-async fn key_valid(db: &D1Database, args: [&str; 4]) -> Result<bool> {
+async fn key_valid(db: &D1Database, gate: &str, args: [&str; 4]) -> Result<bool> {
     let result = db
-        .prepare(format!("SELECT EXISTS ({KEY_VALID}) AS permitted"))
+        .prepare(format!("SELECT {gate} AS permitted"))
         .bind_refs(args.map(D1Type::Text).iter())?
         .first::<u8>(Some("permitted"))
         .await?;
     Ok(result == Some(1))
 }
 
-async fn delete(db: &D1Database, args: [&str; 4]) -> Result<Response> {
-    let target = format!("project_id = ?1 AND id = ?2 AND EXISTS ({KEY_VALID})");
+async fn delete(db: &D1Database, gate: &str, args: [&str; 4]) -> Result<Response> {
+    let target = format!("project_id = ?1 AND id = ?2 AND {gate}");
     let values = args.map(D1Type::Text);
     let event = db
         .prepare(format!(
@@ -271,7 +274,7 @@ async fn delete(db: &D1Database, args: [&str; 4]) -> Result<Response> {
         return Err(worker::Error::RustError("missing bucket deletion result".to_owned()));
     };
     if log.results::<Map<String, Value>>()?.is_empty() {
-        return if key_valid(db, args).await? { bucket_missing() } else { Denial::Unauthorized.response() };
+        return if key_valid(db, gate, args).await? { bucket_missing() } else { Denial::Unauthorized.response() };
     }
     Ok(Response::empty()?.with_status(204))
 }

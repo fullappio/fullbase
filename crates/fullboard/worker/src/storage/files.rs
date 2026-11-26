@@ -66,10 +66,10 @@ pub(super) async fn respond(
     let Some(settings) = buckets::policy(&db, &actor.project, bucket, &permissions).await? else {
         return bucket_missing();
     };
-    if settings.enabled == 0 && actor.key.is_none() {
+    if settings.enabled == 0 && !actor.privileged() {
         return bucket_missing();
     }
-    if matches!(action, FileAction::Preview) && settings.transformations == 0 && actor.key.is_none() {
+    if matches!(action, FileAction::Preview) && settings.transformations == 0 && !actor.privileged() {
         return preview::disabled();
     }
     if matches!(action, FileAction::Download | FileAction::View | FileAction::Preview)
@@ -92,7 +92,7 @@ pub(super) async fn respond(
             }
         }
     }
-    if actor.key.is_none()
+    if !actor.privileged()
         && settings.granted == 0
         && (settings.file_security == 0 || matches!(action, FileAction::Create))
     {

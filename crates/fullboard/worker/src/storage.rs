@@ -4,7 +4,7 @@ use worker::{Date, Env, Method, Request, Response, Result, js_sys::Date as JsDat
 use crate::{
     access::{self, Access, Denial, Scope},
     collections::decode_id,
-    http, permissions,
+    http, permissions, project,
     session::SessionUser,
 };
 
@@ -49,6 +49,13 @@ struct Actor {
     project: String,
     session: Option<SessionUser>,
     key: Option<String>,
+    /// A console session in admin mode whose organization membership
+    /// `access::require` proved through `project::GRANTED`. Like a project key it
+    /// manages the project with bucket and file ACLs disabled, as in the
+    /// reference (`AuthType::ADMIN`); bucket writes re-prove it in SQL.
+    admin: bool,
+    /// The credential proof `project::GRANTED` re-checks in a write statement.
+    proof: Option<String>,
     roles: Vec<String>,
 }
 
@@ -58,8 +65,12 @@ impl Actor {
         Ok(serde_json::to_string(&grants)?)
     }
 
+    fn privileged(&self) -> bool {
+        self.key.is_some() || self.admin
+    }
+
     fn bypass(&self) -> &'static str {
-        if self.key.is_some() { "1" } else { "0" }
+        if self.privileged() { "1" } else { "0" }
     }
 
     fn user_id(&self) -> &str {
@@ -145,7 +156,9 @@ async fn caller(request: &Request, env: &Env, scope: Scope) -> Result<std::resul
     match access::require(request, env, scope).await? {
         Access::Granted { project, session, key_digest } => {
             let roles = permissions::caller_roles(session.as_ref())?;
-            Ok(Ok(Actor { project, session, key: key_digest, roles }))
+            let proof = project::granted_proof(request, &project, session.as_ref(), key_digest.as_deref())?;
+            let admin = key_digest.is_none() && proof.is_some();
+            Ok(Ok(Actor { project, session, key: key_digest, admin, proof, roles }))
         }
         Access::Denied(denial) => Ok(Err(denial)),
     }

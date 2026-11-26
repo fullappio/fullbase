@@ -320,6 +320,7 @@ pub(super) async fn create(
             if fresh.project == actor.project
                 && fresh.user_id() == actor.user_id()
                 && fresh.key == actor.key
+                && fresh.admin == actor.admin
                 && fresh.roles == actor.roles =>
         {
             fresh
