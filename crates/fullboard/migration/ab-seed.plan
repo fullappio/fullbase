@@ -130,6 +130,7 @@ compute-sql:function-event-resources.jsonl
 rules-sql:compute-activation-rules.jsonl
 rules-sql:proxy-rules.jsonl
 rules-sql:site-static-rules.jsonl
+rules-sql:site-preview-rules.jsonl
 rules-sql:worker-runtime-rules.jsonl
 messaging-sql:messaging-provider-documents.jsonl
 messaging-sql:messaging-target-documents.jsonl
