@@ -131,3 +131,12 @@ rules-sql:compute-activation-rules.jsonl
 rules-sql:proxy-rules.jsonl
 rules-sql:site-static-rules.jsonl
 rules-sql:worker-runtime-rules.jsonl
+messaging-sql:messaging-provider-documents.jsonl
+messaging-sql:messaging-target-documents.jsonl
+messaging-sql:messaging-documents.jsonl
+messaging-sql:messaging-message-documents.jsonl
+alerts-sql:alerts-seed.jsonl
+migrations-sql:migrations-seed.jsonl
+videos-sql:videos-seed.jsonl
+notifications-sql:notifications-seed.jsonl
+reviews-sql:reviews-seed.jsonl

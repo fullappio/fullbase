@@ -438,6 +438,7 @@ reference-seeder limit, not a candidate result. Further rules:
   `deployment-mutations-compute.jsonl` and `project-variable-resources.jsonl`.
 | `transactions-sql` | a `transactions` document (status, operation count, `expiresAt`, type; a missing type takes the `legacy` default) and its `transactionLogs`, resolved to the database and collection sequences; only `create` logs (`seed_transaction`) |
 | `devices-sql` | account-switching `devices` documents with the fixture SHA-256 secret digest; loaded after users, it links each session naming the device by `deviceId` through `deviceInternalId` and sets the active session only when exactly one session of that device has the fixture's `activeSessionId` |
+| `messaging-sql` | `providers`, `topics`, `subscribers`, `messages` and `pushLedger` documents (`seed_messaging`), loaded after users; the fixture sequence only orders the inserts, subscribers resolve their topic, target and user sequences, and topic totals are recounted from the subscribers; delivery plans are refused |
 
 Sessions are stored with the fixture's SHA-256 digest, exactly like a reference
 session, so the synthetic cookie secrets in the manifests verify. Memberships

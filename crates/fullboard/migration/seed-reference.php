@@ -19,7 +19,8 @@
  *
  * Supported importers are `projects-sql`, `teams-sql`, `users-sql`,
  * `databases-sql`, `collections-sql`, `records-sql`, `storage-sql`, `compute-sql`,
- * `rules-sql`, `transactions-sql` and `devices-sql`. A plan
+ * `rules-sql`, `transactions-sql`, `devices-sql`, `messaging-sql`, `alerts-sql`,
+ * `migrations-sql`, `videos-sql`, `notifications-sql` and `reviews-sql`. A plan
  * that names any other importer is rejected before a document is written, so
  * the adapter cannot silently load a subset of the shared plan.
  *
@@ -116,6 +117,21 @@ function decode_record(string $line, int $number, string $fixture): array
         ?? $record['rule']['$id']
         ?? $record['transaction']['$id']
         ?? $record['device']['$id']
+        ?? $record['provider']['$id']
+        ?? $record['topic']['$id']
+        ?? $record['subscriber']['$id']
+        ?? $record['message']['$id']
+        ?? $record['pushLedger']['$id']
+        ?? $record['monitor']['$id']
+        ?? $record['alert']['$id']
+        ?? $record['migration']['$id']
+        ?? $record['video']['$id']
+        ?? $record['notification']['$id']
+        ?? $record['installation']['$id']
+        ?? $record['repository']['$id']
+        ?? $record['review']['$id']
+        ?? $record['learning']['$id']
+        ?? $record['report']['$id']
         ?? null;
     if (($record['kind'] ?? null) === 'part') {
         throw new SeedFailure("{$fixture} record {$number}: multipart part records are not representable; the reference local device stores the joined file");
@@ -939,6 +955,7 @@ function seed_user(
         $authorization->skip(fn () => $db->createDocument('memberships', document_fields($db, $group, 'memberships', $child)));
     }
 
+    $sessionSequences = [];
     foreach (\is_array($user['sessions'] ?? null) ? $user['sessions'] : [] as $session) {
         if (!\is_array($session) || !\is_string($session['$id'] ?? null)) {
             throw new SeedFailure("{$projectId}/{$id}: invalid session");
@@ -954,7 +971,8 @@ function seed_user(
         // session the API creates in this project would collide with it
         // (Unique index violation, HTTP 500). Let the database assign it.
         unset($child['$sequence']);
-        $authorization->skip(fn () => $db->createDocument('sessions', document_fields($db, $group, 'sessions', $child)));
+        $stored = $authorization->skip(fn () => $db->createDocument('sessions', document_fields($db, $group, 'sessions', $child)));
+        $sessionSequences[$session['$id']] = (string) $stored->getSequence();
     }
 
     foreach (\is_array($user['tokens'] ?? null) ? $user['tokens'] : [] as $token) {
@@ -982,6 +1000,11 @@ function seed_user(
             throw new SeedFailure("{$projectId}/{$id}: invalid target");
         }
         $child = with_owner_permissions(\array_merge($internal, $target, ['$id' => $target['$id']]), $id);
+        // A session target is deleted with its session by sessionInternalId
+        // (Workers/Deletes.php), so link it to the session stored above.
+        if (\is_string($target['sessionId'] ?? null) && isset($sessionSequences[$target['sessionId']])) {
+            $child['sessionInternalId'] = $sessionSequences[$target['sessionId']];
+        }
         $authorization->skip(fn () => $db->createDocument('targets', document_fields($db, $group, 'targets', $child)));
     }
 
@@ -3295,6 +3318,404 @@ function seed_device(
     $db->purgeCachedDocument('devices', $id);
 }
 
+/**
+ * Messaging documents (`messaging-sql`): providers, topics, subscribers,
+ * messages and MQTT push-ledger rows, written to the project database the way
+ * Messaging/Http/{Providers,Topics,Topics/Subscribers,Messages}/Create.php
+ * write them. The fixture sequence orders the inserts within a kind (no model
+ * returns it), the search columns come from the reference's own
+ * `providerSearch`/`topicSearch`/`messageSearch` filters, internal ids are
+ * resolved from the loaded topic, target and user documents, and each topic's
+ * `emailTotal`/`smsTotal`/`pushTotal` is recounted from its subscribers.
+ *
+ * @param list<array{record: array<string, mixed>, fixture: string, number: int}> $entries
+ */
+function seed_messaging(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $entries,
+): void {
+    $kinds = ['provider' => [], 'topic' => [], 'subscriber' => [], 'message' => [], 'pushLedger' => []];
+    foreach ($entries as $entry) {
+        $record = $entry['record'];
+        $found = null;
+        foreach (\array_keys($kinds) as $kind) {
+            if (\is_array($record[$kind] ?? null)) {
+                $found = $kind;
+                break;
+            }
+        }
+        if ($found === null) {
+            throw new SeedFailure("{$entry['fixture']} record {$entry['number']}: unsupported messaging record");
+        }
+        $kinds[$found][] = $entry;
+    }
+
+    $touched = [];
+    foreach ($kinds as $kind => $kindEntries) {
+        \usort($kindEntries, fn (array $a, array $b) => [
+            (string) $a['record']['projectId'],
+            (int) ($a['record'][$kind]['$sequence'] ?? 0),
+        ] <=> [
+            (string) $b['record']['projectId'],
+            (int) ($b['record'][$kind]['$sequence'] ?? 0),
+        ]);
+        foreach ($kindEntries as ['record' => $record, 'fixture' => $fixture, 'number' => $number]) {
+            try {
+                $projectId = $record['projectId'] ?? null;
+                if (!\is_string($projectId) || $projectId === '') {
+                    throw new SeedFailure('messaging record has no projectId');
+                }
+                [$db, $group] = load_project_database($dbForPlatform, $databaseFactory, $authorization, $databases, $projectId);
+                $source = $record[$kind];
+                $id = assert_seed_id($source['$id'] ?? null, "{$projectId}: {$kind}");
+                $context = "{$projectId}/{$kind}/{$id}";
+                [$collection, $fields] = match ($kind) {
+                    'provider' => ['providers', messaging_provider_fields($source, $context)],
+                    'topic' => ['topics', \array_merge($source, ['description' => $source['description'] ?? ''])],
+                    'subscriber' => ['subscribers', messaging_subscriber_fields($db, $authorization, $source, $context)],
+                    'message' => ['messages', messaging_message_fields($source)],
+                    'pushLedger' => ['pushLedger', messaging_ledger_fields($db, $authorization, $source, $context)],
+                };
+                unset($fields['$sequence']);
+                $document = document_fields($db, $group, $collection, $fields);
+                $document->removeAttribute('$sequence');
+                $existing = $authorization->skip(fn () => $db->getDocument($collection, $id));
+                $authorization->skip(fn () => $existing->isEmpty()
+                    ? $db->createDocument($collection, $document)
+                    : $db->updateDocument($collection, $id, $document));
+                purge($db, $authorization, $collection, $id);
+                if ($kind === 'subscriber') {
+                    $touched[$projectId . '/' . $fields['topicId']] = [$db, $fields['topicId']];
+                }
+                echo "messaging {$context}: loaded\n";
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture} record {$number}: " . $error->getMessage(), 0, $error);
+            }
+        }
+    }
+
+    foreach ($touched as [$db, $topicId]) {
+        $topic = $authorization->skip(fn () => $db->getDocument('topics', $topicId));
+        $totals = [];
+        foreach (['email' => 'emailTotal', 'sms' => 'smsTotal', 'push' => 'pushTotal'] as $type => $attribute) {
+            $totals[$attribute] = $authorization->skip(fn () => $db->count('subscribers', [
+                Query::equal('topicInternalId', [(string) $topic->getSequence()]),
+                Query::equal('providerType', [$type]),
+            ]));
+        }
+        // A counter is not an edit: keep the fixture's update date.
+        $totals['$updatedAt'] = $topic->getUpdatedAt();
+        $authorization->skip(fn () => $db->skipFilters(
+            fn () => $db->updateDocument('topics', $topicId, new Document($totals)),
+            APP_TOPICS_SUBQUERIES,
+        ));
+        purge($db, $authorization, 'topics', $topicId);
+    }
+}
+
+/**
+ * @param array<string, mixed> $source
+ * @return array<string, mixed>
+ */
+function messaging_provider_fields(array $source, string $context): array
+{
+    $credentials = $source['credentials'] ?? [];
+    if (\is_string($credentials)) {
+        $credentials = $credentials === '' ? [] : \json_decode($credentials, true, 512, JSON_THROW_ON_ERROR);
+    } elseif (\is_array($credentials) && isset($credentials['method'])) {
+        $credentials = \json_decode((string) open_legacy($credentials), true, 512, JSON_THROW_ON_ERROR);
+    }
+    if (!\is_array($credentials)) {
+        throw new SeedFailure("{$context}: credentials must be an object");
+    }
+
+    return \array_merge($source, [
+        'enabled' => \is_bool($source['enabled'] ?? null) ? $source['enabled'] : true,
+        'credentials' => $credentials,
+        'options' => \is_array($source['options'] ?? null) ? $source['options'] : [],
+    ]);
+}
+
+/**
+ * @param array<string, mixed> $source
+ * @return array<string, mixed>
+ */
+function messaging_subscriber_fields(Database $db, Authorization $authorization, array $source, string $context): array
+{
+    $topic = $authorization->skip(fn () => $db->getDocument('topics', (string) ($source['topicId'] ?? '')));
+    $target = $authorization->skip(fn () => $db->getDocument('targets', (string) ($source['targetId'] ?? '')));
+    if ($topic->isEmpty() || $target->isEmpty()) {
+        throw new SeedFailure("{$context}: topic or target is not loaded; seed users-sql before messaging-sql");
+    }
+    $owner = $authorization->skip(fn () => $db->getDocument('users', (string) $target->getAttribute('userId')));
+    if ($owner->isEmpty()) {
+        throw new SeedFailure("{$context}: the target's user is not loaded");
+    }
+    $type = (string) $target->getAttribute('providerType');
+
+    return \array_merge($source, [
+        '$permissions' => [
+            DbPermission::read(Role::user($owner->getId())),
+            DbPermission::delete(Role::user($owner->getId())),
+        ],
+        'topicId' => $topic->getId(),
+        'topicInternalId' => (string) $topic->getSequence(),
+        'targetId' => $target->getId(),
+        'targetInternalId' => (string) $target->getSequence(),
+        'userId' => $owner->getId(),
+        'userInternalId' => (string) $owner->getSequence(),
+        'providerType' => $type,
+        'search' => \implode(' ', [$source['$id'], $target->getId(), $owner->getId(), $type]),
+    ]);
+}
+
+/**
+ * @param array<string, mixed> $source
+ * @return array<string, mixed>
+ */
+function messaging_message_fields(array $source): array
+{
+    $data = $source['data'] ?? [];
+    if (\is_string($data)) {
+        $data = $data === '' ? [] : \json_decode($data, true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    return \array_merge($source, [
+        'data' => $data,
+        'status' => \is_string($source['status'] ?? null) ? $source['status'] : 'processing',
+        'deliveryErrors' => \is_array($source['deliveryErrors'] ?? null) ? $source['deliveryErrors'] : [],
+    ]);
+}
+
+/**
+ * @param array<string, mixed> $source
+ * @return array<string, mixed>
+ */
+function messaging_ledger_fields(Database $db, Authorization $authorization, array $source, string $context): array
+{
+    $topic = $authorization->skip(fn () => $db->getDocument('topics', (string) ($source['topic'] ?? '')));
+    if ($topic->isEmpty()) {
+        throw new SeedFailure("{$context}: topic is not loaded");
+    }
+    $data = $source['data'] ?? [];
+    if (\is_string($data)) {
+        $data = \json_decode($data, true, 512, JSON_THROW_ON_ERROR);
+    }
+    $message = $authorization->skip(fn () => $db->getDocument('messages', (string) ($source['messageId'] ?? '')));
+
+    return \array_merge($source, [
+        'topicInternalId' => (string) $topic->getSequence(),
+        'data' => $data,
+        'messageInternalId' => $message->isEmpty() ? ($source['messageInternalId'] ?? null) : (string) $message->getSequence(),
+    ]);
+}
+
+/**
+ * Service documents (`alerts-sql`, `migrations-sql`, `videos-sql`,
+ * `notifications-sql`, `reviews-sql`): monitors and their alerts, migration
+ * jobs, videos, console notifications, review installations, repositories,
+ * reviews with their findings and events, learnings, and advisor reports
+ * with their insights. Each is written where the reference keeps it (the
+ * platform database for monitors, alerts, notifications, installations,
+ * repositories, reports and insights; the project database for the rest),
+ * with the project, team, parent and resource internal ids resolved from the
+ * loaded documents the way the reference's create paths set them. The fixture
+ * sequence only orders the inserts: no model returns it, and the platform
+ * collections are shared by every project.
+ *
+ * @param list<array{record: array<string, mixed>, fixture: string, number: int}> $entries
+ */
+function seed_services(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $entries,
+): void {
+    $order = ['monitor', 'alert', 'migration', 'video', 'notification', 'installation', 'repository', 'review', 'learning', 'report'];
+    $kinds = \array_fill_keys($order, []);
+    foreach ($entries as $entry) {
+        $found = null;
+        foreach ($order as $kind) {
+            if (\is_array($entry['record'][$kind] ?? null)) {
+                $found = $kind;
+                break;
+            }
+        }
+        if ($found === null) {
+            throw new SeedFailure("{$entry['fixture']} record {$entry['number']}: unsupported service record");
+        }
+        $kinds[$found][] = $entry;
+    }
+
+    foreach ($kinds as $kind => $kindEntries) {
+        \usort($kindEntries, fn (array $a, array $b) => (int) ($a['record'][$kind]['$sequence'] ?? 0) <=> (int) ($b['record'][$kind]['$sequence'] ?? 0));
+        foreach ($kindEntries as ['record' => $record, 'fixture' => $fixture, 'number' => $number]) {
+            try {
+                $projectId = $record['projectId'] ?? null;
+                if (!\is_string($projectId) || $projectId === '') {
+                    throw new SeedFailure("{$kind} record has no projectId");
+                }
+                $source = $record[$kind];
+                $id = assert_seed_id($source['$id'] ?? null, "{$projectId}: {$kind}");
+                $context = "{$projectId}/{$kind}/{$id}";
+                // A notification is a console document that names its project.
+                $owner = $kind === 'notification' ? (string) ($source['projectId'] ?? '') : $projectId;
+                $project = $authorization->skip(fn () => $dbForPlatform->getDocument('projects', $owner));
+                if ($project->isEmpty()) {
+                    throw new SeedFailure("{$context}: project {$owner} is not loaded");
+                }
+                [$dbForProject] = database_for_project($dbForPlatform, $databaseFactory, $authorization, $databases, $owner);
+                $scope = [
+                    'projectId' => $project->getId(),
+                    'projectInternalId' => (string) $project->getSequence(),
+                    'teamId' => (string) $project->getAttribute('teamId', ''),
+                    'teamInternalId' => (string) $project->getAttribute('teamInternalId', ''),
+                    'region' => (string) $project->getAttribute('region', ''),
+                ];
+                $resource = fn (string $type, string $resourceId, mixed $fallback) => $type === 'project' && $resourceId === $project->getId()
+                    ? (string) $project->getSequence()
+                    : (string) $fallback;
+                $platform = fn (string $collection, array $fields) => seed_service_document($dbForPlatform, $authorization, 'console', $collection, $fields);
+                $local = fn (string $collection, array $fields) => seed_service_document($dbForProject, $authorization, 'projects', $collection, $fields);
+
+                switch ($kind) {
+                    case 'monitor':
+                        $platform('monitors', \array_merge($source, $scope, [
+                            'resourceInternalId' => $resource((string) ($source['resourceType'] ?? ''), (string) ($source['resourceId'] ?? ''), $source['resourceInternalId'] ?? ''),
+                            'search' => \implode(' ', \array_filter([$id, $source['name'] ?? '', $source['metric'] ?? '', $source['resourceType'] ?? '', $source['resourceId'] ?? ''], fn ($part) => $part !== '')),
+                        ]));
+                        break;
+                    case 'alert':
+                        $monitor = $authorization->skip(fn () => $dbForPlatform->getDocument('monitors', (string) ($source['monitorId'] ?? '')));
+                        if ($monitor->isEmpty()) {
+                            throw new SeedFailure("{$context}: monitor {$source['monitorId']} is not loaded");
+                        }
+                        $platform('monitorAlerts', \array_merge($source, $scope, [
+                            'monitorInternalId' => (string) $monitor->getSequence(),
+                            'rules' => $source['rules'] ?? $monitor->getAttribute('rules', []),
+                            'search' => \implode(' ', \array_filter([$id, $monitor->getId(), (string) ($source['name'] ?? ''), (string) ($source['metric'] ?? '')])),
+                        ]));
+                        break;
+                    case 'migration':
+                        $local('migrations', \array_merge($source, [
+                            'search' => \implode(' ', \array_filter([$id, $source['source'] ?? '', $source['destination'] ?? ''])),
+                        ]));
+                        break;
+                    case 'video':
+                        $bucket = $authorization->skip(fn () => $dbForProject->getDocument('buckets', (string) ($source['bucketId'] ?? '')));
+                        $file = $bucket->isEmpty()
+                            ? new Document()
+                            : $authorization->skip(fn () => $dbForProject->getDocument('bucket_' . $bucket->getSequence(), (string) ($source['fileId'] ?? '')));
+                        $local('videos', \array_merge($source, [
+                            'bucketInternalId' => $bucket->isEmpty() ? '' : (string) $bucket->getSequence(),
+                            'fileInternalId' => $file->isEmpty() ? '' : (string) $file->getSequence(),
+                            'search' => \implode(' ', [(string) ($source['fileId'] ?? ''), (string) ($source['name'] ?? '')]),
+                        ]));
+                        break;
+                    case 'notification':
+                        $user = (string) ($source['resourceType'] ?? '') === 'users'
+                            ? $authorization->skip(fn () => $dbForPlatform->getDocument('users', (string) ($source['resourceId'] ?? '')))
+                            : new Document();
+                        $platform('notifications', \array_merge($source, [
+                            'projectId' => $project->getId(),
+                            'projectInternalId' => (string) $project->getSequence(),
+                            'teamId' => ($source['teamId'] ?? '') !== '' ? $source['teamId'] : null,
+                            'teamInternalId' => ($source['teamInternalId'] ?? '') !== '' ? $source['teamInternalId'] : null,
+                            'resourceInternalId' => $user->isEmpty() ? (string) ($source['resourceInternalId'] ?? '') : (string) $user->getSequence(),
+                            'parentResourceInternalId' => $resource(
+                                ($source['parentResourceType'] ?? '') === 'projects' ? 'project' : '',
+                                (string) ($source['parentResourceId'] ?? ''),
+                                $source['parentResourceInternalId'] ?? '',
+                            ),
+                        ]));
+                        break;
+                    case 'installation':
+                        $platform('installations', \array_merge($source, $scope));
+                        break;
+                    case 'repository':
+                        $installation = $authorization->skip(fn () => $dbForPlatform->getDocument('installations', (string) ($source['installationId'] ?? '')));
+                        $platform('repositories', \array_merge($source, $scope, [
+                            'installationInternalId' => $installation->isEmpty() ? null : (string) $installation->getSequence(),
+                            'resourceId' => $project->getId(),
+                            'resourceInternalId' => (string) $project->getSequence(),
+                            'resourceType' => RESOURCE_TYPE_REVIEWS,
+                            'providerPullRequestIds' => $source['providerPullRequestIds'] ?? [],
+                        ]));
+                        break;
+                    case 'review':
+                    case 'learning':
+                        $repository = $authorization->skip(fn () => $dbForPlatform->getDocument('repositories', (string) ($source['repositoryId'] ?? '')));
+                        if ($repository->isEmpty()) {
+                            throw new SeedFailure("{$context}: repository {$source['repositoryId']} is not loaded");
+                        }
+                        $linked = ['repositoryInternalId' => (string) $repository->getSequence()];
+                        if ($kind === 'learning') {
+                            $local('reviewLearnings', \array_merge($source, $linked));
+                            break;
+                        }
+                        $review = $local('reviews', \array_merge($source, $linked));
+                        $parent = ['reviewId' => $review->getId(), 'reviewInternalId' => (string) $review->getSequence()];
+                        foreach (\is_array($record['findings'] ?? null) ? $record['findings'] : [] as $finding) {
+                            $local('reviewFindings', \array_merge($finding, $parent));
+                        }
+                        foreach (\is_array($record['events'] ?? null) ? $record['events'] : [] as $event) {
+                            $local('reviewEvents', \array_merge($event, $parent, [
+                                'data' => \is_array($event['data'] ?? null) && $event['data'] !== [] ? $event['data'] : new \stdClass(),
+                            ]));
+                        }
+                        break;
+                    case 'report':
+                        $report = $platform('reports', \array_merge($source, [
+                            'projectId' => $project->getId(),
+                            'projectInternalId' => (string) $project->getSequence(),
+                            'summary' => $source['summary'] ?? '',
+                        ]));
+                        foreach (\is_array($record['insights'] ?? null) ? $record['insights'] : [] as $insight) {
+                            $platform('insights', \array_merge($insight, [
+                                'projectId' => $project->getId(),
+                                'projectInternalId' => (string) $project->getSequence(),
+                                'reportId' => $report->getId(),
+                                'reportInternalId' => (string) $report->getSequence(),
+                                'resourceInternalId' => $resource((string) ($insight['resourceType'] ?? ''), (string) ($insight['resourceId'] ?? ''), $insight['resourceSequence'] ?? ''),
+                                'parentResourceInternalId' => isset($insight['parentResourceId'])
+                                    ? $resource((string) ($insight['parentResourceType'] ?? ''), (string) $insight['parentResourceId'], $insight['parentResourceSequence'] ?? '')
+                                    : null,
+                            ]));
+                        }
+                        break;
+                }
+                echo "service {$context}: loaded\n";
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture} record {$number}: " . $error->getMessage(), 0, $error);
+            }
+        }
+    }
+}
+
+/**
+ * Create or replace one service document; the database assigns the sequence.
+ *
+ * @param array<string, mixed> $fields
+ */
+function seed_service_document(Database $db, Authorization $authorization, string $group, string $collection, array $fields): Document
+{
+    $id = assert_seed_id($fields['$id'] ?? null, $collection);
+    unset($fields['$sequence']);
+    $document = document_fields($db, $group, $collection, $fields);
+    $document->removeAttribute('$sequence');
+    $existing = $authorization->skip(fn () => $db->getDocument($collection, $id));
+    $stored = $authorization->skip(fn () => $existing->isEmpty()
+        ? $db->createDocument($collection, $document)
+        : $db->updateDocument($collection, $id, $document));
+    purge($db, $authorization, $collection, $id);
+
+    return $stored;
+}
+
 $failure = null;
 
 run(function () use (&$failure): void {
@@ -3320,6 +3741,12 @@ run(function () use (&$failure): void {
             'rules-sql' => [],
             'transactions-sql' => [],
             'devices-sql' => [],
+            'messaging-sql' => [],
+            'alerts-sql' => [],
+            'migrations-sql' => [],
+            'videos-sql' => [],
+            'notifications-sql' => [],
+            'reviews-sql' => [],
         ];
         $lines = \file($planPath, FILE_IGNORE_NEW_LINES);
         if ($lines === false) {
@@ -3502,6 +3929,8 @@ run(function () use (&$failure): void {
                 throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
             }
         }
+        // Messaging follows users: subscribers resolve their targets.
+        seed_messaging($dbForPlatform, $databaseFactory, $authorization, $databases, $entries['messaging-sql']);
 
         // Storage in dependency order whatever the fixture order: every bucket,
         // then every file, then every file token.
@@ -3530,6 +3959,16 @@ run(function () use (&$failure): void {
                 }
             }
         }
+
+        // Services follow users and storage: notifications resolve console
+        // users, videos their bucket and file.
+        seed_services($dbForPlatform, $databaseFactory, $authorization, $databases, \array_merge(
+            $entries['alerts-sql'],
+            $entries['migrations-sql'],
+            $entries['videos-sql'],
+            $entries['notifications-sql'],
+            $entries['reviews-sql'],
+        ));
 
         $projectCount = $dbForPlatform->count('projects');
         $keyCount = $dbForPlatform->count('keys');
