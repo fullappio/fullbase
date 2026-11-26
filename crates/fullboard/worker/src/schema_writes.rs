@@ -13,7 +13,7 @@ use crate::{
     catalog_writes::schema,
     collections::{collection_missing, database_missing, decode_id, invalid_id},
     databases::valid_id,
-    events, http, identifiers,
+    events, http, identifiers, project,
 };
 
 mod jobs;
@@ -80,10 +80,9 @@ struct Event {
 
 const ADDRESS: &str = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3";
 const ENTRY: &str = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = ?4 AND key = ?5";
-const KEY_VALID: &str = "SELECT 1 FROM platform_project_keys k
-    JOIN json_each(k.scopes) held JOIN json_each(?7) allowed ON allowed.value = held.value
-    WHERE k.project_id = ?1 AND k.secret_digest = ?6
-      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?8 AS INTEGER))";
+/// `project::GRANTED` with `?6` the credential proof (`{"key": digest}` or the
+/// admin console session), `?7` the route scopes and `?8` the request time.
+const KEY_VALID: project::GrantedAt = project::GrantedAt { proof: "?6", scopes: "?7", now: "?8" };
 const CURRENT: &str = "SELECT 1 FROM platform_collection_catalog
     WHERE project_id = ?1 AND database_id = ?2 AND id = ?3
       AND (coalesce(source_sequence, rowid) || ':' || schema_revision) = ?9";
@@ -128,9 +127,15 @@ impl<'a> Route<'a> {
             (true, Kind::Attribute) => Scope::ColumnsWrite,
             (true, Kind::Index) => Scope::IndexesWrite,
         };
+        // `digest` is the credential proof every statement re-checks through
+        // `project::GRANTED`: the project key, or the admin console session.
         let (project, digest) = match access::require(request, env, scope).await? {
-            Access::Granted { project, key_digest: Some(digest), .. } => (project, digest),
-            Access::Granted { .. } => return Denial::Unauthorized.response(),
+            Access::Granted { project, session, key_digest } => {
+                match project::granted_proof(request, &project, session.as_ref(), key_digest.as_deref())? {
+                    Some(proof) => (project, proof),
+                    None => return Denial::Unauthorized.response(),
+                }
+            }
             Access::Denied(denial) => return denial.response(),
         };
         let Some(database) = decode_id(self.database) else {
@@ -611,7 +616,7 @@ impl Mutation<'_> {
                          ELSE ?11 END,
                     ?12, ?10
                 FROM platform_collection_catalog c JOIN platform_database_catalog d ON d.project_id = c.project_id AND d.id = c.database_id
-                WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})
+                WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 AND {KEY_VALID} AND EXISTS ({CURRENT})
                 ON CONFLICT (project_id, database_id, collection_id, kind, key) DO NOTHING"#,
         ), args)?;
         self.submit(vec![insert], "create", token, env).await
@@ -634,7 +639,7 @@ impl Mutation<'_> {
                     coalesce((SELECT max(position) FROM platform_collection_schema WHERE {ADDRESS} AND kind = ?4), -1) + 1,
                     ?11, ?12, ?10
                 FROM platform_collection_catalog c JOIN platform_database_catalog d ON d.project_id = c.project_id AND d.id = c.database_id
-                WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})
+                WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 AND {KEY_VALID} AND EXISTS ({CURRENT})
                 ON CONFLICT (project_id, database_id, collection_id, kind, key) DO NOTHING"#,
         ), args)?;
         Ok((insert, token))
@@ -671,7 +676,7 @@ impl Mutation<'_> {
             r#"UPDATE platform_collection_schema SET mutation_token = ?10,
                  definition = json_set(definition, '$.status', 'deleting', '$."$updatedAt"', ?11),
                  detail = CASE WHEN detail IS NOT NULL THEN json_set(detail, '$.status', 'deleting', '$."$updatedAt"', ?11) END
-               WHERE {ENTRY} AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})"#,
+               WHERE {ENTRY} AND {KEY_VALID} AND EXISTS ({CURRENT})"#,
         ), [D1Type::Text(&token), D1Type::Text(self.now)])?;
         self.submit(vec![mutate], "delete", token, env).await
     }
@@ -703,7 +708,7 @@ impl Mutation<'_> {
             r#"UPDATE platform_collection_schema SET mutation_token = ?10,
                  definition = json_set(definition, '$.status', 'deleting', '$."$updatedAt"', ?11),
                  detail = CASE WHEN detail IS NOT NULL THEN json_set(detail, '$.status', 'deleting', '$."$updatedAt"', ?11) END
-               WHERE {ENTRY} AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})"#,
+               WHERE {ENTRY} AND {KEY_VALID} AND EXISTS ({CURRENT})"#,
         ), [D1Type::Text(&token), D1Type::Text(self.now)])?;
         let mut statements = vec![mutate];
         if let Some((related, two_way_key)) = inverse {
@@ -837,7 +842,7 @@ impl Mutation<'_> {
                        validation = CASE WHEN validation IS NOT NULL THEN
                          json_set(validation, '$.key', ?10, '$.onDelete', ?13, '$.description', ?14, '$."$updatedAt"', ?11) END,
                        mutation_token = ?12
-                   WHERE {ENTRY} AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})
+                   WHERE {ENTRY} AND {KEY_VALID} AND EXISTS ({CURRENT})
                      AND coalesce(json_extract(definition, '$.status'), 'available') = 'available'
                      AND NOT EXISTS (SELECT 1 FROM platform_collection_schema t
                                      WHERE t.project_id = ?1 AND t.database_id = ?2 AND t.collection_id = ?3
@@ -1081,7 +1086,7 @@ impl Mutation<'_> {
         let mutate = self.bind(format!(
             "UPDATE platform_collection_schema AS s
              SET key = ?10, definition = ?11, validation = ?12, detail = NULL, mutation_token = ?13
-             WHERE {ENTRY} AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})
+             WHERE {ENTRY} AND {KEY_VALID} AND EXISTS ({CURRENT})
                AND NOT EXISTS (SELECT 1 FROM platform_collection_schema WHERE {ADDRESS} AND kind = ?4 AND key = ?10 AND key <> ?5)
                AND (CAST(?14 AS INTEGER) = 0 OR NOT EXISTS (
                    SELECT 1 FROM platform_data_records r JOIN json_each(r.response, ?15) value
@@ -1233,14 +1238,13 @@ impl Mutation<'_> {
     }
 
     async fn concurrent_change(&self) -> Result<Response> {
-        let authorized = self.db.prepare(
-            "SELECT EXISTS (
-                SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) held JOIN json_each(?3) allowed ON held.value = allowed.value
-                WHERE k.project_id = ?1 AND k.secret_digest = ?2
-                  AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?4 AS INTEGER))
-             ) AS authorized",
-        ).bind_refs([self.args[0], self.args[5], self.args[6], self.args[7]].map(D1Type::Text).iter())?
-            .first::<u8>(Some("authorized")).await?;
+        const GRANTED: project::GrantedAt = project::GrantedAt { proof: "?2", scopes: "?3", now: "?4" };
+        let authorized = self
+            .db
+            .prepare(format!("SELECT {GRANTED} AS authorized"))
+            .bind_refs([self.args[0], self.args[5], self.args[6], self.args[7]].map(D1Type::Text).iter())?
+            .first::<u8>(Some("authorized"))
+            .await?;
         if authorized != Some(1) {
             return Denial::Unauthorized.response();
         }
