@@ -87,7 +87,9 @@ pub(super) async fn delete(request: &mut Request, env: &Env, user: &SessionUser)
     Ok(Response::empty()?.with_status(204))
 }
 
-pub(super) async fn reject_targeted_mutation(request: &mut Request) -> Result<Option<Response>> {
+/// Refuses an account mutation that names an impersonation target. The body
+/// is probed through a clone so the caller can still read its own input.
+pub(super) async fn reject_targeted_mutation(request: &Request) -> Result<Option<Response>> {
     for header in
         ["x-appwrite-impersonate-user-id", "x-appwrite-impersonate-user-email", "x-appwrite-impersonate-user-phone"]
     {
@@ -102,7 +104,7 @@ pub(super) async fn reject_targeted_mutation(request: &mut Request) -> Result<Op
     let content_type = request.headers().get("content-type")?.unwrap_or_default();
     let media = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
     if matches!(media.as_str(), "application/json" | "application/x-www-form-urlencoded" | "multipart/form-data") {
-        let fields = match input_fields(request, SELECTOR_FIELDS).await? {
+        let fields = match input_fields(&mut request.clone()?, SELECTOR_FIELDS).await? {
             Ok(fields) => fields,
             Err(response) => return Ok(Some(response)),
         };
