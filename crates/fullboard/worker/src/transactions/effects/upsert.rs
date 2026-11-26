@@ -330,9 +330,12 @@ pub(super) fn resolve(
     let wire = r#"json_set(json_remove({payload},'$."$createdAt"','$."$updatedAt"','$."$sequence"'),
         '$."$permissions"',json(m.grants))"#
         .replace("{payload}", &filled);
+    // `json_each(...).value` is the SQL value (a bare string for a text member), so each kept
+    // member is re-read as JSON text through `->` before it is grouped back into the object.
     let wire = format!(
         "CASE WHEN json_type(m.definition,'$.relations') IS NULL THEN {wire} ELSE (
-            SELECT json_group_object(f.key,json(f.value)) FROM json_each({wire}) f
+            SELECT json_group_object(f.key,json(w.document -> f.fullkey)) FROM (SELECT {wire} AS document) w
+            JOIN json_each(w.document) f
             WHERE f.key NOT IN (SELECT value FROM json_each(m.definition,'$.relations'))) END"
     );
     let fields = "'$id','$databaseId','$collectionId','$tableId','$sequence','$createdAt','$updatedAt','$permissions','$tenant','$collection'";
