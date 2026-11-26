@@ -511,7 +511,9 @@ fn decode_oauth_settings(value: Option<Value>) -> Result<Map<String, Value>> {
 fn platform_row(platform: Platform) -> PlatformRow {
     let mut document = legacy_metadata(&platform.metadata);
     let id = document["$id"].as_str().filter(|value| !value.is_empty()).map(str::to_owned);
-    document["type"] = serde_json::json!(platform.kind.as_deref().unwrap_or_default());
+    // The reference seeder stores `web` for a platform without a string type
+    // (`seed-reference.php`), so both sides start from the same document.
+    document["type"] = serde_json::json!(platform.kind.as_deref().unwrap_or("web"));
     document["hostname"] = serde_json::json!(platform.hostname.as_deref().unwrap_or_default());
     document["fingerprints"] = serde_json::json!(platform.fingerprints.unwrap_or_default());
     document["key"] = serde_json::json!(platform.metadata.get("key").and_then(Value::as_str).unwrap_or_default());
@@ -535,5 +537,31 @@ fn visible_setting(key: &str, value: &Value) -> bool {
         }
         "hosts" => value.as_array().is_some_and(|hosts| hosts.iter().all(Value::is_string)),
         _ => value.is_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn platform(value: Value) -> Value {
+        let row = platform_row(serde_json::from_value(value).expect("platform fixture"));
+        serde_json::from_str(&row.document).expect("platform document")
+    }
+
+    #[test]
+    fn platform_without_type_defaults_to_web_like_the_reference_seeder() {
+        let document = platform(serde_json::json!({"$id": "web-default", "name": "Default", "hostname": "localhost"}));
+        assert_eq!(document["type"], "web");
+        assert_eq!(platform(serde_json::json!({"$id": "null-type", "name": "Null", "type": null}))["type"], "web");
+    }
+
+    #[test]
+    fn platform_keeps_an_explicit_type() {
+        let document =
+            platform(serde_json::json!({"$id": "ios", "name": "iOS", "type": "apple-ios", "key": "app.bundle"}));
+        assert_eq!(document["type"], "apple-ios");
+        assert_eq!(document["key"], "app.bundle");
+        assert_eq!(platform(serde_json::json!({"$id": "empty", "name": "Empty", "type": ""}))["type"], "");
     }
 }
