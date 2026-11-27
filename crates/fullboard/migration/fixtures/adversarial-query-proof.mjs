@@ -92,7 +92,15 @@ const runtime = new Miniflare(
 );
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
-const q = (method, attribute = "", values = [], options = {}) => ({ method, attribute, values, ...options });
+// The fourth argument is the query alias (join, aggregate), as in
+// database-relation-join-proof.mjs. Spreading a string here would add index
+// keys instead of `alias`, so the alias must be named explicitly.
+const q = (method, attribute = "", values = [], alias) => ({
+  method,
+  attribute,
+  ...(alias === undefined ? {} : { alias }),
+  values,
+});
 
 /**
  * Dispatch one API request. `query` is an array of query wires (objects or
@@ -842,7 +850,9 @@ try {
     [{ key: "bad-fts", type: "fulltext", attributes: ["rank"] }, "index_invalid"],
     [{ key: "bad-spatial", type: "spatial", attributes: ["name"] }, "index_invalid"],
     [{ key: "bad-unknown", type: "key", attributes: ["ghost"] }, "attribute_unknown"],
-    [{ key: "bad-lengths", type: "key", attributes: ["name", "rank"], lengths: [4] }, "general_argument_invalid"],
+    // `lengths` is `ArrayList(Nullable(Integer))`; a shorter list is valid and
+    // padded with null (Indexes/Create.php:179-181), a non-integer is not.
+    [{ key: "bad-lengths", type: "key", attributes: ["name", "rank"], lengths: ["four"] }, "general_argument_invalid"],
     [{ key: "bad-orders", type: "key", attributes: ["name"], orders: ["SIDEWAYS"] }, "general_argument_invalid"],
     [{ key: "bad-dupe", type: "key", attributes: ["name", "name"] }, "index_invalid"],
   ]) {

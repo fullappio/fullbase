@@ -197,11 +197,13 @@ impl<'a> Route<'a> {
                 // so an invalid body wins over a key that already exists. The
                 // duplicate check therefore runs after the definition is built.
                 let definition = if let Some(kind) = self.attribute_type {
-                    // `required` is optional in the reference and defaults to
-                    // false; when present it must be a boolean.
+                    // Every non-relationship attribute route declares
+                    // `->param('required', null, new Boolean(), ...)` without the
+                    // optional flag (Attributes/*/Create.php), so the reference
+                    // refuses a missing value before the Boolean check.
                     match body.get("required") {
-                        None | Some(Value::Null) => {
-                            body.insert("required".to_owned(), Value::Bool(false));
+                        None => {
+                            return http::error(400, "general_argument_invalid", "Param \"required\" is not optional.");
                         }
                         Some(Value::Bool(_)) => {}
                         Some(_) => {
