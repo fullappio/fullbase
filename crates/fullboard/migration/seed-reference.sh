@@ -16,6 +16,8 @@
 #   PARITY_REFERENCE_COMMIT frozen commit (optional but checked when set)
 #   PARITY_COMPOSE_PROJECT  compose project holding the `appwrite` service
 #   PARITY_OPENSSL_KEY_V1   shared key; only its digest leaves the container
+#   PARITY_SEED_OVERLAY     1 for an overlay plan without project records
+#                           (run-ab-parity.sh's per-partition overlays)
 #
 # A storage-sql `file` record names its bytes with `blob`, a path relative to
 # this directory (crates/fullboard/migration), the same directory the
@@ -45,7 +47,7 @@ REFERENCE_COMMIT="${PARITY_REFERENCE_COMMIT:-}"
 COMPOSE_PROJECT="${PARITY_COMPOSE_PROJECT:-fullboard-parity}"
 CONTAINER_SERVICE="${PARITY_REFERENCE_SERVICE:-appwrite}"
 # Keep in step with the `$entries` keys in seed-reference.php.
-SUPPORTED_IMPORTERS="projects-sql teams-sql users-sql databases-sql collections-sql records-sql storage-sql compute-sql rules-sql transactions-sql devices-sql messaging-sql alerts-sql migrations-sql videos-sql notifications-sql reviews-sql usage-sql presences-sql"
+SUPPORTED_IMPORTERS="projects-sql teams-sql users-sql databases-sql collections-sql records-sql storage-sql compute-sql rules-sql transactions-sql devices-sql messaging-sql alerts-sql migrations-sql videos-sql notifications-sql reviews-sql usage-sql presences-sql vcs-sql site-logs-sql function-executions-sql"
 
 fail() {
   printf 'seed-reference: %s\n' "$*" >&2
@@ -199,6 +201,7 @@ docker exec \
   -e PARITY_SEED_PLAN=/tmp/parity-seed-plan.txt \
   -e PARITY_SEED_FIXTURES=/tmp/parity-seed-fixtures \
   -e PARITY_SEED_BLOBS=/tmp/parity-seed-blobs \
+  -e PARITY_SEED_OVERLAY="${PARITY_SEED_OVERLAY:-0}" \
   "$container" php /tmp/parity-seed-reference.php
 status=$?
 if [ "$status" -ne 0 ]; then

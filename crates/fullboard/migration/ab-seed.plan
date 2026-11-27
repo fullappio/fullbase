@@ -145,3 +145,6 @@ videos-sql:videos-seed.jsonl
 notifications-sql:notifications-seed.jsonl
 reviews-sql:reviews-seed.jsonl
 usage-sql:usage-seed.jsonl
+vcs-sql:vcs-seed.jsonl
+site-logs-sql:site-logs.jsonl
+function-executions-sql:function-executions.jsonl

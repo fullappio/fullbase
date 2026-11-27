@@ -3853,6 +3853,77 @@ function seed_presence(
     ]));
 }
 
+/**
+ * A `site-logs-sql` or `function-executions-sql` record: one historical
+ * execution (a function execution or a site request log), written through the
+ * reference's own execution store (`Appwrite\Execution\Store`, ClickHouse) the
+ * way the executions worker and the router record one. The fixture keeps its
+ * id, dates, sequence, status, request and logs; the resource and deployment
+ * sequences are the ones the compute seeder stored. The store hides rows older
+ * than `_APP_MAINTENANCE_RETENTION_EXECUTION`, which `run-ab-parity.sh` sets on
+ * both sides.
+ *
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ */
+function seed_execution(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $record,
+): void {
+    global $container;
+    $projectId = $record['projectId'] ?? null;
+    $log = $record['log'] ?? null;
+    if (!\is_string($projectId) || $projectId === '' || !\is_array($log)) {
+        throw new SeedFailure('execution record needs projectId and log');
+    }
+    $id = assert_seed_id($log['$id'] ?? null, "{$projectId}: execution");
+    $context = "{$projectId}/executions/{$id}";
+    $collection = match ($log['resourceType'] ?? null) {
+        'functions' => 'functions',
+        'sites' => 'sites',
+        default => throw new SeedFailure("{$context}: resourceType must be functions or sites"),
+    };
+    [$dbForProject, , $project] = load_project_database($dbForPlatform, $databaseFactory, $authorization, $databases, $projectId);
+    if ($project->isEmpty()) {
+        throw new SeedFailure("{$context}: the console project has no executions");
+    }
+    $resource = $authorization->skip(fn () => $dbForProject->getDocument($collection, (string) ($log['resourceId'] ?? '')));
+    if ($resource->isEmpty()) {
+        throw new SeedFailure("{$context}: {$collection}/{$log['resourceId']} is not seeded");
+    }
+    $deploymentInternalId = '';
+    $deploymentId = (string) ($log['deploymentId'] ?? '');
+    if ($deploymentId !== '') {
+        $deployment = $authorization->skip(fn () => $dbForProject->getDocument('deployments', $deploymentId));
+        $deploymentInternalId = $deployment->isEmpty() ? '' : (string) $deployment->getSequence();
+    }
+    $fields = [
+        'trigger' => 'http',
+        'requestHeaders' => [],
+        'responseHeaders' => [],
+        'responseBody' => '',
+        'responseStatusCode' => 0,
+        'logs' => '',
+        'errors' => '',
+        'duration' => 0,
+        'scheduledAt' => null,
+        '$permissions' => [],
+    ];
+    foreach ($log as $key => $value) {
+        if ($key !== '$tenant' && $key !== '$collection') {
+            $fields[$key] = $value;
+        }
+    }
+    $fields['resourceInternalId'] = (string) $resource->getSequence();
+    $fields['deploymentInternalId'] = $deploymentInternalId;
+    $fields['$id'] = $id;
+    $container->get('executionStore')->upsert($projectId, new Document($fields));
+    echo "execution {$context}: loaded\n";
+}
+
 $failure = null;
 
 run(function () use (&$failure): void {
@@ -3884,6 +3955,9 @@ run(function () use (&$failure): void {
             'videos-sql' => [],
             'notifications-sql' => [],
             'reviews-sql' => [],
+            'vcs-sql' => [],
+            'site-logs-sql' => [],
+            'function-executions-sql' => [],
             'presences-sql' => [],
             'usage-sql' => [],
         ];
@@ -3922,7 +3996,10 @@ run(function () use (&$failure): void {
             }
             echo "plan: {$importer}:{$fixture}\n";
         }
-        if ($entries['projects-sql'] === []) {
+        // An overlay plan (PARITY_SEED_OVERLAY=1, run-ab-parity.sh's per-partition
+        // `ab-programs.json` overlays) updates resources of projects seeded
+        // earlier and carries no project record of its own.
+        if ($entries['projects-sql'] === [] && \getenv('PARITY_SEED_OVERLAY') !== '1') {
             throw new SeedFailure('the plan contains no project records');
         }
 
@@ -4052,6 +4129,16 @@ run(function () use (&$failure): void {
             }
         }
 
+        // Historical executions and site logs follow their resources: the
+        // store row carries the resource and deployment sequences.
+        foreach (\array_merge($entries['site-logs-sql'], $entries['function-executions-sql']) as ['record' => $record, 'fixture' => $fixture, 'number' => $number]) {
+            try {
+                seed_execution($dbForPlatform, $databaseFactory, $authorization, $databases, $record);
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture} record {$number}: " . $error->getMessage(), 0, $error);
+            }
+        }
+
         advance_preserved_sequences($authorization);
 
         foreach ($entries['teams-sql'] as ['record' => $record]) {
@@ -4115,6 +4202,7 @@ run(function () use (&$failure): void {
             $entries['videos-sql'],
             $entries['notifications-sql'],
             $entries['reviews-sql'],
+            $entries['vcs-sql'],
         ));
         try {
             seed_usage($dbForPlatform, $authorization, $entries['usage-sql']);

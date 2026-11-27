@@ -69,6 +69,15 @@
 #                                 reference seed again) or `snapshot` (seed
 #                                 once, snapshot every compose volume, restore
 #                                 and fingerprint-verify them per partition).
+#   --programs FILE               Per-manifest deployment artifacts
+#                                 (`ab-programs.json`, the default) applied to
+#                                 both sides of every partition before its
+#                                 manifests run: compute overlays, Worker
+#                                 bundles, site assets and archives on the
+#                                 candidate; the same overlays, real builds and
+#                                 archives on the reference. Partitioned runs
+#                                 only.
+#   --no-programs                 Do not install any deployment artifact.
 #   --skip-candidate-build        Serve the existing crates/fullboard/worker/build
 #                                 bundle without running the wrangler.toml
 #                                 [build] command. Partitioned runs build at
@@ -154,6 +163,10 @@ REFERENCE_ENV="${FULLBOARD_PARITY_REFERENCE_ENV:-development}"
 # when it sits under `_APP_DOMAIN_SITES`, so both sides get the same value
 # instead of the checkout's `.env` default and the Worker's empty one.
 SITES_DOMAIN="proxy-sites.example.com"
+# The site-log and execution manifests read historical records dated
+# 2026-01-01 (fixtures/site-logs.jsonl, function-executions.jsonl); both sides
+# hide executions older than this retention, so both get the same 100 years.
+EXECUTION_RETENTION=3155760000
 REFERENCE_PORT="${FULLBOARD_PARITY_REFERENCE_PORT:-8080}"
 CANDIDATE_PORT="${FULLBOARD_PARITY_CANDIDATE_PORT:-8787}"
 REFERENCE_MQTT_PORT="${FULLBOARD_PARITY_MQTT_PORT:-9883}"
@@ -173,6 +186,10 @@ KEEP_REFERENCE=0
 KEEP_CANDIDATE=0
 COMPOSE_PROJECT="${FULLBOARD_PARITY_COMPOSE_PROJECT:-fullboard-parity}"
 PARTITIONS_FILE=""
+# Per-manifest deployment artifacts applied after each partition's fresh state
+# (see install_programs and docs/ab-parity.md §18).
+PROGRAMS_FILE="${FULLBOARD_PARITY_PROGRAMS:-$SCRIPT_DIR/ab-programs.json}"
+INSTALL_REFERENCE_PROGRAM="$SCRIPT_DIR/install-reference.php"
 REFERENCE_RESET="reseed"
 SKIP_CANDIDATE_BUILD=0
 PARTITIONS_SCRIPT="$MIGRATION_DIR/ab-partitions.mjs"
@@ -262,6 +279,9 @@ remove_snapshot_volumes() {
 cleanup() {
   local status=$?
   trap - EXIT INT TERM HUP
+  if [ -n "${CANDIDATE_TICKER_PID:-}" ]; then
+    kill "$CANDIDATE_TICKER_PID" 2>/dev/null || true
+  fi
   if [ -n "$CANDIDATE_PID" ] && kill -0 "$CANDIDATE_PID" 2>/dev/null; then
     if [ "$KEEP_CANDIDATE" -eq 1 ]; then
       printf 'candidate left running (pid %s); stop it with: kill %s\n' "$CANDIDATE_PID" "$CANDIDATE_PID" >&2
@@ -709,6 +729,7 @@ compose_cmd() {
       _APP_DOCUMENTSDB="enabled" \
       _APP_VECTORSDB="enabled" \
       _APP_EDITION="self-hosted" \
+      _APP_MAINTENANCE_RETENTION_EXECUTION="$EXECUTION_RETENTION" \
       _APP_OPENSSL_KEY_V1="$PARITY_KEY" \
       _APP_OPENSSL_KEY_CURRENT="1" \
       "${COMPOSE[@]}" \
@@ -1234,8 +1255,31 @@ wait_for_http() {
   return 1
 }
 
+# Containers the reference starts outside Compose: jobs-service build jobs
+# (`job-<runtime id>-build-*`, label managed-by=jobs-service) with their
+# workspace volumes, and the executor's runtimes (label
+# openruntimes-executor=exc1). They survive `compose down` and a volume
+# restore. A job left from an earlier state makes the orchestrator refuse the
+# next build of the same deployment (409), and a warm runtime would keep
+# serving the previous artifact, so both go before every reference boot.
+cleanup_reference_jobs() {
+  local ids volume
+  ids=$(docker ps -aq --filter label=managed-by=jobs-service 2>/dev/null)
+  ids="$ids $(docker ps -aq --filter label=openruntimes-executor=exc1 2>/dev/null)"
+  # shellcheck disable=SC2086
+  if [ -n "${ids// /}" ]; then
+    printf '%s cleanup: remove %s jobs-service/executor container(s)\n' "$(now_iso)" "$(wc -w <<<"$ids" | tr -d ' ')" >>"$LOG_DIR/reference.log"
+    docker rm -f $ids >>"$LOG_DIR/reference.log" 2>&1 || true
+  fi
+  while IFS= read -r volume; do
+    [ -n "$volume" ] || continue
+    docker volume rm -f "$volume" >>"$LOG_DIR/reference.log" 2>&1 || true
+  done < <(docker volume ls -q 2>/dev/null | grep -E '^job-.+-workspace$' || true)
+}
+
 boot_reference() {
   ABORT_STAGE="boot-reference"
+  cleanup_reference_jobs
   note "boot: reference ($COMPOSE_DISPLAY, profile $COMPOSE_PROFILE, port $REFERENCE_PORT)"
   compose_cmd up -d --remove-orphans >>"$LOG_DIR/reference.log" 2>&1 || {
     compose_cmd logs --no-color --tail=200 >>"$LOG_DIR/reference.log" 2>&1 || true
@@ -1432,6 +1476,237 @@ seed_reference() {
   note "seed: reference complete"
 }
 
+# ---------------------------------------------------------------------------
+# Deployment artifacts (ab-programs.json)
+# ---------------------------------------------------------------------------
+#
+# A seeded deployment is metadata only. A manifest that executes a function,
+# serves a site or downloads an archive names, in ab-programs.json, what its
+# deployments carry. install_programs applies that to the fresh state of the
+# partition the manifest runs in, on both sides:
+#
+#   overlays   `compute-sql:<fixture>` lines: the candidate importer applied to
+#              the partition's D1 state, and the same lines through the
+#              reference seed command (PARITY_SEED_OVERLAY=1).
+#   program    candidate: `worker-bundle` + `worker-bundle-local` with
+#              fixtures/<program>.worker.json; reference: install-reference.php
+#              builds fixtures/<program>.reference.cjs (as index.js) through
+#              the jobs-service, like any uploaded deployment.
+#   site       candidate: `site-assets` + `site-assets-local` with the build
+#              directory; reference: a real site build of the same directory.
+#   archive    candidate: `compute-archive` + `compute-archive-local`;
+#              reference: the file written where Download/Get.php reads it.
+#
+# An entry with "reference": "skip" is installed on the candidate only and its
+# reason is logged: the reference cannot build it offline (see the entry).
+
+# Run the migration binary with the local-only Wrangler environment.
+run_loader() {
+  local binary="$BINARY"
+  case "$binary" in
+    /*) ;;
+    */*) binary="$PWD/$binary" ;;
+  esac
+  (
+    cd "$WORKER_DIR" || exit 1
+    env \
+      CI=1 \
+      NO_COLOR=1 \
+      WRANGLER_SEND_METRICS=false \
+      CLOUDFLARE_API_TOKEN= \
+      CLOUDFLARE_API_KEY= \
+      CLOUDFLARE_EMAIL= \
+      CLOUDFLARE_ACCOUNT_ID= \
+      _APP_OPENSSL_KEY_V1="$PARITY_KEY" \
+      _APP_OPENSSL_KEY_CURRENT=1 \
+      "$binary" "$@"
+  )
+}
+
+# The install entries and overlay lines of the given manifests, as JSON.
+program_entries() {
+  jq -c '
+    . as $doc
+    | {
+        installs: [ $ARGS.positional[] as $m | ($doc.manifests[$m].installs // [])[] | . + {manifest: $m} ],
+        overlays: ([ $ARGS.positional[] as $m | ($doc.manifests[$m].overlays // [])[] ] | unique)
+      }
+  ' "$PROGRAMS_FILE" --args "$@"
+}
+
+install_candidate_programs() {
+  local entries="$1" log="$LOG_DIR/seed/install-candidate.log" work="$LOG_DIR/seed/install"
+  local line importer fixture sql item index=0 kind program site archive_type archive_file
+  local project resource rseq deployment dseq out
+  : >"$log"
+  rm -rf -- "$work"
+  mkdir -p "$work" || partition_abort "cannot create $work"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    importer="${line%%:*}"
+    fixture="${line#*:}"
+    [ "$importer" = "compute-sql" ] || partition_abort "ab-programs.json overlay $line: only compute-sql overlays are supported"
+    sql="$work/overlay-$index.sql"
+    printf '# overlay %s\n' "$line" >>"$OUT_DIR_ABS/seed/candidate-commands.txt"
+    run_seed_importer "$importer" "$fixture" >"$sql" 2>>"$log" || partition_abort "candidate overlay $line failed; see $(log_path seed/install-candidate.log)"
+    run_wrangler d1 execute "$CANDIDATE_DATABASE" --local --persist-to "$CANDIDATE_STATE_ABS" --config "$WRANGLER_CONFIG" --file "$sql" >>"$log" 2>&1 \
+      || partition_abort "candidate overlay $line did not apply; see $(log_path seed/install-candidate.log)"
+    printf 'overlay %s\n' "$line" >>"$log"
+    index=$((index + 1))
+  done < <(jq -r '.overlays[]' <<<"$entries")
+  while IFS= read -r item; do
+    [ -n "$item" ] || continue
+    kind=$(jq -r '.kind' <<<"$item")
+    project=$(jq -r '.project' <<<"$item")
+    resource=$(jq -r '.resource' <<<"$item")
+    rseq=$(jq -r '.resourceSequence' <<<"$item")
+    deployment=$(jq -r '.deployment' <<<"$item")
+    dseq=$(jq -r '.deploymentSequence' <<<"$item")
+    program=$(jq -r '.program // empty' <<<"$item")
+    site=$(jq -r '.site // empty' <<<"$item")
+    archive_type=$(jq -r '.archive.type // empty' <<<"$item")
+    archive_file=$(jq -r '.archive.file // empty' <<<"$item")
+    out="$work/item-$index"
+    if [ -n "$program" ]; then
+      run_loader worker-bundle "$project" "$kind" "$resource" "$rseq" "$deployment" "$dseq" "$FIXTURES_DIR/$program.worker.json" "$out" >>"$log" 2>&1 \
+        && run_loader worker-bundle-local "$out" "$WRANGLER" "$WRANGLER_CONFIG" "$CANDIDATE_STATE_ABS" >>"$log" 2>&1 \
+        || partition_abort "candidate Worker bundle $program for $project/$deployment failed; see $(log_path seed/install-candidate.log)"
+      printf 'program %s -> %s/%s/%s\n' "$program" "$project" "$resource" "$deployment" >>"$log"
+    elif [ -n "$site" ]; then
+      run_loader site-assets "$project" "$resource" "$deployment" "$FIXTURES_DIR/$site" "$out" >>"$log" 2>&1 \
+        && run_loader site-assets-local "$out" "$WRANGLER" "$WRANGLER_CONFIG" "$CANDIDATE_STATE_ABS" >>"$log" 2>&1 \
+        || partition_abort "candidate site assets $site for $project/$deployment failed; see $(log_path seed/install-candidate.log)"
+      printf 'site %s -> %s/%s/%s\n' "$site" "$project" "$resource" "$deployment" >>"$log"
+    elif [ -n "$archive_type" ] && [ -n "$archive_file" ]; then
+      run_loader compute-archive "$project" "$kind" "$resource" "$rseq" "$deployment" "$dseq" "$archive_type" "$FIXTURES_DIR/$archive_file" "$out" >>"$log" 2>&1 \
+        && run_loader compute-archive-local "$out" "$WRANGLER" "$WRANGLER_CONFIG" "$CANDIDATE_STATE_ABS" >>"$log" 2>&1 \
+        || partition_abort "candidate $archive_type archive $archive_file for $project/$deployment failed; see $(log_path seed/install-candidate.log)"
+      printf 'archive %s %s -> %s/%s/%s\n' "$archive_type" "$archive_file" "$project" "$resource" "$deployment" >>"$log"
+    else
+      partition_abort "ab-programs.json entry for $project/$deployment names no program, site or archive"
+    fi
+    index=$((index + 1))
+  done < <(jq -c '.installs[]' <<<"$entries")
+}
+
+install_reference_programs() {
+  local entries="$1" log="$LOG_DIR/seed/install-reference.log"
+  local stage="$TMP_DIR/install-reference" container item index=0 program site archive_type archive_file
+  local status plan
+  : >"$log"
+  rm -rf -- "$stage"
+  mkdir -p "$stage/items" || partition_abort "cannot create $stage"
+  if [ "$(jq '.overlays | length' <<<"$entries")" -gt 0 ]; then
+    plan="$stage/overlay-plan.txt"
+    jq -r '.overlays[]' <<<"$entries" >"$plan"
+    (
+      cd "$REPO_ROOT" || exit 1
+      PARITY_SIDE=reference \
+      PARITY_REFERENCE_URL="$REFERENCE_URL" \
+      PARITY_REFERENCE_DIR="$REFERENCE_DIR_ABS" \
+      PARITY_REFERENCE_COMMIT="$REFERENCE_COMMIT" \
+      PARITY_COMPOSE_PROJECT="$COMPOSE_PROJECT" \
+      PARITY_SEED_PLAN="$plan" \
+      PARITY_SEED_OVERLAY=1 \
+      PARITY_FIXTURES_DIR="$FIXTURES_DIR" \
+      PARITY_OPENSSL_KEY_V1="$PARITY_KEY" \
+      "$REFERENCE_SEED_COMMAND"
+    ) >>"$log" 2>&1 || partition_abort "reference overlay seed failed; see $(log_path seed/install-reference.log)"
+  fi
+  printf '[' >"$stage/spec.json"
+  while IFS= read -r item; do
+    [ -n "$item" ] || continue
+    if [ "$(jq -r '.reference // empty' <<<"$item")" = "skip" ]; then
+      printf 'skip %s: %s\n' "$(jq -r '"\(.project)/\(.resource)/\(.deployment)"' <<<"$item")" "$(jq -r '.reason // "no reason given"' <<<"$item")" >>"$log"
+      continue
+    fi
+    program=$(jq -r '.program // empty' <<<"$item")
+    site=$(jq -r '.site // empty' <<<"$item")
+    archive_type=$(jq -r '.archive.type // empty' <<<"$item")
+    archive_file=$(jq -r '.archive.file // empty' <<<"$item")
+    mkdir -p "$stage/items/$index"
+    if [ -n "$program" ]; then
+      cp "$FIXTURES_DIR/$program.reference.cjs" "$stage/items/$index/index.js" || partition_abort "missing reference program $program"
+      item=$(jq -c --arg input "items/$index" '{mode: "build", project, kind, resource, deployment, input: $input}' <<<"$item")
+    elif [ -n "$site" ]; then
+      cp -a "$FIXTURES_DIR/$site/." "$stage/items/$index/" || partition_abort "missing site build directory $site"
+      item=$(jq -c --arg input "items/$index" '{mode: "build", project, kind, resource, deployment, input: $input}' <<<"$item")
+    else
+      cp "$FIXTURES_DIR/$archive_file" "$stage/items/$index/" || partition_abort "missing archive $archive_file"
+      item=$(jq -c --arg input "items/$index/$(basename "$archive_file")" --arg name "$(basename "$archive_file")" \
+        '{mode: "archive", project, kind, resource, deployment, type: .archive.type, input: $input, name: $name}' <<<"$item")
+    fi
+    [ "$index" -gt 0 ] && printf ',' >>"$stage/spec.json"
+    printf '%s' "$item" >>"$stage/spec.json"
+    index=$((index + 1))
+  done < <(jq -c '.installs[]' <<<"$entries")
+  printf ']\n' >>"$stage/spec.json"
+  [ "$index" -gt 0 ] || return 0
+  container=$(docker ps \
+    --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+    --filter "label=com.docker.compose.service=appwrite" \
+    --format '{{.ID}}' 2>/dev/null | head -1)
+  [ -n "$container" ] || partition_abort "no running appwrite container for the reference install"
+  docker exec "$container" sh -c 'rm -rf /tmp/parity-install && mkdir -p /tmp/parity-install' >>"$log" 2>&1 \
+    && docker cp "$stage/." "$container:/tmp/parity-install/" >>"$log" 2>&1 \
+    && docker cp "$INSTALL_REFERENCE_PROGRAM" "$container:/tmp/parity-install-reference.php" >>"$log" 2>&1 \
+    || partition_abort "cannot stage the reference install; see $(log_path seed/install-reference.log)"
+  docker exec \
+    -e PARITY_INSTALL_SPEC=/tmp/parity-install/spec.json \
+    -e PARITY_INSTALL_STAGE=/tmp/parity-install \
+    "$container" php /tmp/parity-install-reference.php >>"$log" 2>&1
+  status=$?
+  case "$status" in
+    0) ;;
+    2) warn "reference install: at least one build failed; see $(log_path seed/install-reference.log)" ;;
+    *) partition_abort "reference install exited $status; see $(log_path seed/install-reference.log)" ;;
+  esac
+}
+
+# Cloudflare fires the Worker's Cron Trigger every minute; `wrangler dev
+# --test-scheduled` only fires it when asked, while the reference's scheduler
+# containers run on their own clock. For a partition with an ab-programs.json
+# manifest marked `"scheduled": true`, the runner asks once after boot and then
+# at every minute boundary until the candidate stops.
+CANDIDATE_TICKER_PID=""
+start_candidate_ticker() {
+  [ -n "$PROGRAMS_FILE" ] || return 0
+  if [ "$(jq '[ $ARGS.positional[] as $m | .manifests[$m].scheduled // false ] | any' "$PROGRAMS_FILE" --args "$@")" != "true" ]; then
+    return 0
+  fi
+  note "scheduled: firing the candidate Cron Trigger every minute"
+  (
+    while :; do
+      curl -fsS -o /dev/null --max-time 50 "$CANDIDATE_URL/__scheduled?cron=*+*+*+*+*" >>"$LOG_DIR/candidate-scheduled.log" 2>&1 \
+        && printf '%s scheduled\n' "$(now_iso)" >>"$LOG_DIR/candidate-scheduled.log"
+      sleep $((60 - $(date +%s) % 60))
+    done
+  ) &
+  CANDIDATE_TICKER_PID=$!
+}
+
+stop_candidate_ticker() {
+  if [ -n "$CANDIDATE_TICKER_PID" ]; then
+    kill "$CANDIDATE_TICKER_PID" 2>/dev/null || true
+    wait "$CANDIDATE_TICKER_PID" 2>/dev/null || true
+    CANDIDATE_TICKER_PID=""
+  fi
+}
+
+install_programs() {
+  local entries
+  [ -n "$PROGRAMS_FILE" ] || return 0
+  ABORT_STAGE="install-programs"
+  entries=$(program_entries "$@") && [ -n "$entries" ] || partition_abort "cannot read $PROGRAMS_FILE"
+  if [ "$(jq '(.installs | length) + (.overlays | length)' <<<"$entries")" -eq 0 ]; then
+    return 0
+  fi
+  note "install: $(jq '.installs | length' <<<"$entries") artifact(s), $(jq '.overlays | length' <<<"$entries") overlay(s) from $(basename "$PROGRAMS_FILE")"
+  install_candidate_programs "$entries"
+  install_reference_programs "$entries"
+  note "install: complete"
+}
+
 # The reference signs its development-only mock OIDC id-tokens with a key it
 # generates on first use (Mock/.../OAuth2/IdToken/Get.php, SigningKey). The
 # candidate reads the same role from `_APP_MOCK_OIDC_PRIVATE_JWK`; without it
@@ -1514,7 +1789,8 @@ boot_candidate() {
       --var _APP_DOMAIN_SITES:"$SITES_DOMAIN" \
       --var _APP_CONSOLE_URL:"http://127.0.0.1:$CANDIDATE_PORT" \
       --var _APP_OPTIONS_FORCE_HTTPS:disabled \
-      --var _APP_OPTIONS_ABUSE:disabled
+      --var _APP_OPTIONS_ABUSE:disabled \
+      --var _APP_MAINTENANCE_RETENTION_EXECUTION:"$EXECUTION_RETENTION"
   ) >>"$LOG_DIR/candidate.log" 2>&1 &
   CANDIDATE_PID=$!
   if ! wait_for_http "candidate" "$CANDIDATE_URL" "$LOG_DIR/candidate-health.log" "$CANDIDATE_PID"; then
@@ -2007,13 +2283,16 @@ run_partitioned() {
     reference_end=$(now_ms)
 
     prepare_partition_candidate "$golden"
+    install_programs "${group[@]}"
     boot_candidate
     candidate_end=$(now_ms)
 
     ABORT_STAGE="run-campaign"
     count=$(jq -s 'length' "$OUT_DIR_ABS/manifests.jsonl")
     status=0
+    start_candidate_ticker "${group[@]}"
     run_manifests "${group[@]}" || status=$?
+    stop_candidate_ticker
     failed=$((failed + status))
     manifests_end=$(now_ms)
     stop_candidate
@@ -2652,6 +2931,15 @@ while [ "$#" -gt 0 ]; do
       ;;
     --only=*)
       ONLY_RAW+=("${1#--only=}")
+      shift
+      ;;
+    --programs)
+      [ "$#" -ge 2 ] || die "--programs needs a value"
+      PROGRAMS_FILE="$2"
+      shift 2
+      ;;
+    --no-programs)
+      PROGRAMS_FILE=""
       shift
       ;;
     --partitions)

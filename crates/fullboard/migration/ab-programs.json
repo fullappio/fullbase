@@ -1,0 +1,124 @@
+{
+  "schema": "fullboard.ab-programs/1",
+  "description": "Per-manifest deployment artifacts for run-ab-parity.sh. After each partition's fresh state, the runner applies every `overlays` compute-sql fixture and every `installs` entry of the partition's manifests to both sides: on the candidate through compute-sql, worker-bundle(-local), site-assets(-local) and compute-archive(-local); on the reference through seed-reference.sh (overlays) and install-reference.php, which submits a real jobs-service build of the same program or site directory and writes legacy archives where Deployments/Download/Get.php reads them. `after` runs a manifest in the same partition, right after the manifest that creates the deployments it reads. `scheduled` fires the candidate's Cron Trigger every minute while the partition runs, as Cloudflare would. See docs/ab-parity.md section 18.",
+  "programs": {
+    "function": "fixtures/<program>.worker.json on the candidate, fixtures/<program>.reference.cjs built as index.js on the reference",
+    "site": "a build directory under fixtures/: site-assets on the candidate, a real static build of the same directory on the reference",
+    "archive": "a tar.gz under fixtures/ attached as the deployment's source or output archive on both sides"
+  },
+  "manifests": {
+    "worker-runtime.json": {
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "worker-runtime/a"},
+        {"project": "parity-proxy-b", "kind": "function", "resource": "worker-function", "resourceSequence": "1012", "deployment": "worker-active", "deploymentSequence": "1022", "program": "worker-runtime/b"},
+        {"project": "parity-proxy-a", "kind": "function", "resource": "worker-private", "resourceSequence": "1013", "deployment": "worker-private", "deploymentSequence": "1023", "program": "worker-runtime/a"},
+        {"project": "parity-proxy-a", "kind": "site", "resource": "worker-ssr", "resourceSequence": "1014", "deployment": "worker-site", "deploymentSequence": "1024", "program": "worker-runtime/ssr", "reference": "skip", "reason": "the reference serves an SSR site through its framework server (app/config/frameworks.php nextjs ssr startCommand `bash helpers/next-js/server.sh`), which needs a Next.js build and `npm install next`; the fixture ships a function-style handler and the campaign has no registry access"}
+      ]
+    },
+    "function-executions.json": {
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "worker-runtime/a"}
+      ]
+    },
+    "function-async.json": {
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "worker-runtime/a"}
+      ]
+    },
+    "function-sync.json": {
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "worker-runtime/a"}
+      ]
+    },
+    "project-variables.json": {
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "project-variable-runtime/program"},
+        {"project": "parity-proxy-b", "kind": "function", "resource": "worker-function", "resourceSequence": "1012", "deployment": "worker-active", "deploymentSequence": "1022", "program": "project-variable-runtime/program"},
+        {"project": "parity-proxy-a", "kind": "site", "resource": "worker-ssr", "resourceSequence": "1014", "deployment": "worker-site", "deploymentSequence": "1024", "program": "project-variable-runtime/program", "reference": "skip", "reason": "SSR site: see worker-runtime.json"}
+      ]
+    },
+    "compute-runtime-metadata.json": {
+      "overlays": ["compute-sql:runtime-metadata-resources.jsonl"],
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "runtime-metadata/program"},
+        {"project": "parity-proxy-b", "kind": "function", "resource": "worker-function", "resourceSequence": "1012", "deployment": "worker-active", "deploymentSequence": "1022", "program": "runtime-metadata/program"},
+        {"project": "parity-proxy-a", "kind": "site", "resource": "worker-ssr", "resourceSequence": "1014", "deployment": "worker-site", "deploymentSequence": "1024", "program": "runtime-metadata/program", "reference": "skip", "reason": "SSR site: see worker-runtime.json"}
+      ]
+    },
+    "runtime-keys.json": {
+      "overlays": ["compute-sql:runtime-key-compute.jsonl"],
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "runtime-key/program"},
+        {"project": "parity-proxy-b", "kind": "function", "resource": "worker-function", "resourceSequence": "1012", "deployment": "worker-active", "deploymentSequence": "1022", "program": "runtime-key/program"}
+      ]
+    },
+    "compute-runtime-api.json": {
+      "overlays": ["compute-sql:runtime-key-compute.jsonl"],
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "runtime-api/program"},
+        {"project": "parity-proxy-b", "kind": "function", "resource": "worker-function", "resourceSequence": "1012", "deployment": "worker-active", "deploymentSequence": "1022", "program": "runtime-api/program"}
+      ]
+    },
+    "compute-variables.json": {
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "compute-variable-runtime/function"},
+        {"project": "parity-proxy-b", "kind": "function", "resource": "worker-function", "resourceSequence": "1012", "deployment": "worker-active", "deploymentSequence": "1022", "program": "compute-variable-runtime/function"}
+      ]
+    },
+    "function-events.json": {
+      "installs": [
+        {"project": "parity-event-a", "kind": "function", "resource": "user-subscriber", "resourceSequence": "1111", "deployment": "user-subscriber-build", "deploymentSequence": "1121", "program": "function-event-runtime/program"},
+        {"project": "parity-event-a", "kind": "function", "resource": "second-subscriber", "resourceSequence": "1112", "deployment": "second-subscriber-build", "deploymentSequence": "1122", "program": "function-event-runtime/program"},
+        {"project": "parity-event-a", "kind": "function", "resource": "row-subscriber", "resourceSequence": "1113", "deployment": "row-subscriber-build", "deploymentSequence": "1123", "program": "function-event-runtime/program"},
+        {"project": "parity-event-a", "kind": "function", "resource": "unmatched-subscriber", "resourceSequence": "1114", "deployment": "unmatched-subscriber-build", "deploymentSequence": "1124", "program": "function-event-runtime/program"},
+        {"project": "parity-event-b", "kind": "function", "resource": "user-subscriber", "resourceSequence": "1115", "deployment": "user-subscriber-build", "deploymentSequence": "1125", "program": "function-event-runtime/program"}
+      ]
+    },
+    "function-recurring.json": {
+      "scheduled": true,
+      "overlays": ["compute-sql:function-recurring-compute.jsonl"],
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "function", "resource": "recurring-cron", "resourceSequence": "2011", "deployment": "recurring-cron-build", "deploymentSequence": "2021", "program": "worker-runtime/a"},
+        {"project": "parity-proxy-a", "kind": "function", "resource": "recurring-interval", "resourceSequence": "2012", "deployment": "recurring-interval-build", "deploymentSequence": "2022", "program": "worker-runtime/a"},
+        {"project": "parity-proxy-b", "kind": "function", "resource": "recurring-cron", "resourceSequence": "2014", "deployment": "recurring-cron-build", "deploymentSequence": "2023", "program": "worker-runtime/a"}
+      ]
+    },
+    "site-static.json": {
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "site", "resource": "static-shared", "resourceSequence": "861", "deployment": "static-ready", "deploymentSequence": "972", "site": "site-static-build/a"},
+        {"project": "parity-proxy-b", "kind": "site", "resource": "static-shared", "resourceSequence": "871", "deployment": "static-ready", "deploymentSequence": "981", "site": "site-static-build/b"}
+      ]
+    },
+    "site-logs.json": {
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "site", "resource": "static-shared", "resourceSequence": "861", "deployment": "static-ready", "deploymentSequence": "972", "site": "site-static-build/a"}
+      ]
+    },
+    "site-preview.json": {
+      "installs": [
+        {"project": "parity-proxy-a", "kind": "site", "resource": "static-shared", "resourceSequence": "861", "deployment": "static-ready", "deploymentSequence": "972", "site": "site-static-build/a"},
+        {"project": "parity-proxy-b", "kind": "site", "resource": "static-shared", "resourceSequence": "871", "deployment": "static-ready", "deploymentSequence": "981", "site": "site-static-build/b"}
+      ]
+    },
+    "legacy-deployment-downloads.json": {
+      "installs": [
+        {"project": "parity-compute-a", "kind": "function", "resource": "shared-job", "resourceSequence": "1811", "deployment": "shared-build", "deploymentSequence": "1841", "archive": {"type": "source", "file": "legacy-deployment-archives/function-source.tar.gz"}},
+        {"project": "parity-compute-a", "kind": "function", "resource": "shared-job", "resourceSequence": "1811", "deployment": "shared-build", "deploymentSequence": "1841", "archive": {"type": "output", "file": "legacy-deployment-archives/function-output.tar.gz"}},
+        {"project": "parity-compute-a", "kind": "site", "resource": "shared-site", "resourceSequence": "1814", "deployment": "site-build", "deploymentSequence": "1846", "archive": {"type": "output", "file": "legacy-deployment-archives/site-output.tar.gz"}}
+      ]
+    },
+    "deployment-duplicates.json": {
+      "overlays": ["compute-sql:deployment-duplicates-compute.jsonl"],
+      "installs": [
+        {"project": "parity-compute-a", "kind": "function", "resource": "shared-job", "resourceSequence": "1811", "deployment": "shared-build", "deploymentSequence": "1841", "archive": {"type": "source", "file": "legacy-deployment-archives/function-source.tar.gz"}},
+        {"project": "parity-compute-a", "kind": "site", "resource": "shared-site", "resourceSequence": "1814", "deployment": "site-build", "deploymentSequence": "1846", "archive": {"type": "source", "file": "legacy-deployment-archives/site-output.tar.gz"}}
+      ]
+    },
+    "native-build-results.json": {
+      "after": "native-build-uploads.json"
+    },
+    "deployment-downloads.json": {
+      "after": "deployment-uploads.json"
+    }
+  }
+}

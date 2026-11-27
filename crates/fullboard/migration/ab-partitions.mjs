@@ -52,6 +52,13 @@
 // Captured path values ({{name}}) are unique to the manifest that captured
 // them and never overlap another manifest.
 //
+// Deployment artifacts (`ab-programs.json`): a manifest's `installs` and
+// `overlays` are applied to its partition's fresh state before it runs, so
+// they write the whole project [P] of every install and of every project an
+// overlay fixture names. A manifest with `after: M` reads what M creates: the
+// two form one unit, always share a partition (their mutual conflict is the
+// point) and run in that order.
+//
 // Usage, from the repository root:
 //
 //   node crates/fullboard/migration/ab-partitions.mjs            # write ab-partitions.json
@@ -74,6 +81,7 @@ const FIXTURES_DIR = join(MIGRATION_DIR, "fixtures");
 const PARITY_HTTP = join(MIGRATION_DIR, "src/parity_http.rs");
 const MAIN_RS = join(MIGRATION_DIR, "src/main.rs");
 const OUTPUT = join(MIGRATION_DIR, "ab-partitions.json");
+const PROGRAMS = join(MIGRATION_DIR, "ab-programs.json");
 const SCHEMA = "fullboard.ab-partitions/1";
 
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -145,6 +153,53 @@ function fixtureRelationalDatabases(hashInputs) {
 // ---------------------------------------------------------------------------
 // Request → accesses
 // ---------------------------------------------------------------------------
+
+// Per-manifest installs, overlays and `after` links from ab-programs.json.
+function programs(hashInputs, names) {
+  const raw = readFileSync(PROGRAMS);
+  hashInputs.push(["ab-programs.json", raw]);
+  const document = JSON.parse(raw);
+  const writes = new Map();
+  const after = new Map();
+  for (const [manifest, entry] of Object.entries(document.manifests ?? {})) {
+    if (!names.includes(manifest)) throw new Error(`ab-programs.json names ${manifest}, which is not a registered HTTP manifest`);
+    const projects = new Set();
+    for (const install of entry.installs ?? []) projects.add(install.project);
+    for (const line of entry.overlays ?? []) {
+      const fixture = line.slice(line.indexOf(":") + 1);
+      const file = join(FIXTURES_DIR, fixture);
+      hashInputs.push([`fixtures/${fixture}`, readFileSync(file)]);
+      for (const row of jsonl(file)) if (typeof row?.projectId === "string") projects.add(row.projectId);
+    }
+    if (projects.size) writes.set(manifest, projects);
+    if (entry.after !== undefined) {
+      if (!names.includes(entry.after) || entry.after === manifest) throw new Error(`${manifest}: after names an unknown manifest ${entry.after}`);
+      after.set(manifest, entry.after);
+    }
+  }
+  return { writes, after };
+}
+
+// Manifests joined by `after` links, each listed prerequisite first.
+function units(names, after) {
+  const root = (n) => {
+    const seen = new Set();
+    while (after.has(n)) {
+      if (seen.has(n)) throw new Error(`ab-programs.json: after links form a cycle through ${n}`);
+      seen.add(n);
+      n = after.get(n);
+    }
+    return n;
+  };
+  const depth = (n) => (after.has(n) ? 1 + depth(after.get(n)) : 0);
+  const members = new Map();
+  for (const n of names) {
+    const r = root(n);
+    (members.get(r) ?? members.set(r, []).get(r)).push(n);
+  }
+  for (const list of members.values()) list.sort((a, b) => depth(a) - depth(b) || (a < b ? -1 : 1));
+  return { root, members };
+}
 
 function lowerHeaders(headers) {
   const out = {};
@@ -449,6 +504,11 @@ function build() {
   for (const [name, manifest] of manifests) analyse(name, manifest, ctx);
   const analysed = new Map();
   for (const [name, manifest] of manifests) analysed.set(name, analyse(name, manifest, ctx));
+  const installed = programs(hashInputs, names);
+  for (const [name, projects] of installed.writes) {
+    for (const project of projects) analysed.get(name).acc.add(true, project);
+  }
+  const { root, members } = units(names, installed.after);
 
   const edges = new Map(names.map((n) => [n, new Set()]));
   const pairs = [];
@@ -462,12 +522,23 @@ function build() {
       }
     }
   }
-  const colour = dsatur(names, edges);
-  const groups = [];
-  for (const n of names) {
-    const c = colour.get(n);
-    (groups[c] ??= []).push(n);
+  // Colour units, not manifests: a unit conflicts with another when any of
+  // their members do; the conflicts inside a unit are its `after` order.
+  const roots = [...members.keys()].sort();
+  const unitEdges = new Map(roots.map((r) => [r, new Set()]));
+  for (const [a, b] of pairs) {
+    const [x, y] = [root(a), root(b)];
+    if (x === y) continue;
+    unitEdges.get(x).add(y);
+    unitEdges.get(y).add(x);
   }
+  const colour = dsatur(roots, unitEdges);
+  const groups = [];
+  for (const r of roots) {
+    const c = colour.get(r);
+    (groups[c] ??= []).push(r);
+  }
+  for (let i = 0; i < groups.length; i++) groups[i] = groups[i].flatMap((r) => members.get(r));
   // Largest group first so the shared seed is amortised early; ties by name.
   groups.sort((a, b) => b.length - a.length || (a[0] < b[0] ? -1 : 1));
   const clique = greedyClique(names, edges);
@@ -487,6 +558,7 @@ function build() {
       writes: [...acc.writes].map(display).sort(),
       reads: [...acc.reads].filter((r) => !acc.writes.has(r)).map(display).sort(),
       conflicts: [...edges.get(n)].sort(),
+      ...(installed.after.has(n) ? { after: installed.after.get(n) } : {}),
       ...(notes.size ? { notes: [...notes].sort() } : {}),
     };
   }
@@ -508,6 +580,7 @@ function build() {
     },
     analysed,
     edges,
+    after: installed.after,
   };
 }
 
@@ -516,7 +589,7 @@ function serialise(document) {
 }
 
 function verify(file) {
-  const { document: current, edges } = build();
+  const { document: current, edges, after } = build();
   const given = JSON.parse(readFileSync(file, "utf8"));
   const errors = [];
   if (given.schema !== SCHEMA) errors.push(`schema is ${given.schema}, expected ${SCHEMA}`);
@@ -534,8 +607,18 @@ function verify(file) {
     for (let i = 0; i < group.manifests.length; i++) {
       for (let j = i + 1; j < group.manifests.length; j++) {
         const [a, b] = [group.manifests[i], group.manifests[j]];
+        if (after.get(b) === a) continue;
+        if (after.get(a) === b) {
+          errors.push(`${group.id}: ${a} must run after ${b}`);
+          continue;
+        }
         if (edges.get(a)?.has(b)) errors.push(`${group.id}: ${a} and ${b} conflict`);
       }
+    }
+  }
+  for (const [dependent, prerequisite] of after) {
+    if (seen.has(dependent) && seen.get(dependent) !== seen.get(prerequisite)) {
+      errors.push(`${dependent} must share a partition with ${prerequisite}`);
     }
   }
   if (given.inputs_sha256 !== current.inputs_sha256) {
