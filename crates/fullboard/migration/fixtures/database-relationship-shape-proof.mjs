@@ -22,7 +22,10 @@
 //     stored keys it was given.
 //   * `select("root.*")` expands the related row whole: its stored keys stay ids,
 //     its virtual keys and the inverse key are absent, and a related row the caller
-//     cannot read is an empty `Document`, `[]` in JSON.
+//     cannot read is an empty `Document`: the response model writes the route's
+//     database and collection and empty `$sequence`, `$createdAt` and `$updatedAt`
+//     (the body the reference returned for `relationship_select_anonymous_scalar_null`
+//     in the A/B campaign).
 //   * A one-way relationship's `onDelete` can be changed (10.1.4
 //     `updateRelationship()` has no one-way refusal).
 //
@@ -323,7 +326,13 @@ try {
   const hidden = await request("GET", `${documents("middles")}/m2${select("*", "root.*")}`, { cookie });
   const plain = await request("GET", `${documents("middles")}/m2`, { cookie });
   check("an unreadable related document is an empty document", () => {
-    assert.deepEqual(hidden.body.root, []);
+    assert.deepEqual(hidden.body.root, {
+      $databaseId: database,
+      $collectionId: "middles",
+      $sequence: "",
+      $createdAt: "",
+      $updatedAt: "",
+    });
     assert.equal(plain.body.root, "r2");
   });
 
