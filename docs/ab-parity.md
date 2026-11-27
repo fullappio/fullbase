@@ -1605,3 +1605,18 @@ until a redeploy or an idle stop, while the candidate's Worker reads the new val
 request. This is a behaviour choice, not an environment limit: the manifest was not changed and
 it needs an owner decision (keep the candidate's immediate rotation, or serve the started
 environment until redeploy).
+
+## 22. Final status — 2026-11-27
+
+Combining §20 with the closed environment and seed limits of §21: **3,002 of 3,023
+scenarios pass and 110 of 124 manifests are fully green.** The 21 remaining differences are
+all deliberate, none is an open candidate defect:
+
+| Class | Scenarios |
+|---|---|
+| Reference bugs, not copied (owner decision 11) | 16, listed in §20 |
+| Owner decisions keeping the candidate behaviour | SVG sanitizing ×3 (decision 4), SMTP private host ×1 (decision 5), immediate site variable rotation ×1 (decision 14) |
+
+The final candidate is `7cd29deb17`; its 145 frozen artifacts are byte-identical to the
+deployed freeze `3dcefc20ea` (only the migration lint and harness changed after it), so
+production runs exactly the validated bundle (`production-deployment.md`).

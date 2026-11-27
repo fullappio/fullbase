@@ -5,18 +5,19 @@
 > - **Gel :** candidat gelé et vérifié (`freeze-candidate`, `verify-candidate`, `check-candidate`
 >   à 0), 145 artefacts, 132 migrations, bundle SHA-256 `60fbacaf…bff75`
 >   ([`candidate-freeze.md`](candidate-freeze.md)).
-> - **Parité A/B contre la référence** (`f5ceb0b9`, exécutée localement) : **2 996 scénarios sur
->   3 023**, 106 manifestes sur 124 entièrement verts. Les 27 écarts restants sont tous classés :
->   16 bugs ou réponses instables de la référence (non recopiés), 4 choix du propriétaire
->   (SVG, SMTP), 6 limites de l'environnement local (site SSR Next.js sans réseau, runtime de
->   référence sans accès à sa propre API), 1 limite de seed ([`ab-parity.md`](ab-parity.md) §20).
+> - **Parité A/B contre la référence** (`f5ceb0b9`, exécutée localement) : **3 002 scénarios sur
+>   3 023**, 110 manifestes sur 124 entièrement verts. Les 21 écarts restants sont tous
+>   volontaires : 16 bugs de la référence non recopiés (décision 11) et 5 choix du propriétaire
+>   (SVG, SMTP, rotation immédiate des variables de site) ([`ab-parity.md`](ab-parity.md) §22).
 > - **Décisions produit :** dix écarts tranchés par le propriétaire
 >   ([`product-decisions.md`](product-decisions.md)).
 > - **Preuves candidat :** tests unitaires Worker 285/285 et migration 113/113 ; campagne locale
 >   de preuves verte après correction de trois attentes périmées ; captures Console 33/33
 >   contre le Worker local.
-> - **Reste :** publication Cloudflare (RFC §4), soumise à l'accord explicite du propriétaire ;
->   elle exige des identifiants et ressources Cloudflare (LIM-79, LIM-80, LIM-81).
+> - **Production :** API https://fullboard.mbza.workers.dev et Console
+>   https://fullboard-console.mbza.workers.dev, déployées sur le compte Mabza avec le bundle gelé
+>   ([`production-deployment.md`](production-deployment.md)). Non configurés par décision : envoi
+>   d'e-mails, domaine personnalisé.
 >
 > Le reste de ce document est un instantané antérieur (25 novembre) conservé pour l'historique.
 
