@@ -274,6 +274,18 @@ function create_team(Database $db, Authorization $authorization, string $teamId)
     ])));
 }
 
+/**
+ * @return list<string>
+ */
+function team_permissions(string $teamId): array
+{
+    return [
+        DbPermission::read(Role::team(Id::custom($teamId))),
+        DbPermission::update(Role::team(Id::custom($teamId), 'owner')),
+        DbPermission::delete(Role::team(Id::custom($teamId), 'owner')),
+    ];
+}
+
 function purge(Database $db, Authorization $authorization, string $collection, string $id): void
 {
     $authorization->skip(fn () => $db->purgeCachedDocument($collection, $id));
@@ -713,6 +725,9 @@ function seed_team(
     [$db, $group] = database_for_project($dbForPlatform, $databaseFactory, $authorization, $databases, $projectId);
     $id = $team['$id'];
     $fields = \array_merge($team, [
+        // Teams/Http/Teams/Create.php gives every team these permissions; a
+        // member session cannot read a team stored without them.
+        '$permissions' => \is_array($team['$permissions'] ?? null) ? $team['$permissions'] : team_permissions($id),
         'name' => \is_string($team['name'] ?? null) && $team['name'] !== '' ? $team['name'] : $id,
         'search' => \is_string($team['name'] ?? null) && $team['name'] !== '' ? $team['name'] : $id,
         'total' => \is_int($team['total'] ?? null) ? $team['total'] : 0,
@@ -771,6 +786,7 @@ function ensure_project_team(
     if ($team->isEmpty()) {
         $team = $authorization->skip(fn () => $db->createDocument('teams', document_fields($db, $group, 'teams', [
             '$id' => $teamId,
+            '$permissions' => team_permissions($teamId),
             'name' => $teamId,
             'search' => $teamId,
             'total' => 0,
