@@ -33,6 +33,15 @@ immediately at https://fullboard-console.mbza.workers.dev/sign-up.
 **Rollback.** `wrangler rollback` to a previous version id from `wrangler deployments list
 --config wrangler.production.toml`; the D1 schema is forward-only (fix-forward migrations).
 
+## Redeployments — 2026-11-27
+
+| Version | Candidate | Change | Record |
+|---|---|---|---|
+| `97eb9ca1-e60e-447c-9d78-c15f99ee81a2` | `7cdf6e007a` (frozen, verified; manifest `~/.config/fullboard/manifest-7cdf6e007a.json`) | email/URL row formats, console admins on user sessions and identities, queue consumer `max_batch_timeout = 1`, `retry_delay = 30`, `max_concurrency = 2` | `production-tests.md` §3 |
+| `c19f3ae8-246d-46e5-81bf-2e096f1bcbd0` | `c4451ea98c` (same bundle, `wrangler.toml` only) | `max_concurrency = 20` | `production-tests.md` §3 |
+
+No new migration (132 applied). The production config carries the same consumer settings.
+
 ## Console — 2026-11-27
 
 | | |
