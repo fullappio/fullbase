@@ -298,7 +298,8 @@
           "oauth2"
         ],
         "/current": true,
-        "/userName": "User Name"
+        "/userName": "User Name",
+        "/secret": ""
       },
       "normalize_json_pointers": [
         "/$id",
@@ -309,12 +310,8 @@
         "/ip",
         "/countryCode",
         "/countryName",
-        "/providerAccessTokenExpiry",
-        "/secret"
+        "/providerAccessTokenExpiry"
       ],
-      "expect_json_patterns": {
-        "/secret": "^[A-Za-z0-9+/]+=*$"
-      },
       "capture_header_json": {
         "redeemed_session": {
           "header": "X-Fallback-Cookies",

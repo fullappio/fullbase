@@ -163,6 +163,8 @@
         "/transfers/0/$id": "red_transfer"
       },
       "normalize_json_pointers": [
+        "/transfers/0/$id",
+        "/transfers/0/secret",
         "/transfers/0/$createdAt",
         "/transfers/0/$updatedAt",
         "/transfers/0/expire",

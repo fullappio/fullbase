@@ -468,10 +468,8 @@
       "json_body": {
         "query": "mutation { usersDeleteIdentity(identityId:\"identity-unrelated\") { status } }"
       },
-      "expected_status": 200,
-      "expect_json": {
-        "/data/usersDeleteIdentity/status": "OK"
-      }
+      "expected_status": 204,
+      "expected_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "id": "identity_account_deletion_cascades",
@@ -508,13 +506,11 @@
         "x-appwrite-project": "parity-identities-b",
         "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWItaWRlbnRpdHktb3duZXIifQ=="
       },
-      "expected_status": 200,
+      "expected_status": 204,
       "json_body": {
         "query": "mutation { accountDeleteIdentity(identityId:\"identity-first\") { status } }"
       },
-      "expect_json": {
-        "/data/accountDeleteIdentity/status": "OK"
-      }
+      "expected_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "id": "identity_users_graphql_list",

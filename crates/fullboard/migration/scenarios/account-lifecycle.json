@@ -508,14 +508,12 @@
         "x-appwrite-project": "parity-lifecycle-a",
         "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1ncWwtZGVsZXRlIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1saWZlY3ljbGUtYS1saWZlY3ljbGUtZ3FsLWRlbGV0ZS0wIn0="
       },
-      "expected_status": 200,
+      "expected_status": 204,
       "json_body": {
         "query": "mutation { accountDelete { status } }"
       },
-      "expect_json": {
-        "/data/accountDelete/status": "OK"
-      },
-      "expect_header_patterns": []
+      "expect_header_patterns": [],
+      "expected_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "id": "lifecycle_graphql_blocked_session_denied",

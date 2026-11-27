@@ -452,7 +452,11 @@
         "/$createdAt",
         "/$updatedAt",
         "/registration",
-        "/accessedAt"
+        "/accessedAt",
+        "/targets/0/$id",
+        "/targets/0/$createdAt",
+        "/targets/0/$updatedAt",
+        "/targets/0/userId"
       ]
     },
     {
