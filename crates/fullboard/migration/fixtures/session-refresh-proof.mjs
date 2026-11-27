@@ -301,6 +301,8 @@ try {
   assert.equal(rotated.body.userId, userId);
   // Sessions/Update.php never sets `current`; the model default is false.
   assert.equal(rotated.body.current, false);
+  // Nor `countryName`: unlike Get and XList it skips the locale lookup.
+  assert.equal(rotated.body.countryName, "");
   assert.equal(rotated.body.secret, "");
   assert.equal(rotated.body.providerAccessToken, "refreshed-123456");
   assert.equal(rotated.body.providerRefreshToken, "tuvwxyz");
@@ -502,6 +504,7 @@ try {
   assert.equal(renewed.status, 200);
   assertDuration(renewed.body.expire, 3600);
   assert.equal(renewed.body.providerAccessToken, "synthetic-refresh-no-exchange");
+  assert.equal(renewed.body.countryName, "");
   const withoutAfter = await sessionRow(projectA, "parity-refresh-without");
   assert.equal(withoutAfter.provider_credentials, withoutBefore.provider_credentials, "no provider exchange without a refresh token");
   assert.equal(await leaseCount(projectA, "parity-refresh-without"), 0);

@@ -647,6 +647,16 @@ try {
   assert.equal(embedded.secret, legacyKey.secret, "a console owner sees key secrets in the legacy expansion");
   passed("project_oauth2_legacy_update_shows_key_secrets_to_a_console_owner");
 
+  // shared/api.php refuses a console user outside the project's organization
+  // with 401 user_unauthorized before the legacy route runs.
+  await request("PATCH", "/projects/proj-a/oauth2", {
+    cookie: "owner-b",
+    headers: { "x-appwrite-response-format": "1.9.4" },
+    json: { provider: "github", appId: "gh-foreign-client", enabled: true },
+    status: 401,
+  }).then((body) => assert.equal(body.type, "user_unauthorized"));
+  passed("project_oauth2_legacy_update_refuses_another_organization");
+
   // LDAP: required fields, merge/defaults, guards, aliases and the 501 test.
   await request("PATCH", "/project/ldap", {
     ...fullKey(),

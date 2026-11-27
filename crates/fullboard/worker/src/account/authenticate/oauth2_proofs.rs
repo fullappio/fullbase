@@ -224,7 +224,8 @@ pub(super) async fn redeem(
         profile["name"].as_str().unwrap_or_default(),
         attachment,
         &result,
-        true,
+        // Session.php marks `secret` sensitive: only an API key caller sees it.
+        grant.key.is_some(),
     )
 }
 

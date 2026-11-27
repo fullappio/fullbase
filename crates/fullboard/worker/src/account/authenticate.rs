@@ -635,7 +635,7 @@ pub(crate) fn account_profile(id: &str, name: &str, email: Option<&str>, timesta
          "status": true, "labels": [], "passwordUpdate": email.map(|_| now.as_str()).unwrap_or_default(),
          "email": email.unwrap_or_default(), "phone": "", "emailVerification": false, "phoneVerification": false,
          "mfa": false, "prefs": {}, "targets": targets, "accessedAt": now, "impersonator": false,
-         "impersonatorUserId": null }))
+         "impersonatorUserId": null, "passwordPwned": null }))
 }
 
 pub(crate) fn contact_target(user: &str, provider: &str, address: &str, stamp: &str) -> Result<Value> {

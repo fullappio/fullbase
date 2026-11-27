@@ -429,7 +429,11 @@ async fn save_renewal(
     let locale = env.var("APP_LOCALE")?.to_string();
     let device = device.filter(|d| record.device_id.as_deref() == Some(d.id.as_str()));
     let expires_at_ms = record.expires_at_ms;
-    let model = render_with_provider_credentials(request, env, &locale, &user.project_id, &user.user_id, None, record)?;
+    let mut model =
+        render_with_provider_credentials(request, env, &locale, &user.project_id, &user.user_id, None, record)?;
+    // Sessions/Update.php renders the stored session without the locale lookup
+    // Get and XList perform, so `countryName` keeps the Session model default.
+    model["countryName"] = Value::from("");
     let mut response = private_json(&model, 200)?;
     // A renewal extends the stored expiry; the client must receive the same
     // credential again with that new expiry, and the device fallback merge

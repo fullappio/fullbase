@@ -465,7 +465,12 @@ try {
   const customHostLine = customHost.cookies.find((line) => line.startsWith(`a_session_${project}=`));
   assert.match(customHostLine, /; Domain=\.app\.example\.test/);
 
-  const anonymousUser = (await request("GET", "/account", { cookie: cookie(project, decodeURIComponent(primary)) })).body.$id;
+  const anonymousAccount = (await request("GET", "/account", { cookie: cookie(project, decodeURIComponent(primary)) })).body;
+  const anonymousUser = anonymousAccount.$id;
+  // The users collection gives passwordPwned no default and the Account model
+  // renders an unset optional rule as null (Utopia/Response.php output()).
+  assert.equal(anonymousAccount.passwordPwned, null);
+  assert.ok(Object.hasOwn(anonymousAccount, "passwordPwned"));
   await request("GET", "/account", { cookie: cookie(project, decodeURIComponent(legacy), true) });
   assert.equal(
     (await request("GET", "/account", { headers: { "x-appwrite-session": decodeURIComponent(primary) } })).body.$id,

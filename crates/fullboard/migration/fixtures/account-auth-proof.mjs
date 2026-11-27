@@ -845,7 +845,10 @@ try {
     json: { userId: customUser, secret: customSecret },
     status: 201,
   });
-  const customCookie = `a_session_${project}=${customSession.body.secret}`;
+  // Session.php marks `secret` sensitive: a guest redemption answers "" and the
+  // credential travels in the session cookie only.
+  assert.equal(customSession.body.secret, "");
+  const customCookie = `a_session_${project}=${cookiesOf(customSession)[`a_session_${project}`]}`;
   const customAccount = await request(project, "GET", "/account", { cookie: customCookie });
   assert.equal(customAccount.body.name, "Custom User");
   assert.equal(customAccount.body.email, "custom@example.test");
