@@ -1069,8 +1069,10 @@ try {
 
   // Preview URLs require a Console session and redirect anonymous requests to
   // the Console preview route without touching the private asset.
+  // general.php router() calls Response::redirect() without a status, whose
+  // default is 301 (packages/http/src/Response.php).
   const preview = await request("preview-a.test", "/assets/block.bin?keep=1");
-  assert.equal(preview.status, 302);
+  assert.equal(preview.status, 301);
   assert.equal(
     header(preview, "location"),
     "http://console.preview.test/auth/preview?projectId=static-proof-a&origin=http%3A%2F%2Fpreview-a.test&path=%2Fassets%2Fblock.bin%3Fkeep%3D1",
@@ -1147,22 +1149,22 @@ try {
   assert.match(bannerPreview.body, /Preview by/);
   const authStillRequired = internalKey({ previewAuthDisabled: false });
   const authRequired = await request("preview-a.test", "/", { headers: { "x-appwrite-key": authStillRequired } });
-  assert.equal(authRequired.status, 302);
+  assert.equal(authRequired.status, 301);
   const unboundKey = internalKey({ hostname: "other-site.test" });
   const unbound = await request("preview-a.test", "/", { headers: { "x-appwrite-key": unboundKey } });
-  assert.equal(unbound.status, 302);
+  assert.equal(unbound.status, 301);
   const wrongProjectKey = internalKey({ projectId: projectB });
   const wrongProject = await request("preview-a.test", "/", { headers: { "x-appwrite-key": wrongProjectKey } });
-  assert.equal(wrongProject.status, 302);
+  assert.equal(wrongProject.status, 301);
   const now = Math.floor(Date.now() / 1000);
   const expiredKey = internalKey({ iat: now - 1_000, exp: now - 1 });
   const expired = await request("preview-a.test", "/", { headers: { "x-appwrite-key": expiredKey } });
-  assert.equal(expired.status, 302);
+  assert.equal(expired.status, 301);
   const standardKey = await request("preview-a.test", "/", { headers: { "x-appwrite-key": "standard_synthetic" } });
-  assert.equal(standardKey.status, 302);
+  assert.equal(standardKey.status, 301);
 
   const buildingAnonymous = await request("preview-building.test", "/");
-  assert.equal(buildingAnonymous.status, 302);
+  assert.equal(buildingAnonymous.status, 301);
   assert.match(header(buildingAnonymous, "cache-control"), /^no-store/);
   const buildingKey = internalKey({
     hostname: "preview-building.test",

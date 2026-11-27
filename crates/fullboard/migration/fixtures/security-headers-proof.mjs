@@ -725,8 +725,9 @@ try {
   // 8. Static preview: the private cache chain plus `Referrer-Policy:
   //    no-referrer`; anonymous requests get no preview cookie. The internal
   //    authorize exchange refuses an absolute path without Location/Set-Cookie.
+  // Response::redirect() defaults to 301 (packages/http/src/Response.php).
   response = await request("GET", "http://preview-a.test/assets/app.js?download=1");
-  assert.equal(response.status, 302, response.text);
+  assert.equal(response.status, 301, response.text);
   assert.equal(
     header(response, "location"),
     "http://console.example.test/auth/preview?projectId=security-headers-proof" +

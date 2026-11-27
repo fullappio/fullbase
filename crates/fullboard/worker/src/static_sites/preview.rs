@@ -90,7 +90,8 @@ pub(super) async fn exchange(env: &Env, db: &D1Database, url: &Url, project: &st
         return Ok(response);
     }
     let location = destination?;
-    let mut response = super::redirect(location.as_str(), 302)?;
+    // `Response::redirect()` defaults to 301 (packages/http/src/Response.php); general.php passes no status.
+    let mut response = super::redirect(location.as_str(), 301)?;
     private_cache_headers(&mut response)?;
     if let Some(token) = token.as_deref().filter(|token| {
         !token.is_empty()
@@ -124,7 +125,8 @@ pub(super) fn redirect_to_console(env: &Env, url: &Url, project: &str) -> Result
         .append_pair("projectId", project)
         .append_pair("origin", &site_origin(url))
         .append_pair("path", &original);
-    let mut response = super::redirect(target.as_str(), 302)?;
+    // `Response::redirect()` defaults to 301 (packages/http/src/Response.php); general.php passes no status.
+    let mut response = super::redirect(target.as_str(), 301)?;
     private_cache_headers(&mut response)?;
     Ok(response)
 }
