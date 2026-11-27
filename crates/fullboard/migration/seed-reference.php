@@ -132,6 +132,7 @@ function decode_record(string $line, int $number, string $fixture): array
         ?? $record['review']['$id']
         ?? $record['learning']['$id']
         ?? $record['report']['$id']
+        ?? $record['presence']['$id']
         // Usage rows (usage-seed.jsonl) are identified by their sequence.
         ?? (\is_scalar($record['event']['sequence'] ?? null) ? 'usage-' . $record['event']['sequence'] : null)
         ?? (\is_scalar($record['gauge']['sequence'] ?? null) ? 'usage-' . $record['gauge']['sequence'] : null)
@@ -3817,6 +3818,41 @@ function seed_service_document(Database $db, Authorization $authorization, strin
     return $stored;
 }
 
+/**
+ * Load one presence row into the project's `presenceLogs` collection, resolving the owner's
+ * internal id like Presences\State::upsertForUser and hashing the permissions as
+ * State::setPermissions does.
+ *
+ * @param array<string, mixed> $record
+ */
+function seed_presence(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $record,
+): void {
+    $projectId = $record['projectId'] ?? null;
+    $source = $record['presence'] ?? null;
+    if (!\is_string($projectId) || $projectId === '' || !\is_array($source)) {
+        throw new SeedFailure('presence record needs projectId and presence');
+    }
+    $id = assert_seed_id($source['$id'] ?? null, "{$projectId}: presence");
+    $userId = assert_seed_id($source['userId'] ?? null, "{$projectId}/presence/{$id}: userId");
+    [$dbForProject] = database_for_project($dbForPlatform, $databaseFactory, $authorization, $databases, $projectId);
+    $user = $authorization->skip(fn () => $dbForProject->getDocument('users', $userId));
+    if ($user->isEmpty()) {
+        throw new SeedFailure("{$projectId}/presence/{$id}: user {$userId} is not loaded");
+    }
+    $permissions = \is_array($source['$permissions'] ?? null) ? $source['$permissions'] : [];
+    $metadata = $source['metadata'] ?? [];
+    seed_service_document($dbForProject, $authorization, 'projects', 'presenceLogs', \array_merge($source, [
+        'userInternalId' => (string) $user->getSequence(),
+        'metadata' => \is_array($metadata) && $metadata !== [] ? $metadata : new \stdClass(),
+        'permissionsHash' => \md5(\json_encode($permissions)),
+    ]));
+}
+
 $failure = null;
 
 run(function () use (&$failure): void {
@@ -3848,6 +3884,7 @@ run(function () use (&$failure): void {
             'videos-sql' => [],
             'notifications-sql' => [],
             'reviews-sql' => [],
+            'presences-sql' => [],
             'usage-sql' => [],
         ];
         $lines = \file($planPath, FILE_IGNORE_NEW_LINES);
@@ -4029,6 +4066,14 @@ run(function () use (&$failure): void {
                 seed_device($dbForPlatform, $databaseFactory, $authorization, $databases, $record);
             } catch (\Throwable $error) {
                 throw new SeedFailure("{$fixture}: " . $error->getMessage(), 0, $error);
+            }
+        }
+        // Presences follow users: each row names its owner's internal id.
+        foreach ($entries['presences-sql'] as ['record' => $record, 'fixture' => $fixture, 'number' => $number]) {
+            try {
+                seed_presence($dbForPlatform, $databaseFactory, $authorization, $databases, $record);
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture} record {$number}: " . $error->getMessage(), 0, $error);
             }
         }
         // Messaging follows users: subscribers resolve their targets.

@@ -51,7 +51,9 @@ users-sql:users-impersonation-users.jsonl
 users-sql:teams-users.jsonl
 users-sql:session-jwt-users.jsonl
 users-sql:presences-users.jsonl
+presences-sql:account-lifecycle-presences.jsonl
 users-sql:identities-campaign-users.jsonl
+users-sql:session-provider-campaign-users.jsonl
 devices-sql:account-devices.jsonl
 databases-sql:bulk-records-databases.jsonl
 databases-sql:cascade-databases.jsonl

@@ -45,7 +45,7 @@ REFERENCE_COMMIT="${PARITY_REFERENCE_COMMIT:-}"
 COMPOSE_PROJECT="${PARITY_COMPOSE_PROJECT:-fullboard-parity}"
 CONTAINER_SERVICE="${PARITY_REFERENCE_SERVICE:-appwrite}"
 # Keep in step with the `$entries` keys in seed-reference.php.
-SUPPORTED_IMPORTERS="projects-sql teams-sql users-sql databases-sql collections-sql records-sql storage-sql compute-sql rules-sql transactions-sql devices-sql messaging-sql alerts-sql migrations-sql videos-sql notifications-sql reviews-sql usage-sql"
+SUPPORTED_IMPORTERS="projects-sql teams-sql users-sql databases-sql collections-sql records-sql storage-sql compute-sql rules-sql transactions-sql devices-sql messaging-sql alerts-sql migrations-sql videos-sql notifications-sql reviews-sql usage-sql presences-sql"
 
 fail() {
   printf 'seed-reference: %s\n' "$*" >&2

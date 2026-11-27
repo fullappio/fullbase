@@ -438,6 +438,7 @@ reference-seeder limit, not a candidate result. Further rules:
   `deployment-mutations-compute.jsonl` and `project-variable-resources.jsonl`.
 | `transactions-sql` | a `transactions` document (status, operation count, `expiresAt`, type; a missing type takes the `legacy` default) and its `transactionLogs`, resolved to the database and collection sequences; only `create` logs (`seed_transaction`) |
 | `devices-sql` | account-switching `devices` documents with the fixture SHA-256 secret digest; loaded after users, it links each session naming the device by `deviceId` through `deviceInternalId` and sets the active session only when exactly one session of that device has the fixture's `activeSessionId` |
+| `presences-sql` | project `presenceLogs` documents, loaded after users: each row resolves its owner's `userInternalId` (the user must be loaded) and stores `permissionsHash` as `md5(json_encode($permissions))`, like `Presences\State::setPermissions`; an empty `metadata` becomes an object |
 | `messaging-sql` | `providers`, `topics`, `subscribers`, `messages` and `pushLedger` documents (`seed_messaging`), loaded after users; the fixture sequence only orders the inserts, subscribers resolve their topic, target and user sequences, and topic totals are recounted from the subscribers; delivery plans are refused |
 | `alerts-sql`, `migrations-sql`, `videos-sql`, `notifications-sql`, `reviews-sql` | monitors and their alerts, migration jobs, videos, console notifications, review installations, repositories, reviews with findings and events, learnings, and advisor reports with insights (`seed_services`), loaded after users and storage; platform documents (monitors, alerts, notifications, installations, repositories, reports, insights) get the project, team and resource internal ids of the loaded documents, and the database assigns every sequence. Usage events are not loaded: the reference records them in its usage backend, alongside its own request metrics |
 
@@ -494,7 +495,10 @@ not configured here: `identities-users.jsonl` (version 7) and
 `session-provider-users.jsonl`; keep them out of a plan until those keys are
 provided. `identities-campaign-users.jsonl` is `identities-users.jsonl` with its
 one version-7 refresh credential replaced by the plaintext the manifest expects
-(`synthetic-historic-refresh-credential`); use it in a campaign plan.
+(`synthetic-historic-refresh-credential`); use it in a campaign plan. `session-provider-campaign-users.jsonl` is
+`session-provider-users.jsonl` with project B's sealed refresh credential replaced by
+the plaintext the manifest expects (`synthetic-session-provider-refresh-b`); project A
+already stores plaintext credentials.
 
 The command is invoked once, from the repository root, with:
 
