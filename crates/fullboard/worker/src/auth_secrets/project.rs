@@ -190,8 +190,12 @@ mod tests {
     #[test]
     fn clear_and_sealed_slots_are_distinguished() {
         assert_eq!(SMTP_PASSWORD.state(&json!({"smtp": {"password": "clear"}})), State::Legacy);
-        let sealed = json!({"version": 1, "nonce": "AAAAAAAAAAAAAAAA", "data": "AAAA"});
+        // The sealed slot holds the envelope as a JSON string, as `seal()` and
+        // the backfill in `migration/src/project_secrets.rs` write it.
+        let sealed = json!({"version": 1, "nonce": "AAAAAAAAAAAAAAAA", "data": "AAAA"}).to_string();
         assert_eq!(SMTP_PASSWORD.state(&json!({"smtp": {"sealedPassword": sealed}})), State::Sealed);
+        let object = json!({"version": 1, "nonce": "AAAAAAAAAAAAAAAA", "data": "AAAA"});
+        assert_eq!(SMTP_PASSWORD.state(&json!({"smtp": {"sealedPassword": object}})), State::Corrupt);
         assert_eq!(SMTP_PASSWORD.state(&json!({"smtp": {"sealedPassword": "sealed:unavailable"}})), State::Unavailable);
         assert_eq!(SMTP_PASSWORD.state(&json!({"smtp": {"sealedPassword": "garbage"}})), State::Corrupt);
         assert_eq!(LDAP_BIND_PASSWORD.state(&json!({"ldap": {"bindPassword": "clear"}})), State::Legacy);
@@ -200,7 +204,7 @@ mod tests {
 
     #[test]
     fn a_sealed_slot_wins_over_a_clear_slot() {
-        let sealed = json!({"version": 1, "nonce": "AAAAAAAAAAAAAAAA", "data": "AAAA"});
+        let sealed = json!({"version": 1, "nonce": "AAAAAAAAAAAAAAAA", "data": "AAAA"}).to_string();
         assert_eq!(
             SMTP_PASSWORD.state(&json!({"smtp": {"password": "clear", "sealedPassword": sealed}})),
             State::Sealed

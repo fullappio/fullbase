@@ -496,9 +496,13 @@ mod tests {
 
     #[test]
     fn interpolation_is_one_pass() {
+        // `emails.verification.signature` is `{{project}} team`; a project named
+        // `{{user}}` must stay literal rather than expand to the user's name.
         let message = render(Template::Verification, "en", &variables().with("project", "{{user}}"));
         assert!(message.html.contains("{{user}}"));
-        assert!(!message.text.contains("Ada"));
+        assert!(message.text.contains("{{user}} team"));
+        assert!(!message.text.contains("Ada team"));
+        assert!(!message.subject.contains("Ada"));
     }
 
     #[test]
@@ -517,9 +521,12 @@ mod tests {
 
     #[test]
     fn localized_text_falls_back_to_english_per_key() {
-        let message = render(Template::OtpSession, "he", &variables());
-        assert_eq!(message.subject, "Login code for Proof Project");
-        assert!(message.text.starts_with("Hello Ada,"));
+        // `he.json` translates the OTP subject and greeting but not the preview,
+        // so only the preview falls back to `en.json`.
+        let message = render(Template::OtpSession, "he", &variables().with("project", "Proof Project"));
+        assert_eq!(message.subject, "התחברות למערכת Proof Project");
+        assert_eq!(message.preview, "Use OTP 123456 to sign in to Proof Project. Expires in 15 minutes.");
+        assert!(message.text.starts_with("שלום,"));
         let french = render(Template::Verification, "fr", &variables());
         assert_eq!(french.subject, "Vérification du compte");
         assert!(french.html.contains("Confirmez l&#039;adresse e-mail"));

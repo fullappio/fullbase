@@ -10,7 +10,7 @@
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use worker::{Date, Result};
+use worker::Result;
 
 /// `Database::MAX_UID_DEFAULT_LENGTH`: the longest custom ID, key or cursor.
 pub const MAX_UID_LENGTH: usize = 36;
@@ -47,7 +47,7 @@ pub fn random_hex<const SIZE: usize>() -> Result<String> {
 /// identifier, never as a secret.
 pub fn unique() -> Result<String> {
     static LAST: AtomicU64 = AtomicU64::new(0);
-    let clock = Date::now().as_millis().saturating_mul(1_000);
+    let clock = now_millis().saturating_mul(1_000);
     // uniqid() gives microseconds since the epoch. Keep the cached clock at
     // least one microsecond ahead so two identifiers never share a prefix even
     // when the platform clock stands still for a millisecond.
@@ -58,6 +58,21 @@ pub fn unique() -> Result<String> {
     let (seconds, fraction) = (micros / 1_000_000, micros % 1_000_000);
     let padding = random_hex::<4>()?;
     Ok(format!("{seconds:08x}{fraction:05x}{}", &padding[..7]))
+}
+
+/// Milliseconds since the epoch from the Workers clock (`Date.now()`).
+#[cfg(not(test))]
+fn now_millis() -> u64 {
+    worker::Date::now().as_millis()
+}
+
+/// Host unit tests have no JavaScript `Date`; they read the system clock so
+/// [`unique`] keeps its real shape and monotonicity there.
+#[cfg(test)]
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// `UID::isValid()`: 1 to 36 characters of `A-Z a-z 0-9 . - _`, not starting

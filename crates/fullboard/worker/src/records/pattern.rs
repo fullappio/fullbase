@@ -592,7 +592,10 @@ mod tests {
         assert!(!matches("^[^a-c]+$", "abc"));
         assert!(matches(r"^\d{3}-\d{2}$", "123-45"));
         assert!(matches(r"^\w+@\w+\.\w+$", "user@example.test"));
-        assert!(matches("^(?i)HELLO$", "hello"));
+        assert!(matches("(?i)^HELLO$", "hello"));
+        // PostgreSQL (the reference default `_APP_DB_ADAPTER`) only accepts
+        // embedded options at the start of an ARE.
+        assert!(Pattern::compile("^(?i)HELLO$").is_err());
         assert!(matches(r"^\bcat\b$", "cat"));
         assert!(!matches(r"^\bcat\b$", "scatter"));
     }

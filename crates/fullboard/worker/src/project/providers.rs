@@ -394,7 +394,7 @@ impl Provider {
                 }
             } else if value.chars().count() > 256 {
                 return Err(invalid(field, "Value must be a valid string and no longer than 256 chars"));
-            } else if *field == "domain" && !value.is_empty() && utopia_domains::Domain::new(value).is_err() {
+            } else if *field == "domain" && !value.is_empty() && !is_domain(value) {
                 return Err(invalid(field, "Value must be a valid domain"));
             }
             fields.insert((*storage).to_owned(), json!(value));
@@ -482,8 +482,10 @@ impl Provider {
                 return Err("Domain is required when enabling Okta OAuth2 provider.".into());
             }
         }
-        let implicit_enable = patch.enabled.is_none() && patch.native_enabled.is_none() && patch.native_ids.is_none();
-        if patch.enabled == Some(true) || implicit_enable {
+        // `Base::persistCredentials()` also tries an implicit enable when the
+        // request says nothing about either sign-in method, but it swallows that
+        // failure: only an explicit `enabled: true` reports why it cannot enable.
+        if patch.enabled == Some(true) {
             if php_empty(&app_id) || php_empty(&credential) {
                 return Err("Could not enable OAuth2 provider: Client ID and Client Secret are required when enabling OAuth2 provider.".into());
             }
@@ -539,6 +541,24 @@ fn enabled(settings: &Map<String, Value>, key: &str) -> bool {
 
 fn parameter_list(value: Option<&Value>) -> Option<Value> {
     value.filter(|value| value.as_array().is_some_and(|items| items.iter().all(Value::is_string))).cloned()
+}
+
+/// `Utopia\Validator\Domain::isValid()` with its default `hostnames: true`, as
+/// the reference provider routes construct it (`new Domain(allowEmpty: true)`):
+/// `filter_var($value, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)` and no
+/// trailing `.` or `-`. That is at most 253 bytes of dot-separated labels of 1
+/// to 63 ASCII letters, digits or hyphens, each starting and ending with a
+/// letter or a digit. `"0"` is PHP-`empty()` and therefore refused.
+pub(super) fn is_domain(value: &str) -> bool {
+    !value.is_empty()
+        && value != "0"
+        && value.len() <= 253
+        && value.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
 }
 
 fn invalid(field: &str, reason: &str) -> String {
@@ -755,6 +775,16 @@ mod tests {
             "Invalid `domain` param: Value must be a valid domain"
         );
         assert_eq!(
+            okta.patch(&map(json!({"domain": "https://trial-6400025.okta.com/"}))).expect_err("url as domain"),
+            "Invalid `domain` param: Value must be a valid domain"
+        );
+        assert!(okta.patch(&map(json!({"domain": "trial-6400025.okta.com"}))).is_ok());
+        assert!(okta.patch(&map(json!({"domain": ""}))).is_ok(), "allowEmpty");
+        assert!(is_domain("localhost") && is_domain("a-b.c1"));
+        for invalid in ["0", "a..b", ".a", "a.", "a-", "-a.b", "a-.b", "a_b.c", "é.com", &"a".repeat(64)] {
+            assert!(!is_domain(invalid), "{invalid} is not a domain");
+        }
+        assert_eq!(
             oidc.patch(&map(json!({"maxAge": -1}))).expect_err("maxAge"),
             "Invalid `maxAge` param: Value must be an integer between 0 and 9223372036854775807"
         );
@@ -820,6 +850,8 @@ mod tests {
             google.validate(&map(json!({"enabled": true})), &Map::new()).expect_err("credentials"),
             "Could not enable OAuth2 provider: Client ID and Client Secret are required when enabling OAuth2 provider."
         );
+        // An implicit enable that cannot complete is swallowed (Base::persistCredentials()).
+        assert!(google.validate(&map(json!({"clientId": "id"})), &Map::new()).is_ok());
         let oidc = find("oidc").expect("oidc");
         assert_eq!(
             oidc.validate(&map(json!({"enabled": true})), &Map::new()).expect_err("discovery"),

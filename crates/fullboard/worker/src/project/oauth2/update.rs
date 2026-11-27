@@ -15,7 +15,7 @@ use crate::{
 };
 
 use super::{
-    super::{COLUMNS, Project, console_proof},
+    super::{COLUMNS, Project, console_proof, providers},
     CATALOG, Format, GRANTED, Grant, PURPOSE, Provider, StoredSettings, legacy_write_grant, private_json, provider,
     settings,
 };
@@ -239,7 +239,7 @@ impl Patch {
                 }
             } else if value.chars().count() > 256 {
                 return Err(invalid(field, "Value must be a valid string and no longer than 256 chars"));
-            } else if *field == "domain" && !value.is_empty() && utopia_domains::Domain::new(value).is_err() {
+            } else if *field == "domain" && !value.is_empty() && !providers::is_domain(value) {
                 return Err(invalid(field, "Value must be a valid domain"));
             }
             secret_fields.insert((*key).to_owned(), json!(value));

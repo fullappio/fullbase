@@ -680,7 +680,12 @@ mod tests {
     fn retry_delay_doubles_and_is_capped() {
         assert_eq!(backoff_from(1_000, 1), 2_000);
         assert_eq!(backoff_from(1_000, 2), 4_000);
-        assert_eq!(backoff_from(1_000, 10), 60 * 60 * 1_000);
+        // The exponent stops at 10: 1 s * 2^10, then no further doubling.
+        assert_eq!(backoff_from(1_000, 10), 1_024_000);
+        assert_eq!(backoff_from(1_000, 50), 1_024_000);
+        assert_eq!(backoff_from(1_000, 0), 2_000);
+        // A larger base reaches the one-hour cap.
+        assert_eq!(backoff_from(10_000, 10), 60 * 60 * 1_000);
         assert_eq!(backoff_from(50, 3), 400);
     }
 

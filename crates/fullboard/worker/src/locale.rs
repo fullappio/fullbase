@@ -437,8 +437,14 @@ mod tests {
         // `fr` has its own file; `fr-ca` reuses it, as `app/init/locales.php` does.
         assert_eq!(translate("fr", "emails.verification.subject"), Some("Vérification du compte"));
         assert_eq!(translate("fr-ca", "emails.verification.subject"), Some("Vérification du compte"));
-        // `he` leaves many keys out; those resolve to English rather than a placeholder.
-        assert_eq!(translate("he", "emails.otpSession.subject"), Some(english));
+        // `he.json` has its own `otpSession.subject` but leaves `otpVerification.subject`
+        // out; the missing key resolves to the English text rather than a placeholder.
+        assert_eq!(translate("he", "emails.otpSession.subject"), Some("התחברות למערכת {{project}}"));
+        assert_eq!(
+            translate("he", "emails.otpVerification.subject"),
+            Some(translate("en", "emails.otpVerification.subject").unwrap())
+        );
+        assert_eq!(translate("en", "emails.otpVerification.subject"), Some("Verify your email for {{project}}"));
         assert_eq!(
             translate("ar-ma", "emails.magicSession.optionButton"),
             Some(translate("en", "emails.magicSession.optionButton").unwrap())
