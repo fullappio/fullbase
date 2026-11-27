@@ -893,6 +893,7 @@ fn compare<'a>(
     let is_json_b = is_json(&b);
     let data_a = a.body_mut().read_to_vec()?;
     let data_b = b.body_mut().read_to_vec()?;
+    dump_exchange(scenario, reference_status, &data_a, candidate_status, &data_b)?;
     if let Some(expected) = &scenario.expected_body_sha256
         && [&data_a, &data_b].iter().any(|body| format!("{:x}", Sha256::digest(body)) != *expected)
     {
@@ -1034,6 +1035,22 @@ fn trace_failure(scenario: &Scenario, differences: &[String], sides: [(u16, &Hea
         scenario.id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     std::fs::create_dir_all(&dir)?;
     std::fs::write(std::path::Path::new(&dir).join(format!("{name}.json")), serde_json::to_vec_pretty(&trace)?)?;
+    Ok(())
+}
+
+/// Writes both response bodies of one scenario under `FULLBOARD_PARITY_DUMP_DIR` when that
+/// variable names a directory. Diagnostic only: the comparison never reads these files.
+fn dump_exchange(scenario: &Scenario, status_a: u16, data_a: &[u8], status_b: u16, data_b: &[u8]) -> Result<()> {
+    let Some(dir) = std::env::var_os("FULLBOARD_PARITY_DUMP_DIR") else {
+        return Ok(());
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir)?;
+    for (side, status, data) in [("reference", status_a, data_a), ("candidate", status_b, data_b)] {
+        let mut file = File::create(dir.join(format!("{}.{side}", scenario.id)))?;
+        writeln!(file, "{status}")?;
+        file.write_all(data)?;
+    }
     Ok(())
 }
 
