@@ -1622,7 +1622,7 @@
       ]
     },
     {
-      "id": "schema_delete_indexed_refused",
+      "id": "schema_delete_indexed_column",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Delete.php:33:DELETE",
       "method": "DELETE",
       "path": "/v1/tablesdb/schema-delete-tables/tables/sd-parents/columns/indexed",
@@ -1630,13 +1630,10 @@
         "x-appwrite-project": "parity-schema-delete",
         "x-appwrite-key": "standard_synthetic_parity-schema-delete"
       },
-      "expected_status": 409,
-      "expect_json": {
-        "/type": "column_index_dependency"
-      }
+      "expected_status": 204
     },
     {
-      "id": "schema_delete_indexed_intact",
+      "id": "schema_delete_indexed_column_gone",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
       "method": "GET",
       "path": "/v1/tablesdb/schema-delete-tables/tables/sd-parents/columns/indexed",
@@ -1644,19 +1641,16 @@
         "x-appwrite-project": "parity-schema-delete",
         "x-appwrite-key": "standard_synthetic_parity-schema-delete"
       },
-      "expected_status": 200,
+      "expected_status": 404,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
       "expect_json": {
-        "/key": "indexed",
-        "/type": "string",
-        "/status": "available"
+        "/type": "column_not_found"
       },
-      "normalize_json_pointers": [
-        "/$createdAt",
-        "/$updatedAt"
-      ]
+      "normalize_json_pointers": []
     },
     {
-      "id": "schema_delete_index_intact",
+      "id": "schema_delete_index_follows_column",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Indexes/Get.php:32:GET",
       "method": "GET",
       "path": "/v1/tablesdb/schema-delete-tables/tables/sd-parents/indexes/by-indexed",
@@ -1664,18 +1658,13 @@
         "x-appwrite-project": "parity-schema-delete",
         "x-appwrite-key": "standard_synthetic_parity-schema-delete"
       },
-      "expected_status": 200,
+      "expected_status": 404,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
       "expect_json": {
-        "/key": "by-indexed",
-        "/status": "available",
-        "/columns": [
-          "indexed"
-        ]
+        "/type": "column_index_not_found"
       },
-      "normalize_json_pointers": [
-        "/$createdAt",
-        "/$updatedAt"
-      ]
+      "normalize_json_pointers": []
     },
     {
       "id": "schema_delete_missing_attribute",
