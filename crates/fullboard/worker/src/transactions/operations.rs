@@ -185,7 +185,8 @@ pub(super) async fn append(
     let input = match body.get("operations") {
         Some(Value::Array(items)) => items.as_slice(),
         None => &[],
-        Some(_) => return invalid_parameter("operations", "Value must be an array"),
+        // `ArrayList::getDescription()` before any item was checked: the `Operation` description is ''.
+        Some(_) => return invalid_parameter("operations", "Value must a valid array"),
     };
     if input.is_empty() {
         return http::error(400, "general_bad_request", "Operations array cannot be empty");
@@ -196,7 +197,8 @@ pub(super) async fn append(
         .collect::<std::result::Result<Vec<_>, _>>()
     {
         Ok(items) => items,
-        Err(message) => return invalid_parameter("operations", &message),
+        // `ArrayList::getDescription()` wraps the description of the item that failed.
+        Err(message) => return invalid_parameter("operations", &format!("Value must a valid array and {message}")),
     };
     let mut proof: Map<String, Value> = serde_json::from_str(args[1])?;
     let privileged = proof.contains_key("scopes");
