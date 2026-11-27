@@ -18,6 +18,8 @@ candidate's behaviour stays and the difference is a documented, deliberate diver
 | 8 | Timestamp text | `+00:00` offset | **Align** on output (`+00:00` everywhere); storage unchanged | Clients comparing or strictly parsing date strings see the reference text |
 | 9 | Upsert of a relationship list | Adds new links, never unlinks old ones (also in transactions and after rollback) | **Align** | Same resulting links after migration; `PATCH` updates keep replacing |
 | 10 | No-op upsert `$updatedAt` | Restamped on Legacy and TablesDB, unchanged on DocumentsDB and VectorsDB | **Align** per database type | Same ordering by `$updatedAt` after migration |
+| 11 | Reference bugs (500 answers, incomplete self-referential cascade, unformatted `%s` message, stale `$updatedAt` after session refresh, transaction self-conflict, `Wordpress` class-name case, empty role label, unstable GraphQL batch order) | Buggy answers | **Keep** the correct candidate answers (decided 2026-11-27) | Parity is complete except these documented reference bugs (`ab-parity.md` §20) |
+| 12 | Auth e-mail sender (`AUTH_EMAIL_FROM`) | Configured per instance | **Not configured for now** | Mail-sending routes answer 503 until a verified Email Sending sender is set; no redeploy needed |
+| 13 | Public hostnames | Per instance | **workers.dev**: API `fullboard.mbza.workers.dev`, Console on a second workers.dev subdomain | No custom domain for now |
 
-Cloudflare publication is not covered here: it needs a green final campaign and an explicit
-go from the owner (RFC §4).
+Cloudflare publication was approved by the owner on 2026-11-27 (`production-deployment.md`).
