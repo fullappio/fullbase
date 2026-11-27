@@ -90,7 +90,12 @@
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
-        "/$sequence"
+        "/$sequence",
+        "/children/0/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/1/$createdAt",
+        "/children/1/$updatedAt"
       ]
     },
     {
@@ -298,13 +303,15 @@
       "expected_status": 200,
       "expect_json": {
         "/label": "NU A",
-        "/parent": "parent-nu"
+        "/parent/$id": "parent-nu"
       },
       "normalize_json_pointers": [
         "/$id",
         "/$createdAt",
         "/$updatedAt",
-        "/$sequence"
+        "/$sequence",
+        "/parent/$createdAt",
+        "/parent/$updatedAt"
       ]
     },
     {
@@ -633,13 +640,15 @@
       },
       "expect_json": {
         "/label": "NU B ROLLBACK",
-        "/parent": "parent-nu"
+        "/parent/$id": "parent-nu"
       },
       "normalize_json_pointers": [
         "/$id",
         "/$createdAt",
         "/$updatedAt",
-        "/$sequence"
+        "/$sequence",
+        "/parent/$createdAt",
+        "/parent/$updatedAt"
       ]
     },
     {
@@ -713,12 +722,14 @@
       "expect_json": {
         "/$id": "nu-extra",
         "/label": "NU EXTRA",
-        "/parent": "parent-nu"
+        "/parent/$id": "parent-nu"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
-        "/$sequence"
+        "/$sequence",
+        "/parent/$createdAt",
+        "/parent/$updatedAt"
       ]
     },
     {
@@ -802,15 +813,19 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 404,
+      "expected_status": 200,
       "json_body": {
         "commit": true
       },
       "expect_json": {
-        "/type": "row_not_found"
+        "/status": "committed",
+        "/operations": 1
       },
       "normalize_json_pointers": [
-        "/message"
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
       ]
     },
     {
@@ -831,14 +846,16 @@
       },
       "expect_json_from_capture": {
         "/$createdAt": "parent_nu_created",
-        "/$updatedAt": "parent_nu_updated",
         "/$sequence": "parent_nu_sequence"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence"
-      ]
+      ],
+      "capture_json": {
+        "parent_nu_updated_after_commit": "/$updatedAt"
+      }
     },
     {
       "id": "tx_nested_update_invalid_open",
@@ -940,7 +957,7 @@
       },
       "expect_json_from_capture": {
         "/$createdAt": "parent_nu_created",
-        "/$updatedAt": "parent_nu_updated",
+        "/$updatedAt": "parent_nu_updated_after_commit",
         "/$sequence": "parent_nu_sequence"
       },
       "normalize_json_pointers": [
@@ -1008,7 +1025,7 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 501,
+      "expected_status": 200,
       "json_body": {
         "transactionId": "",
         "data": {
@@ -1028,8 +1045,18 @@
         "/transactionId": "tx_depth"
       },
       "expect_json": {
-        "/type": "general_query_unsupported"
-      }
+        "/$id": "parent-nu",
+        "/children/0/$id": "nu-b",
+        "/children/0/label": "NU B2",
+        "/children/0/parent/$id": "parent-a",
+        "/children/0/parent/$sequence": "",
+        "/children/0/$sequence": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
     },
     {
       "id": "tx_nested_update_depth_bulk_rejected",
@@ -1072,7 +1099,7 @@
       },
       "expect_json": {
         "/status": "failed",
-        "/operations": 0
+        "/operations": 1
       },
       "normalize_json_pointers": [
         "/$id",

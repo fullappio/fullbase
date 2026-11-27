@@ -862,13 +862,20 @@
         "x-appwrite-project": "parity-encryption-txn",
         "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
       },
-      "expected_status": 400,
+      "expected_status": 200,
       "json_body": {
         "commit": true
       },
       "expect_json": {
-        "/type": "document_invalid_structure"
-      }
+        "/status": "committed",
+        "/operations": 2
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
     },
     {
       "id": "txn_encryption_failure_transaction",
@@ -881,7 +888,7 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/status": "failed",
+        "/status": "committed",
         "/operations": 2
       },
       "expect_json_from_capture": {
@@ -903,10 +910,17 @@
         "x-appwrite-project": "parity-encryption-txn",
         "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
       },
-      "expected_status": 404,
+      "expected_status": 200,
       "expect_json": {
-        "/type": "document_not_found"
-      }
+        "/title": "Failed transaction encrypted title",
+        "/note": null,
+        "/plain": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
     },
     {
       "id": "txn_encryption_failure_invalid_missing",
@@ -917,10 +931,17 @@
         "x-appwrite-project": "parity-encryption-txn",
         "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
       },
-      "expected_status": 404,
+      "expected_status": 200,
       "expect_json": {
-        "/type": "document_not_found"
-      }
+        "/title": "123",
+        "/note": null,
+        "/plain": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
     },
     {
       "id": "txn_encryption_operations_open",

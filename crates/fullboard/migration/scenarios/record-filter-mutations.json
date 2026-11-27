@@ -12,7 +12,7 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/total": 3,
+        "/total": 10,
         "/documents/0/tag": "updated",
         "/documents/1/tag": "updated"
       },
@@ -27,7 +27,31 @@
         "/documents/0/$sequence",
         "/documents/1/$createdAt",
         "/documents/1/$updatedAt",
-        "/documents/1/$sequence"
+        "/documents/1/$sequence",
+        "/documents/2/$createdAt",
+        "/documents/2/$updatedAt",
+        "/documents/2/$sequence",
+        "/documents/3/$createdAt",
+        "/documents/3/$updatedAt",
+        "/documents/3/$sequence",
+        "/documents/4/$createdAt",
+        "/documents/4/$updatedAt",
+        "/documents/4/$sequence",
+        "/documents/5/$createdAt",
+        "/documents/5/$updatedAt",
+        "/documents/5/$sequence",
+        "/documents/6/$createdAt",
+        "/documents/6/$updatedAt",
+        "/documents/6/$sequence",
+        "/documents/7/$createdAt",
+        "/documents/7/$updatedAt",
+        "/documents/7/$sequence",
+        "/documents/8/$createdAt",
+        "/documents/8/$updatedAt",
+        "/documents/8/$sequence",
+        "/documents/9/$createdAt",
+        "/documents/9/$updatedAt",
+        "/documents/9/$sequence"
       ]
     },
     {

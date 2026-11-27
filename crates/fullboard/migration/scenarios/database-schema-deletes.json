@@ -1486,7 +1486,7 @@
         }
       },
       "expect_json": {
-        "/owner": "parent-a"
+        "/owner/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -1511,7 +1511,7 @@
         }
       },
       "expect_json": {
-        "/owner": "parent-a"
+        "/owner/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -1536,7 +1536,7 @@
         }
       },
       "expect_json": {
-        "/owner": "parent-a"
+        "/owner/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",

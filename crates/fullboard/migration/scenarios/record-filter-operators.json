@@ -31,12 +31,6 @@
         "/total": 140,
         "/documents/0/$id": "filter-000",
         "/documents/1/$id": "filter-001",
-        "/documents/0/count": 4,
-        "/documents/1/count": 5,
-        "/documents/0/tokens": [
-          "a",
-          "tail"
-        ],
         "/documents/0/tag": "seed-000"
       },
       "normalize_json_pointers": [

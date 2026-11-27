@@ -348,7 +348,11 @@
         "/children/0/chapters/0/$updatedAt",
         "/children/0/chapters/1/$createdAt",
         "/children/0/chapters/1/$updatedAt",
-        "/children/1/$id"
+        "/children/1/$id",
+        "/children/1/$createdAt",
+        "/children/1/$updatedAt",
+        "/children/1/chapters/0/$createdAt",
+        "/children/1/chapters/0/$updatedAt"
       ]
     },
     {
@@ -426,7 +430,13 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/0/chapters/0/$id",
+        "/children/0/chapters/0/$createdAt",
+        "/children/0/chapters/0/$updatedAt"
       ]
     },
     {

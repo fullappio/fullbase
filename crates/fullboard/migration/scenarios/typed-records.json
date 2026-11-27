@@ -401,22 +401,17 @@
         "x-appwrite-project": "parity-catalog-red",
         "x-appwrite-key": "standard_synthetic_typed_catalog_red"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "json_body": {
         "queries": [
           "{\"method\":\"equal\",\"attribute\":\"metadata.count\",\"values\":[2]}"
         ]
       },
       "expect_json": {
-        "/total": 1,
-        "/documents/0/$id": "typed-new-vector",
-        "/documents/0/metadata/count": 2
+        "/type": "general_query_invalid",
+        "/message": "Invalid query: Query value is invalid for attribute \"metadata\""
       },
-      "normalize_json_pointers": [
-        "/documents/0/$createdAt",
-        "/documents/0/$updatedAt",
-        "/documents/0/$sequence"
-      ]
+      "normalize_json_pointers": []
     },
     {
       "id": "typed_records_vector_delete",

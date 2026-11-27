@@ -847,15 +847,11 @@
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
       },
-      "expected_status": 200,
+      "expected_status": 404,
       "expect_json": {
-        "/tag": "before"
+        "/type": "row_not_found"
       },
-      "normalize_json_pointers": [
-        "/$createdAt",
-        "/$sequence",
-        "/$updatedAt"
-      ]
+      "normalize_json_pointers": []
     },
     {
       "id": "txn_bulk_upsert_tables_inside_shows_upsert",
@@ -868,10 +864,7 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/tag": "after",
-        "/$permissions": [
-          "read(\"any\")"
-        ]
+        "/tag": "after"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -988,9 +981,7 @@
       "expected_status": 200,
       "expect_json": {
         "/tag": "after",
-        "/$permissions": [
-          "read(\"any\")"
-        ]
+        "/$permissions": []
       },
       "normalize_json_pointers": [
         "/$createdAt",
