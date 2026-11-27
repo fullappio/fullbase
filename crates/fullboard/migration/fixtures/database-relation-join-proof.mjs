@@ -101,7 +101,8 @@ async function listWith(collection, queries, cookie, status = 200) {
 async function attribute(collection, type, definition) {
   await request("POST", `/databases/${database}/collections/${collection}/attributes/${type}`, {
     status: 202,
-    json: definition,
+    // Every non-relationship attribute route declares `required` non-optional in the reference.
+    json: type === "relationship" ? definition : { required: false, ...definition },
   });
   for (let attempt = 0; attempt < 120; attempt += 1) {
     const state = await request("GET", `/databases/${database}/collections/${collection}/attributes/${definition.key}`);

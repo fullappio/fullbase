@@ -328,7 +328,7 @@ const stackPattern =
   /panicked at|stack backtrace|RUST_BACKTRACE|worker\/src\/|src\/lib\.rs|\.rs:\d+|SQLITE_ERROR|D1_ERROR|Miniflare|at async |TypeError:|ReferenceError:/i;
 const sqlPattern = /sqlite_master|platform_projects|platform_users|syntax error|no such table|near "|SQL logic error/i;
 
-function checkInvariants(caseId, response, expected, { crossTenant = false, xml = false, edge5xx = false } = {}) {
+function checkInvariants(caseId, response, expected, { crossTenant = false, xml = false, edge5xx = false, html = false } = {}) {
   const problems = [];
   if (response.status >= 500 && !edge5xx) {
     problems.push(`5xx status ${response.status}`);
@@ -365,6 +365,9 @@ function checkInvariants(caseId, response, expected, { crossTenant = false, xml 
           problems.push(`error envelope: ${error.message}`);
         }
       }
+    } else if (html && media === "text/html") {
+      // Off the `/v1` routes the reference answers errors with its HTML error view
+      // (app/controllers/general.php:1574-1592); `//v1/...` is such a path.
     } else if (!xml && media !== "application/xml" && media !== "text/xml") {
       problems.push(`error content-type ${media || "(none)"}`);
     }
@@ -785,7 +788,7 @@ try {
     ["control_path", "GET", "/v1/users/%00", true],
     ["encoded_newline_path", "GET", "/v1/users/a%0d%0aX-Injected:%20yes", true],
   ]) {
-    await probe(id, method, path, { category: "validation", statuses: [400, 404] }, { edgeOk });
+    await probe(id, method, path, { category: "validation", statuses: [400, 404] }, { edgeOk, html: !path.startsWith("/v1/") });
   }
   // SigV4 authentication runs before the key is resolved, so an unsigned
   // traversal attempt is 403 AccessDenied and no path is ever resolved.

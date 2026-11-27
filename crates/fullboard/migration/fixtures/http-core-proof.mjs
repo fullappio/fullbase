@@ -416,7 +416,9 @@ try {
   assert.equal(get.headers.get("location"), consoleUrl + "/sign-in");
   const headRedirect = await request("HEAD", "/login", { key: false });
   assert.equal(headRedirect.status, 404);
-  assert.equal(headRedirect.headers.get("content-type"), "application/json; charset=UTF-8");
+  // `/login` is off the `/v1` routes, so the error is the reference HTML error
+  // view (app/controllers/general.php:1574-1592), still without a HEAD body.
+  assert.equal(headRedirect.headers.get("content-type"), "text/html; charset=UTF-8");
   assert.equal(headRedirect.text, "");
   passed("head_redirect_is_bodyless");
 
