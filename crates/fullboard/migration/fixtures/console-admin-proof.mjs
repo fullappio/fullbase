@@ -11,8 +11,8 @@
 //   - cross-project denial for a console grant, a project key and an
 //     organization header
 //   - admin-mode reads and writes (project model, preferences, databases)
-//   - service-disabled and REST-disabled 403s for guests and standard keys,
-//     with the privileged admin path still admitted
+//   - service-disabled and REST-disabled 403s for guests, with standard keys
+//     and the privileged admin path let through (reference isKey/isPrivileged)
 //   - the organization/projects helpers the Console calls (list, create,
 //     update, get, keys, transfers)
 //   - the alert unsubscribe page and one-click/JSON/DELETE mutations
@@ -601,8 +601,9 @@ try {
   passed("admin_mode_project_reads");
   passed("admin_mode_project_writes");
 
-  // 9. Service and protocol switches. Guests and standard keys get the
-  // reference 403; a privileged admin grant still reaches the service.
+  // 9. Service and protocol switches. Guests get the reference 403; a standard
+  // key and a privileged admin grant still reach the service, since both gates
+  // exempt `isPrivileged || isKey` (app/controllers/shared/api.php:538-555).
   for (const [name, projectId, scope] of [
     ["service", "disabled-project", "databases"],
     ["rest", "rest-off-project", "databases"],
@@ -614,8 +615,10 @@ try {
       project: projectId,
       headers: { "x-appwrite-key": name === "service" ? secrets.disabled : secrets.restoff },
     });
-    const keyedBody = await expectStatus(keyed, 403, `key ${name} gate`);
-    assert.equal(keyedBody.type, name === "service" ? "general_service_disabled" : "general_api_disabled");
+    // The key holds no `databases.read`: past the switch, its own scopes answer
+    // (step 9, app/controllers/shared/api.php:557-561), not the switch.
+    const keyedBody = await expectStatus(keyed, 401, `key passes the ${name} gate`);
+    assert.equal(keyedBody.type, "general_unauthorized_scope");
     const privileged = await adminRequest("/v1/databases", { cookie: cookies.owner, project: projectId });
     assert.equal(privileged.status, 200, `admin must reach a project with the ${name} switch off`);
     assert.equal((await json(privileged)).total, 0);

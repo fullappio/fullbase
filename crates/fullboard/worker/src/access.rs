@@ -750,17 +750,12 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
             crate::project::keys::record_access(&db, project, &digest, &sdk).await?;
         }
 
-        // A standard key is a server credential for this project, not a switch
-        // that reopens a service or protocol the project turned off. Ephemeral
-        // and dynamic keys stay exempt: they are the short-lived runtime grants
-        // a function or site receives, and the reference keeps them outside the
-        // control plane. The console/admin paths never reach this branch.
-        let standard = secret.split_once('_').is_none_or(|(kind, _)| kind == "standard");
-        if standard {
-            if let Some(denial) = project_enabled(&settings, scope, service)? {
-                return Ok(Access::Denied(denial));
-            }
-        }
+        // A project key passes a disabled service or protocol, like the reference:
+        // its service (step 8) and REST (step 8b) gates both exempt
+        // `isKey($roles)` (`app/controllers/shared/api.php:538-555`), and GraphQL's
+        // protocol gate does the same (`Modules/GraphQL/Http/Init.php:39-44`).
+        // Sessions and guests stay blocked below; owner decision 1 in
+        // `docs/product-decisions.md`.
 
         let scopes: Vec<String> = serde_json::from_str(&key.scopes)?;
         let permitted = match scope {

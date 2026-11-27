@@ -256,11 +256,17 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
     else {
         return Denial::ProjectNotFound.response();
     };
-    if settings.rest_enabled == 0 {
+    // A project key passes both switches, like the reference's `isKey($roles)`
+    // exemption (`app/controllers/shared/api.php:538-555`); `authorize` below
+    // still resolves the key and refuses an unknown one with 401, as the
+    // reference does before step 8 (`:147`). Owner decision 1.
+    let project_key =
+        request.headers().get("x-appwrite-key")?.is_some_and(|key| !key.is_empty() && !key.starts_with("account_"));
+    if !project_key && settings.rest_enabled == 0 {
         return Denial::ApiDisabled.response();
     }
     let services: Value = serde_json::from_str(&settings.services)?;
-    if services["webhooks"] == false {
+    if !project_key && services["webhooks"] == false {
         return Denial::ServiceDisabled.response();
     }
     let plan = http::format_plan(request, env)?;

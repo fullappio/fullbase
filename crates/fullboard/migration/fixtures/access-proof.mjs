@@ -4,7 +4,8 @@
 // core end to end:
 //   - standard key lifecycle (create through the console admin flow, use, revoke)
 //   - scope denial, cross-project denial and expired keys
-//   - the service/REST enablement gate for standard keys
+//   - the service/REST enablement gate: guests and sessions refused, project keys
+//     let through like the reference (app/controllers/shared/api.php:538-555)
 //   - the project scope catalog, including the rows.read and documents.read
 //     entries a project key may now be created with
 //   - ephemeral key delegation (scope and project boundaries)
@@ -604,12 +605,19 @@ try {
   }
   expect(await readDocument("doc-key-deny", {}), 404, "document_not_found", "guest_still_denied_key_private");
 
-  // Every Worker namespace consults the project service switch.
+  // A project key passes a disabled service: the reference exempts
+  // `isKey($roles)` from the service switch (app/controllers/shared/api.php:538-545).
   expect(
     await request("GET", "/v1/webhooks", { project: "access-proof-webhooks-off", key: keys.webhooksOff }),
+    200,
+    null,
+    "webhooks_service_disabled_key_passes",
+  );
+  expect(
+    await request("GET", "/v1/webhooks", { project: "access-proof-webhooks-off" }),
     403,
     "general_service_disabled",
-    "webhooks_service_disabled_for_key",
+    "webhooks_service_disabled_for_guest",
   );
   expect(
     await request("GET", "/v1/webhooks", { project: "access-proof-webhooks-on", key: keys.webhooksOn }),
@@ -837,14 +845,15 @@ try {
 
   // ---- service and protocol enablement for standard keys ------------------
 
-  // A disabled service is a project decision, not a gap a key fills. A session
-  // on the project is refused, and the standard key must be refused the same
-  // way; the key's own scopes stay intact for the services that are enabled.
+  // The reference lets a project key through a disabled service (step 8) and a
+  // disabled REST protocol (step 8b): both gates exempt `isKey($roles)`
+  // (app/controllers/shared/api.php:538-555). A session on the project is still
+  // refused. Owner decision 1 in docs/product-decisions.md.
   expect(
     await request("GET", "/v1/databases", { project: disabledService, key: keys.disabledService }),
-    403,
-    "general_service_disabled",
-    "key_refused_on_disabled_service",
+    200,
+    null,
+    "key_passes_disabled_service",
   );
   expect(
     await request("GET", "/v1/databases", { project: disabledService, session: disabledSession }),
@@ -860,13 +869,12 @@ try {
   );
   expect(
     await request("GET", "/v1/project", { project: restOff, key: keys.restOff }),
-    403,
-    "general_api_disabled",
-    "key_refused_when_rest_disabled",
+    200,
+    null,
+    "key_passes_disabled_rest",
   );
 
-  // Ephemeral keys remain the runtime grant the reference exempts from the
-  // control plane; only the standard key is held to the project switches.
+  // Ephemeral keys are keys too: the same exemption applies.
   const disabledEphemeral = await request("POST", "/v1/project/keys/ephemeral", {
     project: disabledService,
     key: keys.disabledService,
