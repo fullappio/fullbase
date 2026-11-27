@@ -69,8 +69,7 @@
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
-        "/$sequence",
-        "/eventAt"
+        "/$sequence"
       ],
       "expect_json": {
         "/$id": "operator-main",
@@ -147,7 +146,10 @@
             "$id": "tx-plain-new",
             "tag": "tx-plain-new",
             "count": 9,
-            "tokens": ["literal", "{\"method\":\"toggle\"}"]
+            "tokens": [
+              "literal",
+              "{\"method\":\"toggle\"}"
+            ]
           }
         ]
       },
@@ -282,7 +284,10 @@
       "expect_json": {
         "/tag": "tx-plain-new",
         "/count": 9,
-        "/tokens": ["literal", "{\"method\":\"toggle\"}"]
+        "/tokens": [
+          "literal",
+          "{\"method\":\"toggle\"}"
+        ]
       }
     },
     {
@@ -325,8 +330,7 @@
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
-        "/$sequence",
-        "/eventAt"
+        "/$sequence"
       ],
       "expect_json": {
         "/$id": "operator-main",

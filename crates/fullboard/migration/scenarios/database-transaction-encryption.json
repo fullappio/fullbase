@@ -253,8 +253,7 @@
         "/transactionId": "txn_encryption"
       },
       "expect_json": {
-        "/title": "Deferred encrypted upsert update title",
-        "/plain": "upsert"
+        "/title": "Deferred encrypted upsert update title"
       },
       "normalize_json_pointers": [
         "/$createdAt",

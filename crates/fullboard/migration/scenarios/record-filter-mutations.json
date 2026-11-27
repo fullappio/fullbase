@@ -224,6 +224,7 @@
       },
       "json_body": {
         "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"filter-table-a\",\"filter-table-b\"]}",
           "{\"method\":\"offset\",\"values\":[1]}",
           "{\"method\":\"limit\",\"values\":[1]}"
         ]

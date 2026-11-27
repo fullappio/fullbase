@@ -81,7 +81,7 @@
       "expected_status": 200,
       "json_body": {
         "data": {
-          "tag": "before"
+          "tag": "upsert-table-before"
         },
         "permissions": [
           "read(\"any\")"
@@ -116,7 +116,7 @@
       "expected_status": 200,
       "json_body": {
         "data": {
-          "tag": "after"
+          "tag": "upsert-table-after"
         }
       },
       "expect_json": {
@@ -125,7 +125,7 @@
         "/$permissions": [
           "read(\"any\")"
         ],
-        "/tag": "after"
+        "/tag": "upsert-table-after"
       },
       "normalize_json_pointers": [
         "/$sequence",

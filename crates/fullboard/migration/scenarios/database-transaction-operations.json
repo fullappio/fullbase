@@ -1448,7 +1448,9 @@
             "collectionId": "bulk-items",
             "action": "create",
             "documentId": "ops-rejected",
-            "data": {}
+            "data": {
+              "tag": "ops-rejected"
+            }
           }
         ]
       },
