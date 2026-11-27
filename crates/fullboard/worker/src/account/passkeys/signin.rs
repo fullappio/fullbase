@@ -81,16 +81,17 @@ pub(super) async fn authenticate(
     project: &str,
     key: Option<&str>,
 ) -> Result<Response> {
-    let input = match input::<Assertion>(request).await? {
+    let mut input = match input::<Assertion>(request).await? {
         Ok(input) => input,
         Err(response) => return Ok(response),
     };
     if !crate::databases::valid_id(&input.challenge_id) {
         return invalid_parameter("challengeId", "Value is not a valid identifier");
     }
-    if !input.credential.is_object() {
-        return invalid_parameter("credential", "Value must be a JSON object");
-    }
+    input.credential = match super::assoc_credential(input.credential) {
+        Ok(credential) => credential,
+        Err(response) => return response,
+    };
     let Some(settings) = settings(request, db, project).await? else {
         return tokens::invalid_token();
     };

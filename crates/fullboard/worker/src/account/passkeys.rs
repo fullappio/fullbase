@@ -302,6 +302,17 @@ fn audit(
     .bind_refs([project, user, passkey, action, stamp].map(D1Type::Text).iter())
 }
 
+/// The `credential` param's `Utopia\Validator\Assoc` check: a non-empty JSON
+/// object, or the empty array PHP decodes from `[]` (an empty `{}` reaches the
+/// reference as an object and is refused). Returns the credential to verify.
+fn assoc_credential(value: Value) -> std::result::Result<Value, Result<Response>> {
+    match value {
+        Value::Object(fields) if !fields.is_empty() => Ok(Value::Object(fields)),
+        Value::Array(items) if items.is_empty() => Ok(json!({})),
+        _ => Err(invalid_parameter("credential", "Value must be a valid object.")),
+    }
+}
+
 fn first<T: serde::de::DeserializeOwned>(result: &[worker::d1::D1Result]) -> Result<Option<T>> {
     let row = result.first().ok_or_else(|| worker::Error::RustError("missing passkey mutation result".to_owned()))?;
     Ok(row.results::<T>()?.into_iter().next())

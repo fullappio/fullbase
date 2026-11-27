@@ -225,17 +225,21 @@ pub(super) async fn verify(
     user: &SessionUser,
     id: &str,
 ) -> Result<Response> {
+    // Params are validated before the action reads the project's passkey policy.
+    let mut input = match input::<Verify>(request).await? {
+        Ok(input) => input,
+        Err(response) => return Ok(response),
+    };
+    input.credential = match super::assoc_credential(input.credential) {
+        Ok(credential) => credential,
+        Err(response) => return response,
+    };
     let Some(settings) = settings(request, db, &user.project_id).await? else {
         return tokens::invalid_token();
     };
     if !settings.configured() {
         return tokens::invalid_token();
     }
-    let input = match input::<Verify>(request).await? {
-        Ok(input) if input.credential.is_object() => input,
-        Ok(_) => return invalid_parameter("credential", "Value must be a JSON object"),
-        Err(response) => return Ok(response),
-    };
     let args = user.active_bindings(Date::now().as_millis());
     let Some(row) = db
         .prepare(format!(
