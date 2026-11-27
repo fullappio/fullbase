@@ -106,7 +106,7 @@
         "x-appwrite-project": "parity-proxy-a",
         "x-appwrite-key": "standard_synthetic_proxy_a_reader"
       },
-      "expected_status": 404,
+      "expected_status": 400,
       "expect_json": {
         "/type": "general_cursor_not_found"
       }
