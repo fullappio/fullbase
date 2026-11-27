@@ -265,6 +265,11 @@ try {
     "JPEG pixel data is byte-identical",
   );
   assert.equal(jpeg.model.sizeOriginal, strippedJpeg.bytes.length);
+  // Same bytes as the reference's ExifTool service: JFIF goes too, and the
+  // Exif keeps YCbCrPositioning beside the orientation (storage-upload-policy.json).
+  assert.ok(!strippedSegments.some((segment) => segment.marker === 0xe0), "JFIF APP0 is gone");
+  assert.equal(strippedJpeg.bytes.length, 353);
+  assert.equal(md5(strippedJpeg.bytes), "eba583150130ab9572ec38a6b8efad4e");
   passed("metadata_stripped_jpeg");
 
   const metadataPng = readFileSync(resolve(fixtures, "storage-policy-metadata.png"));
@@ -299,9 +304,32 @@ try {
   await upload("metadata.webp", metadataWebp, { fileId: "meta-webp" });
   const strippedWebp = await object("meta-webp");
   consistent("meta-webp", strippedWebp, "image/webp");
-  const expectedWebp = Buffer.concat([metadataWebp.subarray(0, 12), metadataWebp.subarray(46)]);
+  // The reference's ExifTool service (ghcr.io/appwrite/exiftool:0.1.1,
+  // `POST /strip`) answers this file with a VP8X header carrying the EXIF bit
+  // and the 100x100 canvas, an EXIF chunk that keeps only the orientation and
+  // YCbCrPositioning, and the untouched VP8 frame: 3580 bytes, MD5
+  // 301b518a7ae9cc581355e9551cb1a27b (storage-upload-policy.json).
+  const vp8Frame = metadataWebp.subarray(46);
+  assert.equal(vp8Frame.subarray(0, 4).toString("latin1"), "VP8 ");
+  const webpExif = Buffer.from(
+    "4d4d002a00000010457869664d657461000201120003000000010006000002130003000000010001000000000000",
+    "hex",
+  );
+  const webpChunk = (kind, data) => {
+    const header = Buffer.alloc(8);
+    header.write(kind, 0, "latin1");
+    header.writeUInt32LE(data.length, 4);
+    return Buffer.concat([header, data, Buffer.alloc(data.length % 2)]);
+  };
+  const expectedWebp = Buffer.concat([
+    Buffer.from("RIFF\0\0\0\0WEBP", "latin1"),
+    webpChunk("VP8X", Buffer.from("08000000630000630000", "hex")),
+    webpChunk("EXIF", webpExif),
+    vp8Frame,
+  ]);
   expectedWebp.writeUInt32LE(expectedWebp.length - 8, 4);
-  assert.ok(strippedWebp.bytes.equals(expectedWebp), "WebP chunks other than EXIF are untouched");
+  assert.ok(strippedWebp.bytes.equals(expectedWebp), "WebP keeps the frame and only the reference's EXIF subset");
+  assert.equal(md5(strippedWebp.bytes), "301b518a7ae9cc581355e9551cb1a27b");
   passed("metadata_stripped_webp");
 
   for (const [fileId, filename, magic] of [

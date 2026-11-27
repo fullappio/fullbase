@@ -548,36 +548,55 @@ fn strip_metadata(mime: &str, bytes: &[u8]) -> std::result::Result<Option<Vec<u8
     }
 }
 
+/// One JPEG marker segment before the scan: its marker and the byte range of
+/// the whole segment, marker included.
+struct JpegSegment {
+    marker: u8,
+    start: usize,
+    end: usize,
+}
+
+impl JpegSegment {
+    fn payload<'a>(&self, bytes: &'a [u8]) -> &'a [u8] {
+        bytes.get(self.start + 4..self.end).unwrap_or_default()
+    }
+}
+
+/// Rewrites a JPEG the way the reference's ExifTool service does
+/// (`-all= -tagsfromfile @ -icc_profile -orientation`), checked byte for byte
+/// against `ghcr.io/appwrite/exiftool:0.1.1`:
+///
+/// - every APPn segment and comment goes, JFIF included, except the Adobe
+///   APP14 segment, which carries the color transform;
+/// - the first Exif APP1 is rewritten in place as a big-endian IFD0 holding
+///   only the orientation (any value 1 to 8, 1 included) and the mandatory
+///   `YCbCrPositioning` = 1; without an orientation no Exif is left;
+/// - a valid ICC profile is written back, at its first APP marker from the
+///   Exif position on, or right after the rewritten Exif.
 fn strip_jpeg(bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, ()> {
     const SOI: [u8; 2] = [0xFF, 0xD8];
     const EOI: [u8; 2] = [0xFF, 0xD9];
     if !bytes.starts_with(&SOI) {
         return Err(());
     }
-    let mut out = Vec::with_capacity(bytes.len());
-    out.extend_from_slice(&SOI);
+    let mut segments = Vec::new();
     let mut offset = 2;
-    let mut changed = false;
-    let mut orientation_written = false;
-    while offset < bytes.len() {
-        if bytes[offset] != 0xFF {
+    let scan = loop {
+        if offset >= bytes.len() || bytes[offset] != 0xFF {
             return Err(());
         }
+        let start = offset;
         while bytes.get(offset) == Some(&0xFF) {
             offset += 1;
         }
         let Some(&marker) = bytes.get(offset) else { return Err(()) };
         offset += 1;
-        if marker == 0x00 || marker == 0xD8 {
-            return Err(());
-        }
-        if marker == 0xD9 {
-            // The EOI marker can only follow a scan; reaching it here means
-            // the file ended before any image data.
+        // A second SOI, a stuffed zero or an EOI before any scan is not an image.
+        if marker == 0x00 || marker == 0xD8 || marker == 0xD9 {
             return Err(());
         }
         if (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
-            out.extend_from_slice(&[0xFF, marker]);
+            segments.push(JpegSegment { marker, start, end: offset });
             continue;
         }
         let Some(length) = bytes.get(offset..offset + 2) else { return Err(()) };
@@ -590,34 +609,95 @@ fn strip_jpeg(bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, ()> {
             return Err(());
         }
         if marker == 0xDA {
-            out.extend_from_slice(&[0xFF, marker]);
-            out.extend_from_slice(&bytes[offset..]);
             if !bytes[segment_end..].windows(2).any(|window| window == EOI) {
                 return Err(());
             }
-            return if changed { Ok(Some(out)) } else { Ok(None) };
+            break start;
         }
-        let metadata = matches!(marker, 0xE1 | 0xE3..=0xED | 0xEF | 0xFE);
-        if metadata {
-            changed = true;
-            // Keep the orientation so a preview after stripping still turns
-            // the picture the right way. Everything else is discarded.
-            if marker == 0xE1
-                && !orientation_written
-                && let Some(payload) = bytes.get(offset + 2..segment_end)
-                && let Some(tiff) = payload.strip_prefix(b"Exif\0\0")
-                && let Some(orientation) = exif_orientation(tiff).filter(|orientation| *orientation != 1)
-            {
-                write_jpeg_exif(&mut out, orientation);
-                orientation_written = true;
-            }
-        } else {
-            out.extend_from_slice(&[0xFF, marker]);
-            out.extend_from_slice(&bytes[offset..segment_end]);
-        }
+        // Normalize the fill bytes: the segment is copied from its marker.
+        segments.push(JpegSegment { marker, start: offset - 2, end: segment_end });
         offset = segment_end;
+    };
+    let exif_index =
+        segments.iter().position(|segment| segment.marker == 0xE1 && segment.payload(bytes).starts_with(b"Exif\0\0"));
+    let orientation = exif_index.and_then(|index| exif_orientation(&segments[index].payload(bytes)[6..]));
+    let icc = jpeg_icc_profile(bytes, &segments);
+    let mut icc_written = icc.is_none();
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(&SOI);
+    for (index, segment) in segments.iter().enumerate() {
+        let app = (0xE0..=0xEF).contains(&segment.marker);
+        if Some(index) == exif_index
+            && let Some(orientation) = orientation
+        {
+            let mut payload = b"Exif\0\0".to_vec();
+            payload.extend_from_slice(&exiftool_ifd0(orientation, false));
+            write_jpeg_segment(&mut out, 0xE1, &payload);
+        }
+        if !icc_written && app && !matches!(segment.marker, 0xE0 | 0xEE) && exif_index.is_none_or(|exif| index >= exif)
+        {
+            icc.iter().flatten().for_each(|chunk| write_jpeg_segment(&mut out, 0xE2, chunk));
+            icc_written = true;
+        }
+        let adobe = segment.marker == 0xEE && segment.payload(bytes).starts_with(b"Adobe");
+        if adobe || !(app || segment.marker == 0xFE) {
+            out.extend_from_slice(&bytes[segment.start..segment.end]);
+        }
     }
-    Err(())
+    if !icc_written {
+        icc.iter().flatten().for_each(|chunk| write_jpeg_segment(&mut out, 0xE2, chunk));
+    }
+    out.extend_from_slice(&bytes[scan..]);
+    if out == bytes { Ok(None) } else { Ok(Some(out)) }
+}
+
+/// The APP2 `ICC_PROFILE` payloads in sequence order, when they reassemble into
+/// a profile ExifTool accepts; ExifTool drops any other.
+fn jpeg_icc_profile(bytes: &[u8], segments: &[JpegSegment]) -> Option<Vec<Vec<u8>>> {
+    let mut chunks = segments
+        .iter()
+        .filter(|segment| segment.marker == 0xE2)
+        .map(|segment| segment.payload(bytes))
+        .filter(|payload| payload.starts_with(b"ICC_PROFILE\0") && payload.len() >= 14)
+        .collect::<Vec<_>>();
+    chunks.sort_by_key(|payload| payload[12]);
+    let profile = chunks.iter().flat_map(|payload| payload[14..].iter().copied()).collect::<Vec<_>>();
+    valid_icc_profile(&profile).then(|| chunks.iter().map(|payload| payload.to_vec()).collect())
+}
+
+/// ExifTool's `ValidateICC`: a known profile class, and a color space and a
+/// connection space it recognizes.
+fn valid_icc_profile(profile: &[u8]) -> bool {
+    const CLASSES: [&[u8; 4]; 8] = [b"scnr", b"mntr", b"prtr", b"link", b"spac", b"abst", b"nmcl", b"nkpf"];
+    const SPACES: [&[u8; 4]; 12] = [
+        b"XYZ ",
+        b"Lab ",
+        b"Luv ",
+        b"YCbr",
+        b"Yxy ",
+        b"RGB ",
+        b"GRAY",
+        b"HSV ",
+        b"HLS ",
+        b"CMYK",
+        b"CMY ",
+        b"\0\0\0\0",
+    ];
+    let space = |value: &[u8]| {
+        SPACES.iter().any(|known| value == known.as_slice())
+            || value.starts_with(b"nc")
+            || (value.ends_with(b"CLR") && matches!(value[0], b'2'..=b'9' | b'A'..=b'F'))
+    };
+    profile.len() >= 24
+        && CLASSES.iter().any(|class| &profile[12..16] == class.as_slice())
+        && space(&profile[16..20])
+        && space(&profile[20..24])
+}
+
+fn write_jpeg_segment(out: &mut Vec<u8>, marker: u8, payload: &[u8]) {
+    out.extend_from_slice(&[0xFF, marker]);
+    out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+    out.extend_from_slice(payload);
 }
 
 fn strip_png(bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, ()> {
@@ -795,6 +875,11 @@ fn skip_gif_sub_blocks(bytes: &[u8], mut offset: usize) -> Option<usize> {
     }
 }
 
+/// Rewrites a WebP the way the reference's ExifTool service does (see
+/// `strip_jpeg`): XMP goes; the first EXIF chunk is rewritten in place with
+/// only the orientation and `YCbCrPositioning`, or dropped without an
+/// orientation; the VP8X header gains the EXIF bit (and is created, with the
+/// frame's canvas, for a simple file) and loses the XMP bit.
 fn strip_webp(bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, ()> {
     if bytes.len() < 12 || bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WEBP") {
         return Err(());
@@ -803,46 +888,82 @@ fn strip_webp(bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, ()> {
     if (declared as usize).checked_add(8) != Some(bytes.len()) {
         return Err(());
     }
-    let mut out = Vec::with_capacity(bytes.len());
-    out.extend_from_slice(b"RIFF\0\0\0\0WEBP");
+    // (kind, data range, chunk end including the padding byte)
+    let mut chunks = Vec::new();
     let mut offset = 12;
-    let mut changed = false;
     while offset < bytes.len() {
         if offset + 8 > bytes.len() {
             return Err(());
         }
-        let Some(kind) = bytes.get(offset..offset + 4) else { return Err(()) };
         let Some(length) = read_u32(bytes, offset + 4, true) else { return Err(()) };
         let length = length as usize;
-        let Some(data_start) = offset.checked_add(8) else { return Err(()) };
+        let data_start = offset + 8;
         let Some(data_end) = data_start.checked_add(length) else { return Err(()) };
         let Some(padded_end) = data_end.checked_add(length & 1) else { return Err(()) };
         if padded_end > bytes.len() {
             return Err(());
         }
-        match kind {
-            b"EXIF" | b"XMP " => changed = true,
-            b"VP8X" => {
-                let Some(flags) = bytes.get(data_start).copied() else { return Err(()) };
-                // Clear the EXIF and XMP feature bits as their chunks go away.
-                let filtered = flags & !0x0C;
-                if filtered != flags {
-                    changed = true;
-                }
-                let mut data = bytes[data_start..data_end].to_vec();
-                data[0] = filtered;
-                write_webp_chunk(&mut out, kind, &data);
-            }
-            _ => out.extend_from_slice(&bytes[offset..padded_end]),
-        }
+        chunks.push((&bytes[offset..offset + 4], data_start..data_end, offset..padded_end));
         offset = padded_end;
     }
-    if !changed {
-        return Ok(None);
+    let orientation = chunks.iter().find(|(kind, ..)| *kind == b"EXIF").and_then(|(_, data, _)| {
+        let tiff = &bytes[data.clone()];
+        exif_orientation(tiff.strip_prefix(b"Exif\0\0").unwrap_or(tiff))
+    });
+    let mut out = Vec::with_capacity(bytes.len() + 64);
+    out.extend_from_slice(b"RIFF\0\0\0\0WEBP");
+    let has_header = chunks.first().is_some_and(|(kind, ..)| *kind == b"VP8X");
+    if !has_header && orientation.is_some() {
+        let Some((width, height)) = webp_canvas(bytes, &chunks) else { return Err(()) };
+        let mut header = vec![0x08, 0, 0, 0];
+        header.extend_from_slice(&(width - 1).to_le_bytes()[..3]);
+        header.extend_from_slice(&(height - 1).to_le_bytes()[..3]);
+        write_webp_chunk(&mut out, b"VP8X", &header);
+    }
+    let mut exif_written = false;
+    for (kind, data, chunk) in &chunks {
+        match *kind {
+            b"XMP " => {}
+            b"EXIF" => {
+                if let Some(orientation) = orientation.filter(|_| !exif_written) {
+                    write_webp_chunk(&mut out, b"EXIF", &exiftool_ifd0(orientation, true));
+                    exif_written = true;
+                }
+            }
+            b"VP8X" => {
+                let mut header = bytes[data.clone()].to_vec();
+                let Some(flags) = header.first_mut() else { return Err(()) };
+                *flags &= !0x0C;
+                if orientation.is_some() {
+                    *flags |= 0x08;
+                }
+                write_webp_chunk(&mut out, b"VP8X", &header);
+            }
+            _ => out.extend_from_slice(&bytes[chunk.clone()]),
+        }
     }
     let riff = (out.len() - 8) as u32;
     out[4..8].copy_from_slice(&riff.to_le_bytes());
-    Ok(Some(out))
+    if out == bytes { Ok(None) } else { Ok(Some(out)) }
+}
+
+/// The canvas of a simple (VP8 or VP8L) WebP, from its first frame header.
+fn webp_canvas(bytes: &[u8], chunks: &[(&[u8], std::ops::Range<usize>, std::ops::Range<usize>)]) -> Option<(u32, u32)> {
+    chunks.iter().find_map(|(kind, data, _)| {
+        let data = &bytes[data.clone()];
+        match *kind {
+            b"VP8 " if data.get(3..6) == Some(&[0x9D, 0x01, 0x2A]) => {
+                let width = u32::from(read_u16(data, 6, true)? & 0x3FFF);
+                let height = u32::from(read_u16(data, 8, true)? & 0x3FFF);
+                (width > 0 && height > 0).then_some((width, height))
+            }
+            b"VP8L" if data.first() == Some(&0x2F) => {
+                let bits = read_u32(data, 1, true)?;
+                Some(((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1))
+            }
+            _ => None,
+        }
+    })
 }
 
 fn write_webp_chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
@@ -901,13 +1022,28 @@ fn minimal_exif(orientation: u16) -> Vec<u8> {
     exif
 }
 
-fn write_jpeg_exif(out: &mut Vec<u8>, orientation: u16) {
-    let exif = minimal_exif(orientation);
-    let length = (exif.len() + 8) as u16;
-    out.extend_from_slice(&[0xFF, 0xE1]);
-    out.extend_from_slice(&length.to_be_bytes());
-    out.extend_from_slice(b"Exif\0\0");
-    out.extend_from_slice(&exif);
+/// The IFD0 ExifTool writes once every other tag is gone: big-endian, the
+/// orientation and the mandatory `YCbCrPositioning` (centered). In a WebP
+/// EXIF chunk ExifTool puts the directory behind an `ExifMeta` pad.
+fn exiftool_ifd0(orientation: u16, webp: bool) -> Vec<u8> {
+    let mut exif = Vec::with_capacity(46);
+    exif.extend_from_slice(b"MM\x00\x2A");
+    if webp {
+        exif.extend_from_slice(&16u32.to_be_bytes());
+        exif.extend_from_slice(b"ExifMeta");
+    } else {
+        exif.extend_from_slice(&8u32.to_be_bytes());
+    }
+    exif.extend_from_slice(&2u16.to_be_bytes());
+    for (tag, value) in [(0x0112u16, orientation), (0x0213, 1)] {
+        exif.extend_from_slice(&tag.to_be_bytes());
+        exif.extend_from_slice(&3u16.to_be_bytes());
+        exif.extend_from_slice(&1u32.to_be_bytes());
+        exif.extend_from_slice(&value.to_be_bytes());
+        exif.extend_from_slice(&[0, 0]);
+    }
+    exif.extend_from_slice(&0u32.to_be_bytes());
+    exif
 }
 
 fn read_u16(bytes: &[u8], offset: usize, little: bool) -> Option<u16> {
@@ -1345,4 +1481,75 @@ fn escape_svg_attribute(value: &str, out: &mut String, limit: usize) -> std::res
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use md5::{Digest, Md5};
+
+    use super::{strip_jpeg, strip_webp};
+
+    const TAGGED_JPEG: &[u8] = include_bytes!("../../../../migration/fixtures/storage-policy-tagged.jpg");
+    const TAGGED_WEBP: &[u8] = include_bytes!("../../../../migration/fixtures/storage-policy-metadata.webp");
+
+    fn md5(bytes: &[u8]) -> String {
+        format!("{:x}", Md5::digest(bytes))
+    }
+
+    fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = vec![0xFF, marker];
+        out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(payload);
+        out
+    }
+
+    // Digests and sizes of `ghcr.io/appwrite/exiftool:0.1.1` (the reference's
+    // `_APP_EXIFTOOL_HOST`) answering `POST /strip` with these fixtures; the
+    // reference stores the same bytes (storage-upload-policy.json).
+    #[test]
+    fn jpeg_matches_the_reference_exiftool() {
+        let stripped = strip_jpeg(TAGGED_JPEG).unwrap().unwrap();
+        assert_eq!(stripped.len(), 353);
+        assert_eq!(md5(&stripped), "eba583150130ab9572ec38a6b8efad4e");
+    }
+
+    #[test]
+    fn webp_matches_the_reference_exiftool() {
+        let stripped = strip_webp(TAGGED_WEBP).unwrap().unwrap();
+        assert_eq!(stripped.len(), 3580);
+        assert_eq!(md5(&stripped), "301b518a7ae9cc581355e9551cb1a27b");
+    }
+
+    #[test]
+    fn jpeg_keeps_adobe_in_place_and_moves_the_profile_after_exif() {
+        // ExifTool answers Adobe, ICC, Exif(orientation 1), JFIF, COM, DQT with
+        // Adobe, Exif(1 + YCbCrPositioning), ICC, DQT.
+        let mut profile = vec![0u8; 132];
+        profile[12..24].copy_from_slice(b"mntrRGB XYZ ");
+        let icc = segment(0xE2, &[b"ICC_PROFILE\0\x01\x01".as_slice(), &profile].concat());
+        let adobe = segment(0xEE, b"Adobe\0\x64\0\0\0\0\x01");
+        let exif = segment(0xE1, b"Exif\0\0MM\0\x2A\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x01\0\0\0\0\0\0");
+        let jfif = segment(0xE0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0");
+        let comment = segment(0xFE, b"note");
+        let tables = segment(0xDB, &[0u8; 65]);
+        let scan = [0xFF, 0xDA, 0x00, 0x02, 0x00, 0xFF, 0xD9];
+        let input = [&[0xFF, 0xD8][..], &adobe, &icc, &exif, &jfif, &comment, &tables, &scan].concat();
+        let written = segment(
+            0xE1,
+            b"Exif\0\0MM\0\x2A\0\0\0\x08\0\x02\x01\x12\0\x03\0\0\0\x01\0\x01\0\0\x02\x13\0\x03\0\0\0\x01\0\x01\0\0\0\0\0\0",
+        );
+        let expected = [&[0xFF, 0xD8][..], &adobe, &written, &icc, &tables, &scan].concat();
+        assert_eq!(strip_jpeg(&input).unwrap().unwrap(), expected);
+    }
+
+    #[test]
+    fn jpeg_without_orientation_keeps_no_exif_and_drops_jfif() {
+        let jfif = segment(0xE0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0");
+        let exif = segment(0xE1, b"Exif\0\0MM\0\x2A\0\0\0\x08\0\x01\x01\x28\0\x03\0\0\0\x01\0\x02\0\0\0\0\0\0");
+        let tables = segment(0xDB, &[0u8; 65]);
+        let scan = [0xFF, 0xDA, 0x00, 0x02, 0x00, 0xFF, 0xD9];
+        let input = [&[0xFF, 0xD8][..], &jfif, &exif, &tables, &scan].concat();
+        let expected = [&[0xFF, 0xD8][..], &tables, &scan].concat();
+        assert_eq!(strip_jpeg(&input).unwrap().unwrap(), expected);
+    }
 }
