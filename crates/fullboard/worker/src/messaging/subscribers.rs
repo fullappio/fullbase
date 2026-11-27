@@ -11,7 +11,7 @@ use crate::{
     collections::decode_id,
     database_queries::Catalog,
     databases::valid_id,
-    http,
+    http, permissions, session,
 };
 
 use super::{Grant, Route, Stored, create_id, json_response, page, topic_missing};
@@ -166,7 +166,7 @@ async fn create(request: &mut Request, db: &D1Database, grant: &Grant, topic: &s
             "SELECT CASE
           WHEN NOT ({gate}) THEN 'denied'
           WHEN NOT EXISTS (SELECT 1 FROM platform_messaging_topics WHERE project_id=?1 AND id=?4) THEN 'topic'
-          WHEN NOT {topic_granted} THEN 'denied'
+          WHEN NOT {topic_granted} THEN 'subscribe'
           WHEN (SELECT count(*) {TARGETS})<>1 THEN 'target'
           WHEN NOT EXISTS (SELECT 1 {TARGETS} AND target.provider_type IN ('email','sms','push')) THEN 'type'
           ELSE 'duplicate' END AS reason WHERE ?3 IS NOT NULL"
@@ -177,6 +177,7 @@ async fn create(request: &mut Request, db: &D1Database, grant: &Grant, topic: &s
         let reason = rows[3].results::<Failure>()?.into_iter().next().map(|result| result.reason);
         return match reason.as_deref() {
             Some("denied") => Denial::Unauthorized.response(),
+            Some("subscribe") => subscribe_denied(request, db, &grant.project, topic).await,
             Some("topic") => topic_missing(),
             Some("target") => http::error(404, "user_target_not_found", "The target could not be found."),
             Some("type") => http::error(400, "target_provider_invalid_type", "Target has an invalid provider type."),
@@ -194,6 +195,21 @@ async fn create(request: &mut Request, db: &D1Database, grant: &Grant, topic: &s
 #[derive(serde::Deserialize)]
 struct Failure {
     reason: String,
+}
+
+/// The reference checks `Input('subscribe', $topic->subscribe)` and answers
+/// with the Authorization description (Topics/Subscribers/Create.php:80).
+async fn subscribe_denied(request: &Request, db: &D1Database, project: &str, topic: &str) -> Result<Response> {
+    let subscribe = db
+        .prepare("SELECT subscribe FROM platform_messaging_topics WHERE project_id=?1 AND id=?2")
+        .bind_refs([D1Type::Text(project), D1Type::Text(topic)].iter())?
+        .first::<String>(Some("subscribe"))
+        .await?
+        .and_then(|roles| serde_json::from_str::<Vec<String>>(&roles).ok())
+        .unwrap_or_default();
+    let session = session::resolve(request, db, project).await?;
+    let roles = permissions::caller_roles(session.as_ref())?;
+    http::error(401, "user_unauthorized", &permissions::authorization_message("subscribe", &roles, &subscribe))
 }
 
 fn subscriber_missing() -> Result<Response> {

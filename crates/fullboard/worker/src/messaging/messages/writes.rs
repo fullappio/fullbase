@@ -344,14 +344,13 @@ impl Write<'_> {
         let target_ok = target_check.bind_refs(args.iter().chain([&id, &data]))?.first::<i32>(Some("valid")).await?;
         if target_ok != Some(1) {
             let channel = self.channel.name();
-            return Ok(Err(http::error(
-                400,
-                &format!("message_target_not_{channel}"),
-                &format!(
-                    "Message with the target ID is not {} {channel} target.",
-                    if channel == "email" { "an" } else { "a" }
-                ),
-            )?));
+            // app/config/errors.php MESSAGE_TARGET_NOT_{EMAIL,SMS,PUSH}.
+            let description = match channel {
+                "email" => "Message with the target ID is not an email target.",
+                "sms" => "Message with the target ID is not an SMS target.",
+                _ => "Message with the target ID is not a push target.",
+            };
+            return Ok(Err(http::error(400, &format!("message_target_not_{channel}"), description)?));
         }
         if let Some(failure) = self.db
             .prepare(format!("SELECT failure,image FROM ({ASSETS}) WHERE failure<>0 AND ?2 IS NOT NULL AND ?3 IS NOT NULL AND ?4 IS NOT NULL LIMIT 1"))

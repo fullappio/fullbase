@@ -187,7 +187,9 @@ impl Settings {
                     .filter(|value| !value.is_null())
                     .map(service_account)
                     .transpose()
-                    .map_err(|message| (field, message))?,
+                    // `Nullable(FCM)` on both Fcm/Create.php and Fcm/Update.php
+                    // appends " or null" to the inner description.
+                    .map_err(|message| (field, format!("{message} or null")))?,
                 _ => text(input, field, if field == "region" { 128 } else { 0 })?
                     .filter(|value| value != "0" || create && matches!(field, "username" | "password"))
                     .or_else(|| (create && matches!(field, "username" | "password")).then(String::new))

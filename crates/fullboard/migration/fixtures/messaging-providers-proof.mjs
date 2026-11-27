@@ -544,6 +544,16 @@ try {
     json: { providerId: "proof-bad-fcm", name: "Bad FCM", serviceAccountJSON: { type: "authorized_user" } },
     status: 400,
   });
+  // Nullable(FCM) appends " or null", as the frozen reference answers it.
+  await api(project, key, "POST", "/v1/messaging/providers/fcm", {
+    json: { providerId: "proof-empty-fcm", name: "Empty FCM", serviceAccountJSON: {} },
+    status: 400,
+  }).then((body) =>
+    assert.equal(
+      body.message,
+      "Invalid `serviceAccountJSON` param: FCM service account JSON must include a non-empty 'type' field, which identifies the credentials as a Google service account. or null",
+    ),
+  );
   await api(project, key, "PATCH", "/v1/messaging/providers/smtp/proof-smtp", {
     json: { host: "127.0.0.1:587" },
     status: 400,

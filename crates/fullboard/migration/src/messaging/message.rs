@@ -70,6 +70,12 @@ impl Message {
         let delivered_at = self.delivered_at.as_deref().filter(|date| !date.is_empty());
         delivered_at.map(timestamp).transpose().map_err(|_| "invalid delivery date")?;
         let errors = self.delivery_errors.as_ref().map(|errors| json!(errors).to_string());
+        // The reference dispatches a scheduled message from its `schedules`
+        // document (Tasks/ScheduleMessages.php): a message without a
+        // `scheduleInternalId` has none in the export and is never sent.
+        let schedule_internal_id = self.schedule_internal_id.as_deref().filter(|id| !id.is_empty());
+        let dispatch_due =
+            (self.status == "scheduled" && schedule_internal_id.is_some()).then_some(scheduled_at_ms).flatten();
         let nullable = |text: Option<&str>| text.map_or_else(|| "NULL".to_owned(), literal);
         let fields = [
             literal(project),
@@ -85,7 +91,7 @@ impl Message {
             literal(&recipients[2]),
             nullable(scheduled_at),
             integer(scheduled_at_ms),
-            integer((self.status == "scheduled").then_some(scheduled_at_ms).flatten()),
+            integer(dispatch_due),
             nullable(self.schedule_id.as_deref()),
             nullable(self.schedule_internal_id.as_deref()),
             nullable(delivered_at),

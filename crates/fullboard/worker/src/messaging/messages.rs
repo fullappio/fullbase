@@ -128,7 +128,7 @@ fn model_with_data(data: &str) -> String {
     format!(
         "json_object('$id',id,'$createdAt',created_at,'$updatedAt',updated_at,
          'providerType',provider_type,'topics',json(topics),'users',json(users),'targets',json(targets),
-         'scheduledAt',scheduled_at,'deliveredAt',delivered_at,'deliveryErrors',json(delivery_errors),
+         'scheduledAt',scheduled_at,'deliveredAt',delivered_at,'deliveryErrors',coalesce(json(delivery_errors),json('[]')),
          'deliveredTotal',delivered_total,'status',status,'data',json({data}))"
     )
 }
