@@ -1,6 +1,6 @@
-{"projectId":"parity-usage-a","event":{"sequence":8611,"metric":"network.requests","time":"2026-05-04T00:00:00.000+00:00","value":12,"dimensions":{"path":"/v1/users","method":"GET","status":"200"}}}
-{"projectId":"parity-usage-a","event":{"sequence":8612,"metric":"network.requests","time":"2026-05-04T00:00:30.000+00:00","value":8,"dimensions":{"path":"/v1/users","method":"GET","status":"200"}}}
-{"projectId":"parity-usage-a","event":{"sequence":8613,"metric":"network.requests","time":"2026-05-04T00:01:00.000+00:00","value":3,"dimensions":{"path":"/v1/storage/files","method":"POST","status":"201"}}}
-{"projectId":"parity-usage-a","gauge":{"sequence":8614,"metric":"storage","time":"2026-05-04T00:00:00.000+00:00","value":4096,"dimensions":{"resourceId":"videos","resourceType":"bucket"}}}
-{"projectId":"parity-usage-b","event":{"sequence":8621,"metric":"network.requests","time":"2026-05-04T00:00:00.000+00:00","value":99,"dimensions":{"path":"/v1/teams","method":"GET","status":"200"}}}
-{"projectId":"parity-usage-b","gauge":{"sequence":8622,"metric":"storage","time":"2026-05-04T00:00:00.000+00:00","value":7,"dimensions":{"resourceId":"foreign","resourceType":"bucket"}}}
+{"projectId":"parity-usage-a","event":{"sequence":8611,"metric":"network.requests","time":"2026-11-02T00:00:00.000+00:00","value":12,"dimensions":{"path":"/v1/users","method":"GET","status":"200"}}}
+{"projectId":"parity-usage-a","event":{"sequence":8612,"metric":"network.requests","time":"2026-11-02T00:00:30.000+00:00","value":8,"dimensions":{"path":"/v1/users","method":"GET","status":"200"}}}
+{"projectId":"parity-usage-a","event":{"sequence":8613,"metric":"network.requests","time":"2026-11-02T00:01:00.000+00:00","value":3,"dimensions":{"path":"/v1/storage/files","method":"POST","status":"201"}}}
+{"projectId":"parity-usage-a","gauge":{"sequence":8614,"metric":"storage","time":"2026-11-02T00:00:00.000+00:00","value":4096,"dimensions":{"resourceId":"videos","resourceType":"bucket"}}}
+{"projectId":"parity-usage-b","event":{"sequence":8621,"metric":"network.requests","time":"2026-11-02T00:00:00.000+00:00","value":99,"dimensions":{"path":"/v1/teams","method":"GET","status":"200"}}}
+{"projectId":"parity-usage-b","gauge":{"sequence":8622,"metric":"storage","time":"2026-11-02T00:00:00.000+00:00","value":7,"dimensions":{"resourceId":"foreign","resourceType":"bucket"}}}

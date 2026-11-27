@@ -5,7 +5,7 @@
       "id": "usage_events_total",
       "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Events/XList.php:101:GET",
       "method": "GET",
-      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00",
+      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-11-02T00%3A00%3A00.000%2B00%3A00&endAt=2026-11-02T01%3A00%3A00.000%2B00%3A00",
       "headers": {
         "x-appwrite-project": "parity-usage-a",
         "x-appwrite-key": "standard_synthetic_usage_a"
@@ -21,7 +21,7 @@
       "id": "usage_events_by_path",
       "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Events/XList.php:101:GET",
       "method": "GET",
-      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00&dimensions%5B%5D=path",
+      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-11-02T00%3A00%3A00.000%2B00%3A00&endAt=2026-11-02T01%3A00%3A00.000%2B00%3A00&dimensions%5B%5D=path",
       "headers": {
         "x-appwrite-project": "parity-usage-a",
         "x-appwrite-key": "standard_synthetic_usage_a"
@@ -38,7 +38,7 @@
       "id": "usage_gauges_storage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Gauges/XList.php:75:GET",
       "method": "GET",
-      "path": "/v1/usage/gauges?metrics%5B%5D=storage&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00",
+      "path": "/v1/usage/gauges?metrics%5B%5D=storage&startAt=2026-11-02T00%3A00%3A00.000%2B00%3A00&endAt=2026-11-02T01%3A00%3A00.000%2B00%3A00",
       "headers": {
         "x-appwrite-project": "parity-usage-a",
         "x-appwrite-key": "standard_synthetic_usage_a"
@@ -54,7 +54,7 @@
       "id": "usage_events_cross_project_isolated",
       "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Events/XList.php:101:GET",
       "method": "GET",
-      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00&dimensions%5B%5D=path",
+      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-11-02T00%3A00%3A00.000%2B00%3A00&endAt=2026-11-02T01%3A00%3A00.000%2B00%3A00&dimensions%5B%5D=path",
       "headers": {
         "x-appwrite-project": "parity-usage-b",
         "x-appwrite-key": "standard_synthetic_usage_b"
@@ -69,7 +69,7 @@
       "id": "usage_gauges_cross_project_isolated",
       "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Gauges/XList.php:75:GET",
       "method": "GET",
-      "path": "/v1/usage/gauges?metrics%5B%5D=storage&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00",
+      "path": "/v1/usage/gauges?metrics%5B%5D=storage&startAt=2026-11-02T00%3A00%3A00.000%2B00%3A00&endAt=2026-11-02T01%3A00%3A00.000%2B00%3A00",
       "headers": {
         "x-appwrite-project": "parity-usage-b",
         "x-appwrite-key": "standard_synthetic_usage_b"
@@ -83,7 +83,7 @@
       "id": "usage_scope_refused",
       "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Events/XList.php:101:GET",
       "method": "GET",
-      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00",
+      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-11-02T00%3A00%3A00.000%2B00%3A00&endAt=2026-11-02T01%3A00%3A00.000%2B00%3A00",
       "headers": {
         "x-appwrite-project": "parity-usage-a",
         "x-appwrite-key": "standard_synthetic_usage_a_plain"

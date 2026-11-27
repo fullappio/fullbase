@@ -781,12 +781,29 @@ const POINT_DIMENSIONS: &[&str] = &[
 fn data_point(time: Value, value: Value, dimensions: &[(&'static str, String)]) -> Value {
     let mut model = Map::new();
     model.insert("time".to_owned(), time);
-    model.insert("value".to_owned(), value);
+    model.insert("value".to_owned(), php_float(value));
     for name in POINT_DIMENSIONS {
         let found = dimensions.iter().find(|(dimension, _)| dimension == name);
         model.insert((*name).to_owned(), found.map_or(Value::Null, |(_, value)| json!(value)));
     }
     Value::Object(model)
+}
+
+/// `UsageDataPoint.value` is a `TYPE_FLOAT` rule and `Response::send()` encodes
+/// without `JSON_PRESERVE_ZERO_FRACTION`, so an integral gauge reads `4096`, not
+/// `4096.0`; a fractional value keeps its fraction.
+fn php_float(value: Value) -> Value {
+    match value.as_f64() {
+        Some(number)
+            if value.is_f64()
+                && number.is_finite()
+                && number.fract() == 0.0
+                && number.abs() < 9_007_199_254_740_992.0 =>
+        {
+            json!(number as i64)
+        }
+        _ => value,
+    }
 }
 
 async fn events_total(db: &D1Database, project: &str, metric: &str, params: &Params) -> Result<i64> {
