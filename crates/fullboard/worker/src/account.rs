@@ -192,6 +192,21 @@ impl<'a> ModuleRoute<'a> {
 }
 
 impl UserRoute<'_> {
+    /// The routes whose reference response model is `MODEL_ACCOUNT`.
+    fn returns_account(&self) -> bool {
+        match self {
+            Self::Mfa(route) => matches!(route, mfa::Route::Enable | mfa::Route::VerifyAuthenticator(_)),
+            Self::Read
+            | Self::Preferences(Preferences::Update)
+            | Self::Name
+            | Self::Email
+            | Self::Phone
+            | Self::Password
+            | Self::Status => true,
+            Self::Jwt | Self::Sessions | Self::Preferences(Preferences::Read) | Self::Delete => false,
+        }
+    }
+
     fn scope(&self) -> Scope {
         match self {
             Self::Mfa(route) => route.scope(),
@@ -263,8 +278,39 @@ pub async fn respond(request: &mut Request, env: &Env, path: &str) -> Result<Res
     };
     match route {
         Route::Module(route) => route.respond(request, env).await,
-        Route::User(route) => user_respond(route, request, env, path).await,
+        Route::User(route) => {
+            let account_model = route.returns_account();
+            let response = user_respond(route, request, env, path).await?;
+            if account_model { shape_account(request, env, response).await } else { Ok(response) }
+        }
     }
+}
+
+/// Applies the `X-Appwrite-Response-Format` filters to a `MODEL_ACCOUNT` body,
+/// as the reference response does for every route that returns it (`V21`
+/// removes `impersonator`/`impersonatorUserId` below 1.9.0). Status, cookies and
+/// the other headers are kept as the handler set them.
+async fn shape_account(request: &Request, env: &Env, mut response: Response) -> Result<Response> {
+    let selection = http::format_plan(request, env)?.selection();
+    if !selection.shapes_response() || !(200..300).contains(&response.status_code()) {
+        return Ok(response);
+    }
+    let status = response.status_code();
+    let headers = response.headers().clone();
+    let bytes = response.bytes().await?;
+    let body = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(mut value) => {
+            crate::compat::shape_response_selected(
+                selection,
+                "account",
+                &mut value,
+                &crate::compat::Context::default(),
+            );
+            serde_json::to_vec(&value)?
+        }
+        Err(_) => bytes,
+    };
+    Ok(Response::from_bytes(body)?.with_status(status).with_headers(headers))
 }
 
 async fn user_respond(route: UserRoute<'_>, request: &mut Request, env: &Env, path: &str) -> Result<Response> {
