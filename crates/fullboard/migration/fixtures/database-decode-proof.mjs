@@ -18,6 +18,10 @@
 //     pending view (empty `$sequence`, `$createdAt`, `$updatedAt` at both levels, the
 //     `cascade_tx_*`/`nested_depth_deferred_*` bodies of the A/B campaign) and the commit creates
 //     both levels, each linked to its parent.
+//   * A create leaves out the unnamed virtual key of a relationship to its own collection
+//     (`cascade_setup_s1`) while other virtual keys read `[]`, and a select
+//     of an unknown relationship path is refused as `Attribute not found in schema: <key>`
+//     (`relationship_delete_cascade_child_intact`).
 //   * A staged update over staged increments answers a whole integer attribute as an integer,
 //     like the reference (`dependent_numeric_legacy_chain_later_patch`).
 //
@@ -127,7 +131,7 @@ try {
       ),
   ]);
   await request("POST", "/databases", { status: 201, json: { databaseId: database, name: database } });
-  for (const collection of ["items", "parents", "children", "chapters"]) {
+  for (const collection of ["items", "parents", "children", "chapters", "nodes"]) {
     await request("POST", `/databases/${database}/collections`, {
       status: 201,
       json: { collectionId: collection, name: collection, documentSecurity: true, permissions: [] },
@@ -208,6 +212,28 @@ try {
     json: { relatedCollectionId: "chapters", type: "oneToMany", twoWay: true, key: "chapters", twoWayKey: "chapter", onDelete: "setNull" },
   });
   await available("children", "chapters");
+  await request("POST", `/databases/${database}/collections/nodes/attributes/relationship`, {
+    status: 202,
+    json: { relatedCollectionId: "nodes", type: "oneToMany", twoWay: true, key: "children", twoWayKey: "parent", onDelete: "cascade" },
+  });
+  await available("nodes", "children");
+  const lone = await request("POST", documents("parents"), {
+    status: 201,
+    json: { documentId: "lone", data: { tag: "lone" }, permissions: open },
+  });
+  const node = await request("POST", documents("nodes"), {
+    status: 201,
+    json: { documentId: "node", data: { tag: "node" }, permissions: open },
+  });
+  const unknown = await request("GET", document("parents", "lone") + queries({ method: "select", values: ["*", "gone.*"] }), {
+    status: 400,
+  });
+  check("a create answers only the relationships it named and a select names an unknown attribute", () => {
+    assert.deepEqual(lone.children, []);
+    assert.ok(!Object.hasOwn(node, "children"));
+    assert.equal(unknown.message, "Invalid query: Attribute not found in schema: gone");
+  });
+
   const deferred = await openTransaction();
   const pending = await request("POST", documents("parents"), {
     status: 201,
