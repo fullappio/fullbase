@@ -414,13 +414,15 @@
       "expect_json": {
         "/$id": "pet-a",
         "/animal": "Cat",
-        "/owner": "owner-restrict"
+        "/owner/$id": "owner-restrict"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/owner/$createdAt",
+        "/owner/$updatedAt"
       ]
     },
     {
@@ -446,13 +448,15 @@
       "expect_json": {
         "/$id": "pet-b",
         "/animal": "Dog",
-        "/keeper": "owner-later"
+        "/keeper/$id": "owner-later"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/keeper/$createdAt",
+        "/keeper/$updatedAt"
       ]
     },
     {
@@ -508,13 +512,17 @@
       "expect_json": {
         "/$id": "owner-favorite",
         "/name": "Owner Favorite",
-        "/favorite": "pet-a"
+        "/favorite/$id": "pet-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/favorite/$createdAt",
+        "/favorite/$updatedAt",
+        "/favorite/owner/$createdAt",
+        "/favorite/owner/$updatedAt"
       ]
     },
     {
@@ -534,14 +542,18 @@
       },
       "expect_json": {
         "/$id": "pet-a",
-        "/owner": "owner-restrict",
-        "/keeper": "owner-now"
+        "/keeper/$id": "owner-now",
+        "/owner/$id": "owner-restrict"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/owner/$createdAt",
+        "/owner/$updatedAt",
+        "/keeper/$createdAt",
+        "/keeper/$updatedAt"
       ]
     },
     {
@@ -561,13 +573,17 @@
       },
       "expect_json": {
         "/$id": "owner-favorite",
-        "/favorite": "pet-b"
+        "/favorite/$id": "pet-b"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/favorite/$createdAt",
+        "/favorite/$updatedAt",
+        "/favorite/keeper/$createdAt",
+        "/favorite/keeper/$updatedAt"
       ]
     },
     {
@@ -615,7 +631,13 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt",
+        "/links/0/owner/$createdAt",
+        "/links/0/owner/$updatedAt",
+        "/links/0/keeper/$createdAt",
+        "/links/0/keeper/$updatedAt"
       ]
     },
     {
@@ -789,12 +811,19 @@
       "id": "oneway_restrict_transaction_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-restrict?transactionId={{tx_oneway_restrict}}",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-restrict",
       "headers": {
         "x-appwrite-project": "parity-oneway",
         "x-appwrite-key": "standard_synthetic_parity-oneway"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_oneway_restrict"
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "oneway_restrict_transaction_commit",
@@ -811,7 +840,8 @@
       },
       "expect_json": {
         "/type": "row_delete_restricted"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "oneway_restrict_transaction_failed",
@@ -871,13 +901,15 @@
       "expect_json": {
         "/$id": "pet-a",
         "/owner": null,
-        "/keeper": "owner-now"
+        "/keeper/$id": "owner-now"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/keeper/$createdAt",
+        "/keeper/$updatedAt"
       ]
     },
     {
@@ -968,12 +1000,18 @@
       "id": "oneway_set_null_deferred_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-later?transactionId={{tx_oneway_delete}}",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-later",
       "headers": {
         "x-appwrite-project": "parity-oneway",
         "x-appwrite-key": "standard_synthetic_parity-oneway"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_oneway_delete"
+      }
     },
     {
       "id": "oneway_set_null_deferred_commit",
@@ -1145,12 +1183,18 @@
       "id": "oneway_links_child_pet_deferred_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows/pet-c?transactionId={{tx_oneway_pet}}",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows/pet-c",
       "headers": {
         "x-appwrite-project": "parity-oneway",
         "x-appwrite-key": "standard_synthetic_parity-oneway"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_oneway_pet"
+      }
     },
     {
       "id": "oneway_links_child_pet_deferred_commit",

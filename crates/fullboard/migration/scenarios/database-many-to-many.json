@@ -84,74 +84,80 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt",
+        "/links/1/$createdAt",
+        "/links/1/$updatedAt"
       ]
     },
     {
       "id": "many_to_many_parent_reads",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22links.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
       "expected_status": 200,
       "expect_json": {
-        "/links": [
-          "child-a",
-          "child-b"
-        ]
+        "/links/0/$id": "child-a",
+        "/links/1/$id": "child-b"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt",
+        "/links/1/$createdAt",
+        "/links/1/$updatedAt"
       ]
     },
     {
       "id": "many_to_many_child_a_reads",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22parents.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
       "expected_status": 200,
       "expect_json": {
-        "/parents": [
-          "parent-a"
-        ]
+        "/parents/0/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/parents/0/$createdAt",
+        "/parents/0/$updatedAt"
       ]
     },
     {
       "id": "many_to_many_child_b_reads",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22parents.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
       "expected_status": 200,
       "expect_json": {
-        "/parents": [
-          "parent-a"
-        ]
+        "/parents/0/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/parents/0/$createdAt",
+        "/parents/0/$updatedAt"
       ]
     },
     {
@@ -178,36 +184,38 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt"
       ]
     },
     {
       "id": "many_to_many_parent_after_replace",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22links.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
       "expected_status": 200,
       "expect_json": {
-        "/links": [
-          "child-b"
-        ]
+        "/links/0/$id": "child-b"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt"
       ]
     },
     {
       "id": "many_to_many_child_a_unlinked",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22parents.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
@@ -227,22 +235,22 @@
       "id": "many_to_many_child_b_kept",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22parents.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
       "expected_status": 200,
       "expect_json": {
-        "/parents": [
-          "parent-a"
-        ]
+        "/parents/0/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/parents/0/$createdAt",
+        "/parents/0/$updatedAt"
       ]
     },
     {

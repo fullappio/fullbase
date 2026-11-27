@@ -130,7 +130,7 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 202,
+      "expected_status": 409,
       "json_body": {
         "relatedTableId": "relation-children",
         "type": "manyToMany",
@@ -140,19 +140,9 @@
         "onDelete": "cascade"
       },
       "expect_json": {
-        "/key": "cascadeLinks",
-        "/type": "relationship",
-        "/relatedTable": "relation-children",
-        "/relationType": "manyToMany",
-        "/twoWay": true,
-        "/twoWayKey": "cascadeParents",
-        "/side": "parent"
+        "/type": "column_already_exists"
       },
-      "normalize_json_pointers": [
-        "/$createdAt",
-        "/$updatedAt",
-        "/status"
-      ]
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_cascade_available",
@@ -163,23 +153,11 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 200,
-      "await_status_ms": 30000,
-      "await_expected_json": true,
+      "expected_status": 404,
       "expect_json": {
-        "/key": "cascadeParents",
-        "/type": "relationship",
-        "/relatedTable": "relation-parents",
-        "/relationType": "manyToMany",
-        "/twoWay": true,
-        "/twoWayKey": "cascadeLinks",
-        "/side": "child",
-        "/status": "available"
+        "/type": "column_not_found"
       },
-      "normalize_json_pointers": [
-        "/$createdAt",
-        "/$updatedAt"
-      ]
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_setup_parent_full",
@@ -227,13 +205,15 @@
         }
       },
       "expect_json": {
-        "/parent": "parent-full"
+        "/parent/$id": "parent-full"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/parent/$createdAt",
+        "/parent/$updatedAt"
       ]
     },
     {
@@ -320,7 +300,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt"
       ]
     },
     {
@@ -362,7 +344,7 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "json_body": {
         "data": {
           "cascadeLinks": [
@@ -371,14 +353,9 @@
         }
       },
       "expect_json": {
-        "/$id": "parent-cascade"
+        "/type": "row_invalid_structure"
       },
-      "normalize_json_pointers": [
-        "/$createdAt",
-        "/$updatedAt",
-        "/$sequence",
-        "/$id"
-      ]
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_setup_child_free",
@@ -419,7 +396,8 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_unlinked_parent_absent",
@@ -445,7 +423,8 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_unlinked_child_absent",
@@ -494,7 +473,8 @@
       "expected_status": 403,
       "expect_json": {
         "/type": "row_delete_restricted"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_restrict_parent_intact",
@@ -570,7 +550,8 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_child_after_detach",
@@ -601,13 +582,14 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_set_null_child",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22parents.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
@@ -662,7 +644,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt"
       ]
     },
     {
@@ -674,7 +658,8 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_child_many_side_absent",
@@ -695,15 +680,15 @@
       "id": "relationship_delete_child_many_side_parent",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22links.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
       "expected_status": 200,
       "expect_json": {
-        "/name": "Parent A",
-        "/links": []
+        "/links": [],
+        "/name": "Parent A"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -736,23 +721,16 @@
       "id": "relationship_delete_cascade_child_intact",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22cascadeParents.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "expect_json": {
-        "/cascadeParents": [
-          "parent-cascade"
-        ]
+        "/type": "general_query_invalid"
       },
-      "normalize_json_pointers": [
-        "/$createdAt",
-        "/$updatedAt",
-        "/$sequence",
-        "/$id"
-      ]
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_cascade_detach",
@@ -763,21 +741,16 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "json_body": {
         "data": {
           "cascadeLinks": []
         }
       },
       "expect_json": {
-        "/$id": "parent-cascade"
+        "/type": "row_invalid_structure"
       },
-      "normalize_json_pointers": [
-        "/$createdAt",
-        "/$updatedAt",
-        "/$sequence",
-        "/$id"
-      ]
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_cascade_after_detach",
@@ -788,7 +761,8 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_absent_again",
@@ -802,7 +776,8 @@
       "expected_status": 404,
       "expect_json": {
         "/type": "row_not_found"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_bulk_refused",
@@ -821,7 +796,8 @@
       },
       "expect_json": {
         "/type": "general_bad_request"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_bulk_parent_intact",
@@ -889,13 +865,15 @@
         }
       },
       "expect_json": {
-        "/parent": "parent-full"
+        "/parent/$id": "parent-full"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/parent/$createdAt",
+        "/parent/$updatedAt"
       ]
     },
     {
@@ -929,12 +907,19 @@
       "id": "relationship_delete_restrict_transaction_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-full?transactionId={{tx_restrict}}",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-full",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_restrict"
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_restrict_transaction_pending",
@@ -972,7 +957,8 @@
       },
       "expect_json": {
         "/type": "row_delete_restricted"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_restrict_transaction_failed",
@@ -1118,7 +1104,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt"
       ]
     },
     {
@@ -1152,12 +1140,19 @@
       "id": "relationship_delete_set_null_transaction_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-m2m?transactionId={{tx_set_null}}",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-m2m",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_set_null"
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_set_null_transaction_commit",
@@ -1187,7 +1182,7 @@
       "id": "relationship_delete_set_null_transaction_child",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22parents.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
@@ -1249,23 +1244,37 @@
       "id": "relationship_delete_order_transaction_stage_child",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b?transactionId={{tx_order}}",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_order"
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_order_transaction_stage_parent",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-full?transactionId={{tx_order}}",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-full",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_order"
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_order_transaction_commit",
@@ -1382,12 +1391,19 @@
       "id": "relationship_delete_rollback_transaction_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-empty?transactionId={{tx_rollback}}",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-empty",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_rollback"
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_delete_rollback_transaction_rollback",

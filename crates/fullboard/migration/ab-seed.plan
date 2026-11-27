@@ -79,6 +79,7 @@ collections-sql:collection-families-collections.jsonl
 collections-sql:database-encryption-collections.jsonl
 collections-sql:database-relation-permissions-collections.jsonl
 collections-sql:database-relationship-collections.jsonl
+collections-sql:database-nested-relationships-grandchildren.jsonl
 collections-sql:database-relationship-oneway-collections.jsonl
 collections-sql:database-schema-deletes-collections.jsonl
 collections-sql:database-spatial-collections.jsonl

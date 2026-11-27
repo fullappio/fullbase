@@ -237,7 +237,13 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt",
+        "/links/1/$createdAt",
+        "/links/1/$updatedAt",
+        "/links/2/$createdAt",
+        "/links/2/$updatedAt"
       ]
     },
     {
@@ -476,12 +482,18 @@
       "id": "relationship_peer_events_deferred_delete_parent_three",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-3?transactionId={{tx_peer_events}}",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-3",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_peer_events"
+      }
     },
     {
       "id": "relationship_peer_events_deferred_commit",
@@ -687,7 +699,10 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$sequence",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt"
       ]
     },
     {
@@ -721,12 +736,19 @@
       "id": "relationship_peer_events_restrict_transaction_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-4?transactionId={{tx_peer_restrict}}",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-4",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_peer_restrict"
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_peer_events_restrict_transaction_commit",
@@ -743,7 +765,8 @@
       },
       "expect_json": {
         "/type": "row_delete_restricted"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_peer_events_restrict_parent_intact",

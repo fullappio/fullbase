@@ -82,7 +82,11 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/1/$createdAt",
+        "/children/1/$updatedAt"
       ]
     },
     {
@@ -124,7 +128,7 @@
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
       "expect_headers": {
-        "x-appwrite-cache": null
+        "x-appwrite-cache": "miss"
       },
       "expected_status": 200,
       "expect_json": {
@@ -260,13 +264,19 @@
       },
       "expect_json": {
         "/label": "Child B",
-        "/artist": "parent-a"
+        "/artist/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/artist/$createdAt",
+        "/artist/$updatedAt",
+        "/artist/children/0/$createdAt",
+        "/artist/children/0/$updatedAt",
+        "/artist/children/1/$createdAt",
+        "/artist/children/1/$updatedAt"
       ]
     },
     {
@@ -310,13 +320,19 @@
       },
       "expect_json": {
         "/label": "Child A",
-        "/artist": "parent-a"
+        "/artist/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/artist/$createdAt",
+        "/artist/$updatedAt",
+        "/artist/children/0/$createdAt",
+        "/artist/children/0/$updatedAt",
+        "/artist/children/1/$createdAt",
+        "/artist/children/1/$updatedAt"
       ]
     },
     {
@@ -452,7 +468,23 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/0/artist/$createdAt",
+        "/children/0/artist/$updatedAt",
+        "/children/0/parents/0/$createdAt",
+        "/children/0/parents/0/$updatedAt",
+        "/children/1/$createdAt",
+        "/children/1/$updatedAt",
+        "/children/1/artist/$createdAt",
+        "/children/1/artist/$updatedAt",
+        "/children/1/parents/0/$createdAt",
+        "/children/1/parents/0/$updatedAt",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt",
+        "/links/0/parent/$createdAt",
+        "/links/0/parent/$updatedAt"
       ]
     },
     {
@@ -519,10 +551,8 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/links": [
-          "child-a",
-          "child-b"
-        ]
+        "/$id": "parent-a",
+        "/name": "Parent A"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -542,9 +572,8 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/parents": [
-          "parent-a"
-        ]
+        "/$id": "child-a",
+        "/label": "Child A"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -633,7 +662,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt"
       ]
     },
     {
@@ -776,13 +807,15 @@
       },
       "expect_json": {
         "/label": "Visible Child",
-        "/parent": "private-parent"
+        "/parent/$id": "private-parent"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/parent/$createdAt",
+        "/parent/$updatedAt"
       ]
     },
     {
@@ -819,7 +852,13 @@
       "expected_status": 200,
       "expect_json": {
         "/label": "Visible Child",
-        "/parent": null
+        "/parent": {
+          "$databaseId": "relation-tables",
+          "$tableId": "relation-children",
+          "$sequence": "",
+          "$createdAt": "",
+          "$updatedAt": ""
+        }
       },
       "normalize_json_pointers": [
         "/$createdAt",

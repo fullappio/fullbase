@@ -356,7 +356,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/root/$createdAt",
+        "/root/$updatedAt"
       ]
     },
     {
@@ -386,7 +388,11 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/middle/$createdAt",
+        "/middle/$updatedAt",
+        "/middle/root/$createdAt",
+        "/middle/root/$updatedAt"
       ]
     },
     {
@@ -442,7 +448,13 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/0/children/0/$createdAt",
+        "/children/0/children/0/$updatedAt",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt"
       ]
     },
     {
@@ -553,7 +565,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/root/$createdAt",
+        "/root/$updatedAt"
       ]
     },
     {
@@ -583,7 +597,11 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/middle/$createdAt",
+        "/middle/$updatedAt",
+        "/middle/root/$createdAt",
+        "/middle/root/$updatedAt"
       ]
     },
     {
@@ -639,7 +657,11 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/blocks/0/$createdAt",
+        "/blocks/0/$updatedAt"
       ]
     },
     {
@@ -792,7 +814,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/root/$createdAt",
+        "/root/$updatedAt"
       ]
     },
     {
@@ -904,7 +928,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/root/$createdAt",
+        "/root/$updatedAt"
       ]
     },
     {
@@ -934,7 +960,11 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/middle/$createdAt",
+        "/middle/$updatedAt",
+        "/middle/root/$createdAt",
+        "/middle/root/$updatedAt"
       ]
     },
     {
@@ -968,12 +998,18 @@
       "id": "cascade_tx_r4_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r4?transactionId={{tx_r4}}",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r4",
       "headers": {
         "x-appwrite-project": "parity-cascade",
         "x-appwrite-key": "standard_synthetic_parity-cascade"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_r4"
+      }
     },
     {
       "id": "cascade_tx_r4_commit",
@@ -1082,7 +1118,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/root/$createdAt",
+        "/root/$updatedAt"
       ]
     },
     {
@@ -1116,12 +1154,18 @@
       "id": "cascade_tx_r5_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r5?transactionId={{tx_r5}}",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r5",
       "headers": {
         "x-appwrite-project": "parity-cascade",
         "x-appwrite-key": "standard_synthetic_parity-cascade"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_r5"
+      }
     },
     {
       "id": "cascade_tx_r5_rollback",
@@ -1243,7 +1287,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/root/$createdAt",
+        "/root/$updatedAt"
       ]
     },
     {
@@ -1277,12 +1323,19 @@
       "id": "cascade_tx_r6_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r6?transactionId={{tx_r6}}",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r6",
       "headers": {
         "x-appwrite-project": "parity-cascade",
         "x-appwrite-session": "eyJpZCI6ImNhc2NhZGUtb3duZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtY2FzY2FkZS1vd25lci1zZXNzaW9uIn0="
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_r6"
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "cascade_tx_r6_commit",
@@ -1417,7 +1470,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/root/$createdAt",
+        "/root/$updatedAt"
       ]
     },
     {
@@ -1451,12 +1506,18 @@
       "id": "cascade_tx_r7_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r7?transactionId={{tx_r7}}",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r7",
       "headers": {
         "x-appwrite-project": "parity-cascade",
         "x-appwrite-key": "standard_synthetic_parity-cascade"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_r7"
+      }
     },
     {
       "id": "cascade_delete_middle_m7_immediate",
@@ -1467,7 +1528,8 @@
         "x-appwrite-project": "parity-cascade",
         "x-appwrite-key": "standard_synthetic_parity-cascade"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "normalize_json_pointers": []
     },
     {
       "id": "cascade_tx_r7_commit",
@@ -1562,7 +1624,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/root/$createdAt",
+        "/root/$updatedAt"
       ]
     },
     {
@@ -1596,12 +1660,18 @@
       "id": "cascade_tx_r8_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r8?transactionId={{tx_r8}}",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r8",
       "headers": {
         "x-appwrite-project": "parity-cascade",
         "x-appwrite-key": "standard_synthetic_parity-cascade"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_r8"
+      }
     },
     {
       "id": "cascade_delete_root_r8_immediate",
@@ -1612,7 +1682,8 @@
         "x-appwrite-project": "parity-cascade",
         "x-appwrite-key": "standard_synthetic_parity-cascade"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "normalize_json_pointers": []
     },
     {
       "id": "cascade_tx_r8_commit",
@@ -1623,12 +1694,12 @@
         "x-appwrite-project": "parity-cascade",
         "x-appwrite-key": "standard_synthetic_parity-cascade"
       },
-      "expected_status": 409,
+      "expected_status": 404,
       "json_body": {
         "commit": true
       },
       "expect_json": {
-        "/type": "transaction_conflict"
+        "/type": "row_not_found"
       },
       "normalize_json_pointers": []
     },
@@ -1708,7 +1779,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/parent/$createdAt",
+        "/parent/$updatedAt"
       ]
     },
     {
@@ -1734,7 +1807,8 @@
       "expected_status": 404,
       "expect_json": {
         "/type": "row_not_found"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "oneway_cascade_owner_relation_create",
@@ -1912,7 +1986,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/owner/$createdAt",
+        "/owner/$updatedAt"
       ]
     },
     {
@@ -2022,7 +2098,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt"
       ]
     },
     {
@@ -2132,7 +2210,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt"
       ]
     },
     {
@@ -2150,15 +2230,15 @@
       "id": "oneway_cascade_keep_owner_survives",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-keep",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-keep?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22links.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-oneway-cascade",
         "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
       },
       "expected_status": 200,
       "expect_json": {
-        "/$id": "ow-keep",
-        "/links": []
+        "/links": [],
+        "/$id": "ow-keep"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -2223,7 +2303,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/owner/$createdAt",
+        "/owner/$updatedAt"
       ]
     },
     {
@@ -2257,12 +2339,18 @@
       "id": "oneway_cascade_tx_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-df?transactionId={{tx_scalar}}",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-df",
       "headers": {
         "x-appwrite-project": "parity-oneway-cascade",
         "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_scalar"
+      }
     },
     {
       "id": "oneway_cascade_tx_commit",
@@ -2414,7 +2502,11 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt",
+        "/links/1/$createdAt",
+        "/links/1/$updatedAt"
       ]
     },
     {
@@ -2448,12 +2540,18 @@
       "id": "oneway_cascade_txm_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-dfm?transactionId={{tx_links}}",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-dfm",
       "headers": {
         "x-appwrite-project": "parity-oneway-cascade",
         "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_links"
+      }
     },
     {
       "id": "oneway_cascade_txm_commit",
@@ -2563,7 +2661,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/owner/$createdAt",
+        "/owner/$updatedAt"
       ]
     },
     {
@@ -2597,12 +2697,18 @@
       "id": "oneway_cascade_pre_stage",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
       "method": "DELETE",
-      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-pre?transactionId={{tx_pre}}",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-pre",
       "headers": {
         "x-appwrite-project": "parity-oneway-cascade",
         "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "json_body": {
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_pre"
+      }
     },
     {
       "id": "oneway_cascade_pre_pet_delete",
@@ -2613,7 +2719,8 @@
         "x-appwrite-project": "parity-oneway-cascade",
         "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
       },
-      "expected_status": 204
+      "expected_status": 204,
+      "normalize_json_pointers": []
     },
     {
       "id": "oneway_cascade_pre_commit",

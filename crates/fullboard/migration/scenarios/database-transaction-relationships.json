@@ -502,6 +502,7 @@
       "json_body": {
         "transactionId": null,
         "data": {
+          "name": "Parent A",
           "links": [
             "child-a"
           ]
@@ -542,7 +543,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt"
       ]
     },
     {
@@ -582,14 +585,16 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/parent/$createdAt",
+        "/parent/$updatedAt"
       ]
     },
     {
       "id": "tx_relation_many_committed_parent_empty",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22links.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
@@ -633,44 +638,44 @@
       "id": "tx_relation_many_parent_after",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22links.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
       "expected_status": 200,
       "expect_json": {
-        "/links": [
-          "child-a"
-        ]
+        "/links/0/$id": "child-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt"
       ]
     },
     {
       "id": "tx_relation_many_child_a_after",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22parents.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
       "expected_status": 200,
       "expect_json": {
-        "/parents": [
-          "parent-a"
-        ]
+        "/parents/0/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/parents/0/$createdAt",
+        "/parents/0/$updatedAt"
       ]
     },
     {
@@ -713,6 +718,7 @@
       "json_body": {
         "transactionId": null,
         "data": {
+          "name": "Parent A",
           "links": [
             "child-b"
           ]
@@ -761,29 +767,29 @@
       "id": "tx_relation_many_replace_parent",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22links.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
       "expected_status": 200,
       "expect_json": {
-        "/links": [
-          "child-b"
-        ]
+        "/links/0/$id": "child-b"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt"
       ]
     },
     {
       "id": "tx_relation_many_replace_child_a",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22parents.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
@@ -803,22 +809,22 @@
       "id": "tx_relation_many_replace_child_b",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22parents.%2A%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
       "expected_status": 200,
       "expect_json": {
-        "/parents": [
-          "parent-a"
-        ]
+        "/parents/0/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/parents/0/$createdAt",
+        "/parents/0/$updatedAt"
       ]
     },
     {
@@ -914,7 +920,8 @@
       "expected_status": 404,
       "expect_json": {
         "/type": "row_not_found"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "tx_relation_create_commit",
@@ -1038,7 +1045,9 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt"
       ]
     },
     {
@@ -1142,7 +1151,13 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/0/parents/0/$createdAt",
+        "/children/0/parents/0/$updatedAt",
+        "/children/1/$createdAt",
+        "/children/1/$updatedAt"
       ]
     },
     {
@@ -1196,7 +1211,8 @@
       },
       "expect_json": {
         "/type": "general_bad_request"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "tx_relation_bulk_rows_operations",
@@ -1246,7 +1262,8 @@
       },
       "expect_json": {
         "/type": "general_bad_request"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "tx_relation_bulk_update_rejected",
@@ -1277,7 +1294,8 @@
       },
       "expect_json": {
         "/type": "general_bad_request"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "tx_relation_bulk_upsert_rejected",
@@ -1306,7 +1324,8 @@
       },
       "expect_json": {
         "/type": "general_bad_request"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "tx_relation_bulk_delete_rejected",
@@ -1334,7 +1353,8 @@
       },
       "expect_json": {
         "/type": "general_bad_request"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "tx_relation_bulk_operations",

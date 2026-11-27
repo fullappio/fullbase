@@ -21,6 +21,60 @@
       },
       "expect_json": {
         "/key": "children",
+        "/status": "processing"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "nested_relation_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/columns/children",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "children",
+        "/type": "relationship",
+        "/relatedTable": "relation-children",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "parent",
+        "/side": "parent",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "nested_relation_inverse_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/columns/parent",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "parent",
+        "/type": "relationship",
+        "/relatedTable": "relation-parents",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "children",
+        "/side": "child",
         "/status": "available"
       },
       "normalize_json_pointers": [
@@ -67,7 +121,12 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/1/$createdAt",
+        "/children/1/$updatedAt"
       ]
     },
     {
@@ -173,7 +232,7 @@
       },
       "expect_json": {
         "/key": "chapters",
-        "/status": "available"
+        "/status": "processing"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -281,7 +340,15 @@
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
-        "/$sequence"
+        "/$sequence",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/0/chapters/0/$id",
+        "/children/0/chapters/0/$createdAt",
+        "/children/0/chapters/0/$updatedAt",
+        "/children/0/chapters/1/$createdAt",
+        "/children/0/chapters/1/$updatedAt",
+        "/children/1/$id"
       ]
     },
     {
@@ -673,7 +740,7 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 501,
+      "expected_status": 201,
       "json_body": {
         "rowId": "parent-two-level-deferred",
         "transactionId": "",
@@ -697,7 +764,9 @@
         "/transactionId": "tx_depth"
       },
       "expect_json": {
-        "/type": "general_query_unsupported"
+        "/$id": "parent-two-level-deferred",
+        "/children/0/$id": "level-book-deferred",
+        "/children/0/chapters/0/$id": "level-chapter-deferred"
       },
       "normalize_json_pointers": []
     },
@@ -716,7 +785,7 @@
       },
       "expect_json": {
         "/status": "failed",
-        "/operations": 0
+        "/operations": 1
       },
       "normalize_json_pointers": [
         "/$id",

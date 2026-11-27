@@ -140,7 +140,17 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/1/$createdAt",
+        "/children/1/$updatedAt",
+        "/children/2/$createdAt",
+        "/children/2/$updatedAt",
+        "/favorite/$createdAt",
+        "/favorite/$updatedAt",
+        "/favorite/parent/$createdAt",
+        "/favorite/parent/$updatedAt"
       ]
     },
     {
@@ -224,7 +234,13 @@
       "expected_status": 200,
       "expect_json": {
         "/name": "Readable Parent",
-        "/favorite": null
+        "/favorite": {
+          "$databaseId": "relperm-db",
+          "$tableId": "relperm-parents",
+          "$sequence": "",
+          "$createdAt": "",
+          "$updatedAt": ""
+        }
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -243,7 +259,13 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/favorite": null
+        "/favorite": {
+          "$databaseId": "relperm-db",
+          "$tableId": "relperm-parents",
+          "$sequence": "",
+          "$createdAt": "",
+          "$updatedAt": ""
+        }
       },
       "normalize_json_pointers": [
         "/$createdAt",

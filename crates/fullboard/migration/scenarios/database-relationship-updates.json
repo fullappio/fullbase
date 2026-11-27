@@ -83,7 +83,11 @@
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/1/$createdAt",
+        "/children/1/$updatedAt"
       ]
     },
     {
@@ -235,7 +239,8 @@
       },
       "expect_json": {
         "/type": "column_already_exists"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_update_duplicate_intact",
@@ -271,7 +276,8 @@
       },
       "expect_json": {
         "/type": "general_argument_invalid"
-      }
+      },
+      "normalize_json_pointers": []
     },
     {
       "id": "relationship_update_one_way_create",
@@ -328,7 +334,7 @@
       ]
     },
     {
-      "id": "relationship_update_one_way_on_delete_refused",
+      "id": "relationship_update_one_way_on_delete",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Update.php:37:PATCH",
       "method": "PATCH",
       "path": "/v1/tablesdb/relation-tables/tables/relation-parents/columns/relationship/oneWayChildren",
@@ -336,16 +342,23 @@
         "x-appwrite-project": "parity-relationship",
         "x-appwrite-key": "standard_synthetic_parity-relationship"
       },
-      "expected_status": 400,
+      "expected_status": 200,
       "json_body": {
         "onDelete": "cascade"
       },
       "expect_json": {
-        "/type": "relationship_value_invalid"
-      }
+        "/key": "oneWayChildren",
+        "/twoWay": false,
+        "/side": "parent",
+        "/onDelete": "cascade"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
     },
     {
-      "id": "relationship_update_one_way_on_delete_intact",
+      "id": "relationship_update_one_way_on_delete_read",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
       "method": "GET",
       "path": "/v1/tablesdb/relation-tables/tables/relation-parents/columns/oneWayChildren",
@@ -357,7 +370,7 @@
       "expect_json": {
         "/key": "oneWayChildren",
         "/twoWay": false,
-        "/onDelete": "restrict"
+        "/onDelete": "cascade"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -381,7 +394,7 @@
         "/key": "oneWayOffspring",
         "/twoWay": false,
         "/side": "parent",
-        "/onDelete": "restrict"
+        "/onDelete": "cascade"
       },
       "normalize_json_pointers": [
         "/$createdAt",

@@ -76,13 +76,15 @@
       },
       "expect_json": {
         "/label": "Child A",
-        "/owner": "parent-a"
+        "/owner/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/owner/$createdAt",
+        "/owner/$updatedAt"
       ]
     },
     {
@@ -102,13 +104,15 @@
       },
       "expect_json": {
         "/label": "Child B",
-        "/owner": "parent-a"
+        "/owner/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/owner/$createdAt",
+        "/owner/$updatedAt"
       ]
     },
     {
