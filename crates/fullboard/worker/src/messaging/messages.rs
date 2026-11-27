@@ -76,9 +76,12 @@ impl<'a> Route<'a> {
                             1 AS eligible
                      FROM platform_messaging_messages WHERE project_id=?1 AND ({gate})"
                 );
-                let result =
+                let mut result =
                     catalog_page::read_bound(request, &db, Catalog::Messages, &source, &grant.bindings(), "Message")
                         .await?;
+                if let catalog_page::Page::Rows { documents, .. } = &mut result {
+                    documents.iter_mut().filter_map(|document| document.get_mut("data")).for_each(php_arrays);
+                }
                 page(result, "messages")
             }
             Self::Get(id) | Self::Targets(id) | Self::Delete(id) => {
@@ -104,9 +107,30 @@ impl<'a> Route<'a> {
                 else {
                     return missing(&db, &grant).await;
                 };
-                json_response(&serde_json::from_str::<Value>(&response)?, 200)
+                json_response(&rendered(&response)?, 200)
             }
         }
+    }
+}
+
+/// A stored message model as the reference answers it: the free-form `data`
+/// is decoded into PHP arrays and encoded again, so an empty object anywhere
+/// in it answers as `[]` (captured in messaging-message-read.json and
+/// messaging-message-write.json).
+pub(super) fn rendered(response: &str) -> Result<Value> {
+    let mut model: Value = serde_json::from_str(response)?;
+    if let Some(data) = model.get_mut("data") {
+        php_arrays(data);
+    }
+    Ok(model)
+}
+
+fn php_arrays(value: &mut Value) {
+    match value {
+        Value::Object(map) if map.is_empty() => *value = Value::Array(Vec::new()),
+        Value::Object(map) => map.values_mut().for_each(php_arrays),
+        Value::Array(items) => items.iter_mut().for_each(php_arrays),
+        _ => {}
     }
 }
 

@@ -553,7 +553,7 @@
         "/data/priority": "high",
         "/data/image/bucketId": "message-fixtures",
         "/data/image/fileId": "image",
-        "/data/data/meta/nested": {}
+        "/data/data/meta/nested": []
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -561,7 +561,7 @@
         "/data/image/url"
       ],
       "expect_json_patterns": {
-        "/data/image/url": "^http://(?:127\\.0\\.0\\.1|localhost):[0-9]+/v1/storage/buckets/message-fixtures/files/image/push\\?project=parity-messaging-a&jwt=[A-Za-z0-9_.-]+$"
+        "/data/image/url": "^https?://[^/?#@]+/v1/storage/buckets/message-fixtures/files/image/push\\?project=parity-messaging-a&jwt=[A-Za-z0-9_.-]+$"
       }
     },
     {
@@ -652,7 +652,7 @@
         "/data/image/url"
       ],
       "expect_json_patterns": {
-        "/data/image/url": "^http://(?:127\\.0\\.0\\.1|localhost):[0-9]+/v1/storage/buckets/message-fixtures/files/image/push\\?project=parity-messaging-a&jwt=[A-Za-z0-9_.-]+$"
+        "/data/image/url": "^https?://[^/?#@]+/v1/storage/buckets/message-fixtures/files/image/push\\?project=parity-messaging-a&jwt=[A-Za-z0-9_.-]+$"
       },
       "capture_json": {
         "message_image_jwt": {

@@ -174,7 +174,7 @@ impl Write<'_> {
                 Err(response) => return Ok(response),
             };
             if let Some(response) = self.store(&data).await? {
-                return json_response(&serde_json::from_str(&response)?, if self.insert { 201 } else { 200 });
+                return json_response(&super::rendered(&response)?, if self.insert { 201 } else { 200 });
             }
             if !self.grant.current(self.db).await? {
                 return Denial::Unauthorized.response();
