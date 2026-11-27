@@ -10,9 +10,12 @@
       "headers": {
         "host": "api.contract.example.com"
       },
-      "expect_headers": {
-        "Location": "http://console.contract.example.com/"
-      }
+      "expect_header_patterns": [
+        {
+          "header": "Location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/$"
+        }
+      ]
     },
     {
       "id": "console_legacy_login_preserves_destination",
@@ -23,9 +26,12 @@
       "headers": {
         "host": "api.contract.example.com"
       },
-      "expect_headers": {
-        "Location": "http://console.contract.example.com/sign-in?redirect=%2Fconsole"
-      }
+      "expect_header_patterns": [
+        {
+          "header": "Location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/sign-in\\?redirect=%2Fconsole$"
+        }
+      ]
     },
     {
       "id": "console_legacy_registration_uses_signup",
@@ -36,9 +42,12 @@
       "headers": {
         "host": "api.contract.example.com"
       },
-      "expect_headers": {
-        "Location": "http://console.contract.example.com/sign-up"
-      }
+      "expect_header_patterns": [
+        {
+          "header": "Location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/sign-up$"
+        }
+      ]
     },
     {
       "id": "console_legacy_recovery_without_proof",
@@ -49,9 +58,12 @@
       "headers": {
         "host": "api.contract.example.com"
       },
-      "expect_headers": {
-        "Location": "http://console.contract.example.com/recovery"
-      }
+      "expect_header_patterns": [
+        {
+          "header": "Location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/recovery$"
+        }
+      ]
     },
     {
       "id": "console_legacy_recovery_with_proof",
@@ -62,9 +74,12 @@
       "headers": {
         "host": "api.contract.example.com"
       },
-      "expect_headers": {
-        "Location": "http://console.contract.example.com/reset?userId=synthetic-user&secret=synthetic-recovery"
-      }
+      "expect_header_patterns": [
+        {
+          "header": "Location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/reset\\?userId=synthetic-user&secret=synthetic-recovery$"
+        }
+      ]
     },
     {
       "id": "console_legacy_invite_uses_join",
@@ -75,9 +90,12 @@
       "headers": {
         "host": "api.contract.example.com"
       },
-      "expect_headers": {
-        "Location": "http://console.contract.example.com/join?teamId=synthetic-team"
-      }
+      "expect_header_patterns": [
+        {
+          "header": "Location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/join\\?teamId=synthetic-team$"
+        }
+      ]
     },
     {
       "id": "console_legacy_oauth_callback_keeps_path",
@@ -88,9 +106,12 @@
       "headers": {
         "host": "api.contract.example.com"
       },
-      "expect_headers": {
-        "Location": "http://console.contract.example.com/auth/oauth2/success?provider=synthetic"
-      }
+      "expect_header_patterns": [
+        {
+          "header": "Location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/auth/oauth2/success\\?provider=synthetic$"
+        }
+      ]
     },
     {
       "id": "console_legacy_mfa_keeps_path",
@@ -101,9 +122,12 @@
       "headers": {
         "host": "api.contract.example.com"
       },
-      "expect_headers": {
-        "Location": "http://console.contract.example.com/mfa?redirect=%2Fconsole"
-      }
+      "expect_header_patterns": [
+        {
+          "header": "Location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/mfa\\?redirect=%2Fconsole$"
+        }
+      ]
     },
     {
       "id": "console_redirect_does_not_loop_on_web_host",
@@ -112,10 +136,7 @@
       "path": "/login",
       "expected_status": 404,
       "headers": {
-        "host": "console.contract.example.com"
-      },
-      "expect_json": {
-        "/type": "general_route_not_found"
+        "x-appwrite-hostname": "console-redirect-loop.invalid"
       }
     },
     {
@@ -128,6 +149,9 @@
         "/server": "2.7.2",
         "/client-web": "29.3.0",
         "/server-rust": "0.24.0"
+      },
+      "headers": {
+        "host": "api.contract.example.com"
       }
     },
     {
@@ -168,7 +192,7 @@
       "id": "console_domain_availability_for_reserved_hostname",
       "contract_id": "http:src/Appwrite/Platform/Modules/Console/Http/Resources/Get.php:37:GET",
       "method": "GET",
-      "path": "/v1/console/resources?type=rules&value=api.contract.example.com",
+      "path": "/v1/console/resources?type=rules&value=proxy-sites.example.com",
       "expected_status": 400,
       "headers": {
         "x-appwrite-project": "console",

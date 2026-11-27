@@ -57,7 +57,7 @@ impl Route {
 
     pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
         match self {
-            Self::Redirect(route) => route.respond(request, env),
+            Self::Redirect(route) => route.respond(request, env).await,
             Self::Alerts(route) => route.respond(request, env).await,
             Self::EmailTemplate(template) => templates::respond(request, env, &template).await,
             Self::Versions => {

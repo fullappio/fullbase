@@ -1,4 +1,4 @@
-use worker::{Env, Request, Response, Result, Url};
+use worker::{Env, Request, Response, Result, Url, d1::D1Type};
 
 use super::{php_query, php_urlencode, web_headers};
 use crate::{http, origin};
@@ -46,7 +46,7 @@ impl Route {
         }
     }
 
-    pub(super) fn respond(self, request: &Request, env: &Env) -> Result<Response> {
+    pub(super) async fn respond(self, request: &Request, env: &Env) -> Result<Response> {
         let request_url = request.url()?;
         let console = origin::variable(env, "_APP_CONSOLE_URL").unwrap_or_else(|| origin::default_console_url(env));
         let console = Url::parse(&console)?;
@@ -62,17 +62,31 @@ impl Route {
         if request_url.host_str() == console.host_str() {
             return http::route_not_found();
         }
-        // Console redirects belong to the API entry host. An arbitrary
-        // deployment or unknown domain must keep its JSON 404 instead of being
-        // bounced to the console.
-        let api = origin::variable(env, "_APP_DOMAIN").unwrap_or_default();
-        let api_host = Url::parse(&format!("http://{api}")).ok().and_then(|url| url.host_str().map(str::to_owned));
-        let host = request_url.host_str().unwrap_or_default();
-        let entry = host == "127.0.0.1"
-            || host == "localhost"
-            || api_host.as_deref() == Some(host);
-        if !entry {
-            return http::route_not_found();
+        // The reference router (app/controllers/general.php `router`) serves
+        // every host without a rule as the API, so any host but the console's
+        // own is redirected. Only the reserved deployment domains differ: the
+        // base domain itself is refused, and a host under one that no rule
+        // claims is not connected to anything.
+        let host = request_url.host_str().unwrap_or_default().to_ascii_lowercase();
+        let reserved = ["_APP_DOMAIN_FUNCTIONS_FALLBACK", "_APP_DOMAIN_FUNCTIONS", "_APP_DOMAIN_SITES"]
+            .into_iter()
+            .filter_map(|name| origin::variable(env, name))
+            .flat_map(|value| value.split(',').map(|domain| domain.trim().to_ascii_lowercase()).collect::<Vec<_>>())
+            .filter(|domain| !domain.is_empty())
+            .collect::<Vec<_>>();
+        if reserved.iter().any(|domain| *domain == host) {
+            return http::error(
+                403,
+                "general_access_forbidden",
+                "This domain cannot be used for security reasons. Please use any subdomain instead.",
+            );
+        }
+        if reserved.iter().any(|domain| host.ends_with(domain.as_str())) && !claimed(env, &host).await? {
+            return http::error(
+                404,
+                "rule_not_found",
+                "This domain is not connected to any Appwrite resources. Visit domains tab under function/site settings to configure it.",
+            );
         }
         let params = php_query(request_url.query());
         let path = self.target_path(request_url.path(), &params);
@@ -81,6 +95,17 @@ impl Route {
         response.headers_mut().set("Location", target.as_str())?;
         web_headers(response, request)
     }
+}
+
+/// Whether a proxy rule claims the host, whatever it routes to.
+async fn claimed(env: &Env, host: &str) -> Result<bool> {
+    let found = env
+        .d1("PLATFORM")?
+        .prepare("SELECT 1 AS found FROM platform_proxy_rules WHERE domain=?1 LIMIT 1")
+        .bind_refs([&D1Type::Text(host)])?
+        .first::<u8>(Some("found"))
+        .await?;
+    Ok(found.is_some())
 }
 
 /// The console URL plus the mapped path and the request's own query and fragment.
