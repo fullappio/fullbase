@@ -170,7 +170,8 @@ fn emit(record: Record, output: &mut impl Write) -> Result<()> {
         let collection = literal(&log.collection_id);
         let document = literal(&log.document_id);
         let scope = Scope { project: &project, database: &database, collection: &collection };
-        let payload = complete(&scope, &literal(&serde_json::to_string(&payload)?));
+        let submitted = literal(&serde_json::to_string(&payload)?);
+        let payload = complete(&scope, &submitted);
         // The family the operation was staged through: the transaction's own, or for a
         // historical transaction without a type, the type of the database it targets.
         let family = kind.map_or_else(
@@ -181,6 +182,13 @@ fn emit(record: Record, output: &mut impl Write) -> Result<()> {
             output,
             "INSERT INTO platform_transaction_operations (project_id, transaction_id, position, token, database_id, collection_id, record_id, database_type, schema_revision, action, payload) VALUES ({project}, {id}, {position}, {}, {database}, {collection}, {document}, {family}, (SELECT coalesce(source_sequence, rowid) || ':' || schema_revision FROM platform_collection_catalog WHERE project_id = {project} AND database_id = {database} AND id = {collection}), 'create', {payload}) ON CONFLICT(project_id, transaction_id, position) DO UPDATE SET token = excluded.token, database_id = excluded.database_id, collection_id = excluded.collection_id, record_id = excluded.record_id, database_type = excluded.database_type, schema_revision = excluded.schema_revision, action = excluded.action, payload = excluded.payload;",
             literal(&format!("import-{position}")),
+        )?;
+        // The pending view of a staged create is the document as submitted, not the completed
+        // payload: the reference replays the log's data (`TransactionState::replay`), and the
+        // Worker stores the same view beside the payload when it stages a create.
+        writeln!(
+            output,
+            "INSERT INTO platform_transaction_views (project_id, transaction_id, position, patch, merge_committed) VALUES ({project}, {id}, {position}, {submitted}, 0) ON CONFLICT(project_id, transaction_id, position) DO UPDATE SET patch = excluded.patch, merge_committed = excluded.merge_committed;",
         )?;
     }
     Ok(())
@@ -245,6 +253,8 @@ mod tests {
         // The payload is completed from the collection schema, like a create the Worker stages.
         assert!(sql.contains("WITH RECURSIVE missing(step, path, value)"), "{sql}");
         assert!(sql.contains("s.collection_id = 'c' AND s.kind = 'attribute'"), "{sql}");
+        // The pending view keeps only what the log submitted.
+        assert!(sql.contains(r#"INSERT INTO platform_transaction_views (project_id, transaction_id, position, patch, merge_committed) VALUES ('p', 't-1', 1, '{"$id":"r","$permissions":["read(\"any\")"],"tag":"it''s","$databaseId":"d","$collectionId":"c"}', 0)"#), "{sql}");
     }
 
     #[test]

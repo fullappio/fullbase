@@ -181,6 +181,9 @@ fn prepare_entries(
             return Err("duplicate schema key".into());
         }
         let signed = item.remove("signed").filter(|value| !value.is_null());
+        if fields == ATTRIBUTE_FIELDS {
+            mark_encryption(&mut item);
+        }
         item.retain(|field, _| fields.contains(&field.as_str()));
         let definition = serde_json::to_string(&item)?;
         let validation = if let Some(signed) = signed {
@@ -208,6 +211,27 @@ fn prepare_entries(
         return Err("attribute detail without a definition".into());
     }
     Ok(result)
+}
+
+/// The reference's string attribute model always prints `encrypt` (default `false`), and an
+/// export may mark encryption only through the `encrypt` filter, which the stored definition
+/// does not keep. A plain string attribute therefore stores `encrypt` explicitly, as the Worker
+/// writes it when the attribute is created through the API (`catalog_writes::schema`).
+fn mark_encryption(item: &mut Map<String, Value>) {
+    let string = matches!(
+        item.get("type").and_then(Value::as_str),
+        Some("string" | "varchar" | "text" | "mediumtext" | "longtext")
+    );
+    let formatted = item.get("format").and_then(Value::as_str).is_some_and(|format| !format.is_empty());
+    if !string || formatted {
+        return;
+    }
+    let filtered = item
+        .get("filters")
+        .and_then(Value::as_array)
+        .is_some_and(|filters| filters.iter().any(|filter| filter.as_str() == Some("encrypt")));
+    let encrypt = filtered || item.get("encrypt").and_then(Value::as_bool).unwrap_or(false);
+    item.insert("encrypt".to_owned(), Value::from(encrypt));
 }
 
 fn schema_key(item: &Map<String, Value>) -> Result<&str> {
@@ -250,5 +274,19 @@ mod tests {
         let tag = sql.find("'attribute', 'tag'").unwrap();
         let count = sql.find("'attribute', 'count'").unwrap();
         assert!(tag < count, "{sql}");
+    }
+
+    #[test]
+    fn plain_string_attributes_store_their_encryption_flag() {
+        let sql = sql(&COLLECTION.replace(
+            r#"{"key":"count","type":"integer"}"#,
+            r#"{"key":"count","type":"integer"},{"key":"secret","type":"string","size":200,"filters":["encrypt"]},{"key":"mail","type":"string","format":"email","size":254}"#,
+        ));
+        // The reference model prints `encrypt` on every plain string attribute; the `encrypt`
+        // filter of an export becomes the flag, and neither numbers nor formats carry it.
+        assert!(sql.contains(r#"{"key":"tag","type":"string","size":8,"encrypt":false}"#), "{sql}");
+        assert!(sql.contains(r#"{"key":"secret","type":"string","size":200,"encrypt":true}"#), "{sql}");
+        assert!(sql.contains(r#"{"key":"count","type":"integer"}"#), "{sql}");
+        assert!(sql.contains(r#"{"key":"mail","type":"string","format":"email","size":254}"#), "{sql}");
     }
 }
