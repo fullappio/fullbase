@@ -166,6 +166,9 @@ impl Target<'_> {
         let mut plan = match QueryPlan::mutation(&filters, Catalog::Records(&fields, self.family), fixed_parameters) {
             Ok(plan) => plan,
             Err(QueryError::Invalid) => return http::error(400, "general_query_invalid", "Invalid query"),
+            Err(QueryError::Reason(reason)) => {
+                return http::error(400, "general_query_invalid", &format!("Invalid query: {reason}"));
+            }
             Err(QueryError::Unsupported) => {
                 return unsupported(
                     "REGEXP filters are evaluated in the Worker for reads and have no D1 form for a bulk mutation.",
@@ -200,7 +203,9 @@ impl Target<'_> {
             let group = if self.tables() { "rows" } else { "documents" };
             return http::json_response(&json!({"total":0,(group):[]}));
         }
-        if !plan.selections.is_empty() && !plan.selections.iter().any(|key| key == "*") {
+        // `updateDocuments()` decodes a plain batch with the selected keys plus the updated
+        // ones, but refetches an operator batch with the selections alone.
+        if !operators && !plan.selections.is_empty() && !plan.selections.iter().any(|key| key == "*") {
             plan.selections.extend(updates.keys().cloned());
         }
         let write = FilteredWrite {
@@ -537,6 +542,7 @@ impl Target<'_> {
             .into_iter()
             .map(|row| {
                 let mut document = self.public_record(&row.response, schema)?;
+                schema::decode_arrays(&schema.attributes, &mut document);
                 plan.project(&mut document);
                 Ok(document)
             })

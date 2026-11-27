@@ -350,7 +350,7 @@ impl<'a> Route<'a> {
                             return http::error(
                                 400,
                                 "general_argument_invalid",
-                                "Invalid `ttl` param: Value must be between 0 and 86400",
+                                "Invalid `ttl` param: Value must be a valid range between 0 and 86,400",
                             );
                         }
                     };
@@ -613,6 +613,9 @@ struct ShapedTotal {
 fn shaped_error(error: crate::database_queries::QueryError) -> Response {
     let response = match error {
         crate::database_queries::QueryError::Invalid => http::error(400, "general_query_invalid", "Invalid query"),
+        crate::database_queries::QueryError::Reason(reason) => {
+            http::error(400, "general_query_invalid", &format!("Invalid query: {reason}"))
+        }
         crate::database_queries::QueryError::Unsupported => {
             http::error(501, "general_query_unsupported", "This catalog query method has not been ported to D1.")
         }
@@ -1546,6 +1549,15 @@ fn unpopulated_relations(
     for key in inbound {
         record.entry(key.clone()).or_insert(Value::Null);
     }
+    if !projected {
+        // `Database::decode()` sets every attribute of the schema, so a row stored
+        // before an attribute existed reads it as `null` (`[]` for an array).
+        for column in columns.iter().filter(|column| column.kind != "relationship" && column.available()) {
+            record
+                .entry(column.key.clone())
+                .or_insert_with(|| if column.array { Value::Array(Vec::new()) } else { Value::Null });
+        }
+    }
     for column in columns.iter().filter(|column| column.kind == "relationship" && column.available()) {
         if !column.stores_relation_key() {
             record.remove(&column.key);
@@ -1569,6 +1581,10 @@ fn default_relations(record: &mut Map<String, Value>, columns: &[RecordColumn], 
 }
 
 fn record_model(record: &mut Map<String, Value>, columns: &[RecordColumn], tables: bool, staged: bool) {
+    // A row a transaction only staged is answered as it was staged; a committed row read
+    // inside the transaction went through `Database::decode()` like any other read.
+    let decoded =
+        !staged || record.get("$sequence").and_then(Value::as_str).is_some_and(|sequence| !sequence.is_empty());
     record.remove("$tenant");
     record.remove("$collection");
     if tables && let Some(id) = record.remove("$collectionId") {
@@ -1584,6 +1600,15 @@ fn record_model(record: &mut Map<String, Value>, columns: &[RecordColumn], table
             // A pending view keeps the nested documents the client submitted; committed
             // records only ever store the related ids.
             store_relation_ids(value);
+        } else if column.array
+            && column.kind != "relationship"
+            && decoded
+            && let Some(value) = record.get_mut(&column.key)
+            && value.is_null()
+        {
+            // `Database::decode()` reads a `null` array attribute as `[]`; the stored
+            // value stays `null`, so `isNull()` keeps matching it.
+            *value = Value::Array(Vec::new());
         }
     }
 }

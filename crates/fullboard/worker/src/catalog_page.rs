@@ -345,6 +345,7 @@ fn rejected(error: QueryError, request: &Request, catalog: Catalog<'_>) -> Resul
         QueryError::Invalid => {
             http::error(400, "general_query_invalid", &database_queries::invalid_message(request, catalog))
         }
+        QueryError::Reason(reason) => http::error(400, "general_query_invalid", &format!("Invalid query: {reason}")),
         QueryError::Unsupported => {
             http::error(501, "general_query_unsupported", "This catalog query method has not been ported to D1.")
         }

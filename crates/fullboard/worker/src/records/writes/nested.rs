@@ -38,9 +38,8 @@ fn assign(value: &mut Value) -> Result<()> {
 }
 
 /// Plan the nested documents of a staged create. An invalid child leaves the parent staged with a
-/// validation error, like the rest of the deferred write: the transaction fails at commit.
-/// Only one level is planned here: a relationship object inside a nested document reaches
-/// `relationship_id` and remains a 501 on the deferred path.
+/// validation error, like the rest of the deferred write: the transaction fails at commit. A
+/// document nested in a nested document is planned too when its link fits the staged spec.
 pub(super) async fn plan(
     target: &Target<'_>,
     schema: &Schema,
@@ -100,10 +99,22 @@ pub(super) fn pending_fields(schema: &Schema, view: &mut Map<String, Value>) {
 }
 
 /// A nested document of a pending view as the reference's response model writes it: it has
-/// no sequence or timestamps until the commit creates it, so those rules fall back to "".
+/// no sequence or timestamps until the commit creates it, so those rules fall back to "". The
+/// model renders a document nested in it the same way.
 fn pending(raw: &Value) -> Value {
     let mut document = raw.clone();
     if let Value::Object(fields) = &mut document {
+        for (_, value) in fields.iter_mut().filter(|(key, _)| !key.starts_with('$')) {
+            match value {
+                Value::Array(items) => {
+                    for item in items.iter_mut().filter(|item| super::nested_fields(item).is_some()) {
+                        *item = pending(item);
+                    }
+                }
+                value if super::nested_fields(value).is_some() => *value = pending(value),
+                _ => {}
+            }
+        }
         for key in ["$sequence", "$createdAt", "$updatedAt"] {
             fields.entry(key.to_owned()).or_insert_with(|| Value::from(""));
         }

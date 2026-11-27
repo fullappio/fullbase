@@ -392,7 +392,11 @@ fn record_field(name: &str, columns: &[RecordColumn], family: Family) -> Result<
     if family == Family::Documents || family == Family::Vectors && (name == "metadata" || name.starts_with("metadata."))
     {
         let path = document_path(name)?;
-        return Ok(Field { sql: Cow::Owned(format!("json_extract(response, '{path}')")), kind: ValueKind::Dynamic });
+        // A dotted path into the VectorsDB `metadata` object attribute is validated
+        // as text (`Filter::isValid()`, `$isDottedOnObject`); DocumentsDB declares no
+        // attributes, so its paths take any value.
+        let kind = if family == Family::Vectors && name.contains('.') { ValueKind::Text } else { ValueKind::Dynamic };
+        return Ok(Field { sql: Cow::Owned(format!("json_extract(response, '{path}')")), kind });
     }
     let column = columns.iter().find(|column| column.key == name && column.available()).ok_or_else(|| {
         // A dotted path on a declared object attribute is a reference feature
@@ -544,6 +548,9 @@ pub struct QueryPlan<'a> {
 #[derive(Debug)]
 pub enum QueryError {
     Invalid,
+    /// An invalid query whose reason the reference's query validator states; it
+    /// answers `Invalid query: <reason>`.
+    Reason(String),
     Unsupported,
 }
 
@@ -1450,8 +1457,14 @@ impl<'a> QueryPlan<'a> {
         }
         let column = field.sql();
         let quantity = query.values.len();
-        if quantity > 100 || !query.values.iter().all(|value| field.validate_value(value)) {
-            return Err(QueryError::Invalid);
+        // `Validator\Query\Filter` names the attribute, or the object attribute a dotted
+        // path starts with.
+        let reported = query.attribute.split_once('.').map_or(query.attribute.as_str(), |(prefix, _)| prefix);
+        if quantity > 100 {
+            return Err(QueryError::Reason(format!("Query on attribute has greater than 100 values: {reported}")));
+        }
+        if !query.values.iter().all(|value| field.validate_value(value)) {
+            return Err(QueryError::Reason(format!("Query value is invalid for attribute \"{reported}\"")));
         }
         let dynamic_type = if matches!(field.kind, ValueKind::Dynamic) {
             let path = document_path(&query.attribute)?;
@@ -2836,6 +2849,7 @@ pub fn reject(error: QueryError, request: &Request, catalog: Catalog<'_>) -> wor
             let message = missing_fulltext(request, catalog).unwrap_or_else(|| invalid_message(request, catalog));
             http::error(400, "general_query_invalid", &message)
         }
+        QueryError::Reason(reason) => http::error(400, "general_query_invalid", &format!("Invalid query: {reason}")),
         QueryError::Unsupported => http::error(
             501,
             "general_query_unsupported",

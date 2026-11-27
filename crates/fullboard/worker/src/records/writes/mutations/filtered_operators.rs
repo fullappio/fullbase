@@ -159,11 +159,16 @@ pub(super) fn verify(db: &D1Database, selection: &Selection<'_>) -> Result<D1Pre
     .bind_refs(selection.args.iter())
 }
 
+/// Publishes the resolved rows with the captured row each one replaces: the write
+/// below only replaces a stored row that still holds that response and token.
 pub(super) fn publish_rows(db: &D1Database, project: &str, token: &str) -> Result<D1PreparedStatement> {
     db.prepare(
-        "INSERT INTO platform_record_batch(token,position,id,response)
-         SELECT r.token,r.position,r.id,r.response FROM platform_record_operator_runs m
+        "INSERT INTO platform_record_batch(token,position,id,response,previous,previous_token)
+         SELECT r.token,r.position,r.id,r.response,captured.response,captured.mutation_token
+         FROM platform_record_operator_runs m
          JOIN platform_record_operator_rows r USING(token)
+         JOIN platform_record_operator_rows captured
+           ON captured.token=r.token AND captured.phase=0 AND captured.position=r.position
          WHERE m.token=?1 AND m.project_id=?2 AND m.verified=1 AND r.phase=1",
     )
     .bind_refs([token, project].map(D1Type::Text).iter())

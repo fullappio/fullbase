@@ -591,6 +591,7 @@ impl Target<'_> {
             .into_iter()
             .map(|row| {
                 let mut data = self.public_record(&row.response, schema)?;
+                schema::decode_arrays(&schema.attributes, &mut data);
                 schema::reveal(self.env, &schema.attributes, &mut data)?;
                 Ok(data)
             })

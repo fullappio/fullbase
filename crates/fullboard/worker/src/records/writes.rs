@@ -244,6 +244,39 @@ fn relationship_failure(error: &worker::Error) -> Option<String> {
         .then(|| "A related document does not exist in the related collection.".to_owned())
 }
 
+/// A deferred commit writes each staged nested document from its spec alone, so a document
+/// nested in a nested document carries its link in the payload: the middle document keeps the
+/// related id when its own column stores the key, and the child gets the middle id under the
+/// two-way key when the inverse side stores it. A link that only a junction row could hold
+/// (`manyToMany`, or a one-way virtual key) has no spec form and stays unsupported.
+fn deferred_links(
+    children: &mut [NestedDocument],
+    collection: &str,
+    id: &str,
+) -> std::result::Result<(), schema::Problem> {
+    for child in children.iter_mut() {
+        let Some(edge) = child.parent.as_ref().filter(|edge| edge.collection == collection && edge.id == id) else {
+            continue;
+        };
+        let side = edge.side.as_deref().unwrap_or("parent");
+        let inverse = if side == "parent" { "child" } else { "parent" };
+        let middle_stores = edge.relation_type != "manyToMany"
+            && schema::relationship_stores_key(&edge.relation_type, side, edge.two_way);
+        let inverse_key = edge
+            .two_way_key
+            .clone()
+            .filter(|_| edge.two_way && edge.relation_type != "manyToMany")
+            .filter(|_| schema::relationship_stores_key(&edge.relation_type, inverse, true));
+        if let Some(key) = &inverse_key {
+            child.payload.insert(key.clone(), Value::String(id.to_owned()));
+        }
+        if !middle_stores && inverse_key.is_none() {
+            return Err(schema::Problem::Unsupported("Nested relationship documents have not been ported."));
+        }
+    }
+    Ok(())
+}
+
 fn nested_fields(value: &Value) -> Option<Map<String, Value>> {
     let Value::Object(fields) = value else { return None };
     const METADATA: &[&str] = &[
@@ -420,12 +453,14 @@ impl Target<'_> {
                 let relation_actions = relations::plan(self, &schema, &supplied, &data, id);
                 // The staged payload, the pending view and the commit patch keep the envelope; the
                 // response below puts the caller's plaintext back.
-                let visible = schema::seal_plain(self.env, attributes, &mut data)?;
+                schema::seal_plain(self.env, attributes, &mut data)?;
                 let mut stored = data.clone();
                 schema::strip_relationship_fields(&schema.attributes, &mut stored);
                 let mut args = self.args;
                 args[4] = &proof;
-                schema::seal_plain(self.env, attributes, &mut pending)?;
+                // The answer keeps what the caller sent (`new Document($data)`); the stored value is the
+                // validated one, so a number for an encrypted string is answered as sent.
+                let visible = schema::seal_plain(self.env, attributes, &mut pending)?;
                 let view_patch = (data != pending || schema::virtual_relationship_write(attributes, &stored))
                     .then_some(StagedView { patch: &pending, merge_committed: false });
                 let result = transactions::stage_write(
@@ -886,6 +921,7 @@ impl Target<'_> {
         };
         let response = if let Some(row) = write.results::<ColumnResponse>()?.pop() {
             let mut data = self.public_record(&row.response, schema)?;
+            schema::decode_arrays(&schema.attributes, &mut data);
             for (key, value) in &visible {
                 if !schema.hidden.iter().any(|hidden| hidden == key) {
                     data.insert(key.clone(), value.clone());
@@ -968,9 +1004,9 @@ impl Target<'_> {
     }
 
     /// Plan the documents nested in one related document. A middle document may itself contain
-    /// relationship objects; immediate writes descend one more level, while deferred staging keeps
-    /// its one-level contract and lets `relationship_id` refuse the deeper object. The middle
-    /// document is pushed before its children so its mutation token gates their inserts.
+    /// relationship objects, planned one level deeper for an immediate write and for deferred
+    /// staging alike. The middle document is pushed before its children so its mutation token
+    /// gates their inserts.
     async fn plan_nested_children(
         &self,
         fields: &mut Map<String, Value>,
@@ -981,6 +1017,7 @@ impl Target<'_> {
         now: &str,
         default_permissions: &[String],
         parent_id: &str,
+        immediate: bool,
         nested: &mut Vec<NestedDocument>,
     ) -> std::result::Result<Vec<String>, schema::Problem> {
         let mut virtual_keys = Vec::new();
@@ -1011,7 +1048,7 @@ impl Target<'_> {
                             related,
                             now,
                             default_permissions,
-                            true,
+                            immediate,
                             Some(edge.clone()),
                             nested,
                         ))
@@ -1027,7 +1064,7 @@ impl Target<'_> {
                         related,
                         now,
                         default_permissions,
-                        true,
+                        immediate,
                         Some(edge),
                         nested,
                     ))
@@ -1092,8 +1129,8 @@ impl Target<'_> {
         }
         let inherited = permissions.clone().or(existing_permissions).unwrap_or_else(|| default_permissions.to_vec());
         let mut children = Vec::new();
-        let virtual_keys = if immediate {
-            self.plan_nested_children(
+        let virtual_keys = self
+            .plan_nested_children(
                 &mut fields,
                 project,
                 database,
@@ -1102,12 +1139,13 @@ impl Target<'_> {
                 now,
                 &inherited,
                 &id,
+                immediate,
                 &mut children,
             )
-            .await?
-        } else {
-            Vec::new()
-        };
+            .await?;
+        if !immediate {
+            deferred_links(&mut children, related, &id)?;
+        }
         let has_children = !children.is_empty();
         let document = match existing {
             None => {

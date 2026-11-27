@@ -319,6 +319,36 @@ pub(super) fn seal_document(
 
 /// Replaces encrypted envelopes of a read/response map with their plaintext. A missing or invalid
 /// envelope becomes `null`, exactly like [`super::decrypt_value`].
+/// `Database::decode()` reads a `null` array attribute as `[]`
+/// (`$value = is_null($value) ? [] : $value` before the array branch). The stored
+/// value stays `null`, so `isNull()` still matches it; only the answer changes.
+pub(super) fn decode_arrays(attributes: &[Attribute], data: &mut Map<String, Value>) {
+    for attribute in attributes.iter().filter(|attribute| attribute.array && attribute.kind != "relationship") {
+        if let Some(value) = data.get_mut(&attribute.key)
+            && value.is_null()
+        {
+            *value = Value::Array(Vec::new());
+        }
+    }
+}
+
+/// A pending view whose staged increments left an integer attribute at a whole float
+/// (`5 + 1.5 - 0.5`) answers it as the integer the reference casts it to.
+pub(super) fn integral_integers(attributes: &[Attribute], data: &mut Map<String, Value>) {
+    let integers = attributes
+        .iter()
+        .filter(|attribute| !attribute.array && matches!(attribute.kind.as_str(), "int" | "integer" | "bigint"));
+    for attribute in integers {
+        if let Some(value) = data.get_mut(&attribute.key)
+            && let Some(number) = value.as_f64().filter(|_| value.is_f64())
+            && number.fract() == 0.0
+            && number.abs() < 9_007_199_254_740_992.0
+        {
+            *value = Value::from(number as i64);
+        }
+    }
+}
+
 pub(super) fn reveal(env: &Env, attributes: &[Attribute], data: &mut Map<String, Value>) -> Result<()> {
     for attribute in attributes.iter().filter(|attribute| attribute.encrypts()) {
         if let Some(value) = data.get_mut(&attribute.key) {
@@ -326,6 +356,16 @@ pub(super) fn reveal(env: &Env, attributes: &[Attribute], data: &mut Map<String,
         }
     }
     Ok(())
+}
+
+/// PHP's string form of a JSON number: an integer as written, a float without a trailing `.0`.
+fn php_number(number: &serde_json::Number) -> String {
+    match number.as_f64() {
+        Some(float) if number.is_f64() && float.is_finite() && float.fract() == 0.0 && float.abs() < 1e15 => {
+            format!("{}", float as i64)
+        }
+        _ => number.to_string(),
+    }
 }
 
 fn sealable(value: &Value) -> bool {
@@ -398,6 +438,16 @@ impl Attribute {
         }
         if self.encrypts() && !encrypted {
             return Err(Problem::Unsupported("Encrypted attributes are not supported on this write path."));
+        }
+        if self.encrypts() && !self.array {
+            // The `encrypt` filter runs before `Structure` validates the row and hands the value
+            // to `openssl_encrypt()`, which takes a string: PHP turns a number or a boolean into
+            // its string form, so `123` is stored and read back as `"123"`.
+            match value {
+                Value::Number(number) => *value = Value::String(php_number(number)),
+                Value::Bool(flag) => *value = Value::String(if *flag { "1" } else { "" }.to_owned()),
+                _ => {}
+            }
         }
         if self.array {
             let values = value

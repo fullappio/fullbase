@@ -151,6 +151,7 @@ impl Target<'_> {
             current.entry(key.to_owned()).or_insert_with(|| Value::from(""));
         }
         let mut model = self.public_record(&serde_json::to_string(&current)?, schema)?;
+        schema::integral_integers(&schema.attributes, &mut model);
         schema::reveal(self.env, &schema.attributes, &mut model)?;
         for (key, value) in visible {
             if !schema.hidden.iter().any(|hidden| hidden == &key) {

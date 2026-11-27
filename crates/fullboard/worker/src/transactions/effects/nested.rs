@@ -30,7 +30,10 @@ struct Spec {
 /// operation they belong to. The children are written before their parent, so the sequence trigger
 /// hands creates consecutive numbers and a failing child aborts the whole batch. An update spec
 /// patches the child that already existed when the operation was staged; it never changes
-/// `$createdAt` or `$sequence`.
+/// `$createdAt` or `$sequence`. When that child is gone by the commit, the reference replays the
+/// write through `Hook/Relationships.php`, which creates the missing related document with the
+/// parent's permissions unless the nested document gave its own; the second statement of an
+/// update spec does that.
 pub(super) async fn publish(
     db: &D1Database,
     args: [&str; 3],
@@ -92,6 +95,33 @@ pub(super) async fn publish(
                 "#
             )
         };
+        let fallback = (row.kind == "update").then(|| {
+            let eligible = create_target_using(family, "s.database_id", "s.collection_id", "?5", "?4");
+            format!(
+                r#"
+                INSERT INTO platform_data_records(project_id,database_id,collection_id,id,source_sequence,response,mutation_token)
+                SELECT ?1,s.database_id,s.collection_id,s.record_id,coalesce(q.last_sequence,0)+1,
+                       json_set(s.definition,'$."$id"',s.record_id,'$."$databaseId"',s.database_id,
+                         '$."$collectionId"',s.collection_id,
+                         '$."$permissions"',json(coalesce(json_extract(s.definition,'$."$permissions"'),
+                           (SELECT json_extract(o.payload,'$."$permissions"') FROM platform_transaction_operations o
+                            WHERE (o.project_id,o.transaction_id,coalesce(o.operation_index,o.position))=(?1,?2,?6)
+                            ORDER BY o.position LIMIT 1),'[]')),
+                         '$."$createdAt"',{TIMESTAMP},'$."$updatedAt"',{TIMESTAMP},
+                         '$."$sequence"',CAST(coalesce(q.last_sequence,0)+1 AS TEXT)),?3
+                FROM platform_transaction_nested_specs s
+                LEFT JOIN platform_record_sequences q
+                  ON (q.project_id,q.database_id,q.collection_id)=(?1,s.database_id,s.collection_id)
+                WHERE s.project_id=?1 AND s.transaction_id=?2 AND s.operation_index=?6
+                  AND s.position=?8 AND s.ordinal=?9 AND s.record_id=?7 AND s.kind='update'
+                  AND NOT EXISTS(SELECT 1 FROM platform_data_records r
+                    WHERE (r.project_id,r.database_id,r.collection_id,r.id)=(?1,s.database_id,s.collection_id,s.record_id))
+                  AND {committed} AND {effective}
+                  AND EXISTS({eligible})
+                  AND EXISTS({schema})
+                "#
+            )
+        });
         let bindings = [
             D1Type::Text(project),
             D1Type::Text(transaction),
@@ -103,7 +133,11 @@ pub(super) async fn publish(
             D1Type::Integer(row.position as i32),
             D1Type::Integer(row.ordinal as i32),
         ];
-        statements.entry(index).or_default().push(db.prepare(sql).bind_refs(bindings.iter())?);
+        let entry = statements.entry(index).or_default();
+        entry.push(db.prepare(sql).bind_refs(bindings.iter())?);
+        if let Some(fallback) = fallback {
+            entry.push(db.prepare(fallback).bind_refs(bindings.iter())?);
+        }
     }
     Ok(statements)
 }
@@ -122,15 +156,6 @@ pub(super) fn reasons(family: Family) -> (String, String) {
             FROM platform_transaction_nested_specs s
             JOIN journal o ON (o.transaction_id=s.transaction_id AND o.logical_index=s.operation_index)
             WHERE s.project_id=?1 AND s.transaction_id=?3
-        ), nested_missing AS MATERIALIZED (
-            SELECT n.parent_id,n.logical_index,n.position,n.ordinal FROM nested n
-            WHERE n.kind='update' AND (
-              NOT EXISTS(SELECT 1 FROM platform_data_records r
-                WHERE (r.project_id,r.database_id,r.collection_id,r.id)=(?1,n.database_id,n.collection_id,n.record_id))
-              OR EXISTS(SELECT 1 FROM journal removed
-                WHERE removed.action='delete'
-                  AND (removed.database_id,removed.collection_id,removed.record_id)=(n.database_id,n.collection_id,n.record_id)
-                  AND (removed.logical_index,removed.position)<(n.logical_index,n.parent_position)))
         ), nested_conflict AS MATERIALIZED (
             SELECT 1 FROM nested n
             LEFT JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(?1,n.database_id,n.collection_id)
@@ -139,6 +164,8 @@ pub(super) fn reasons(family: Family) -> (String, String) {
               OR (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)<>n.schema_revision
         ), nested_unauthorized AS MATERIALIZED (
             SELECT 1 FROM nested n WHERE n.kind='update' AND NOT EXISTS({authorized})
+              AND EXISTS(SELECT 1 FROM platform_data_records r
+                WHERE (r.project_id,r.database_id,r.collection_id,r.id)=(?1,n.database_id,n.collection_id,n.record_id))
         ), nested_unique AS MATERIALIZED (
             SELECT 1 FROM nested n
             JOIN platform_data_records stored ON
@@ -160,8 +187,6 @@ pub(super) fn reasons(family: Family) -> (String, String) {
         "#
     );
     let branches = r#"
-              WHEN EXISTS(SELECT 1 FROM nested_missing) THEN
-                (SELECT 'missing:' || parent_id FROM nested_missing ORDER BY logical_index,position,ordinal LIMIT 1)
               WHEN EXISTS(SELECT 1 FROM nested_conflict) THEN 'conflict'
               WHEN EXISTS(SELECT 1 FROM nested_unauthorized) THEN 'unauthorized'
               WHEN EXISTS(SELECT 1 FROM nested_unique) THEN 'conflict'

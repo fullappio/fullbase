@@ -3363,7 +3363,7 @@ async fn list_namespaces(request: &Request, env: &Env, db: &D1Database, caller: 
     };
     let (offset, limit, total) = match crate::database_queries::pagination(request, DEFAULT_NAMESPACES) {
         Ok(page) => page,
-        Err(crate::database_queries::QueryError::Invalid) => {
+        Err(crate::database_queries::QueryError::Invalid | crate::database_queries::QueryError::Reason(_)) => {
             return http::error(400, "general_query_invalid", "Invalid query");
         }
         Err(crate::database_queries::QueryError::Unsupported) => {
@@ -3497,7 +3497,7 @@ struct RepoPage {
 fn repo_page(request: &Request) -> Result<std::result::Result<RepoPage, Response>> {
     let (offset, limit, total) = match crate::database_queries::pagination(request, DEFAULT_REPOSITORIES) {
         Ok(page) => page,
-        Err(crate::database_queries::QueryError::Invalid) => {
+        Err(crate::database_queries::QueryError::Invalid | crate::database_queries::QueryError::Reason(_)) => {
             return Ok(Err(http::error(400, "general_query_invalid", "Invalid query")?));
         }
         Err(crate::database_queries::QueryError::Unsupported) => {
@@ -3717,7 +3717,7 @@ async fn list_branches(
     let count = branches.len() as u32;
     let (offset, limit, include_total) = match crate::database_queries::pagination(request, DEFAULT_LIST) {
         Ok(page) => page,
-        Err(crate::database_queries::QueryError::Invalid) => {
+        Err(crate::database_queries::QueryError::Invalid | crate::database_queries::QueryError::Reason(_)) => {
             return http::error(400, "general_query_invalid", "Invalid query");
         }
         Err(crate::database_queries::QueryError::Unsupported) => {
