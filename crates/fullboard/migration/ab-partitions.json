@@ -2,7 +2,7 @@
   "schema": "fullboard.ab-partitions/1",
   "generated_by": "node crates/fullboard/migration/ab-partitions.mjs",
   "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
-  "inputs_sha256": "7a5a538c8ae11a50db3f18367b756c6d4d4348d5e687987e2b48228f0920f244",
+  "inputs_sha256": "a6310c47729f0e892feadadcd0cf11d936fc42397d0ea930d9cc6ba6ed6740ee",
   "summary": {
     "manifests": 124,
     "partitions": 15,
