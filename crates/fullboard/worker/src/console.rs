@@ -156,6 +156,15 @@ async fn console_gates(env: &Env, scope: Scope) -> Result<Option<Denial>> {
 /// Console's own support routes keep working when a client sets `mode=admin`.
 async fn require_console(request: &Request, env: &Env, scope: Scope) -> Result<Access> {
     if !admin_on_console(request)? {
+        // The public console routes (email templates, scope and provider
+        // catalogues, alert links) sit in the reference `api` group with the
+        // `public` scope, not in the `console` group whose init refuses another
+        // project (Modules/Console/Http/Init/API.php). They act on whichever
+        // project the request names, where a guest holds `public`
+        // (Templates/Email/Get.php, Scopes/*/XList.php).
+        if matches!(scope, Scope::Public) && access::request_project(request)? != "console" {
+            return access::require(request, env, scope).await;
+        }
         return access::require_project(request, env, scope, "console").await;
     }
     if let Some(denial) = console_gates(env, scope).await? {
