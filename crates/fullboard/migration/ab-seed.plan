@@ -142,3 +142,4 @@ migrations-sql:migrations-seed.jsonl
 videos-sql:videos-seed.jsonl
 notifications-sql:notifications-seed.jsonl
 reviews-sql:reviews-seed.jsonl
+usage-sql:usage-seed.jsonl

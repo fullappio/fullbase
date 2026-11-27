@@ -3553,6 +3553,65 @@ function messaging_ledger_fields(Database $db, Authorization $authorization, arr
 }
 
 /**
+ * Usage events and gauges (usage-seed.jsonl) written to the reference's own
+ * usage store (ClickHouse) through the same `usageConnection` the API reads,
+ * scoped to the project's sequence as `usageForProject` scopes them. The
+ * candidate importer (`usage-sql`) stores the same records in D1.
+ *
+ * @param list<array{record: array<string, mixed>, fixture: string, number: int}> $entries
+ */
+function seed_usage(Database $dbForPlatform, Authorization $authorization, array $entries): void
+{
+    if ($entries === []) {
+        return;
+    }
+    global $container;
+    /** @var \Appwrite\Usage\Connection $connection */
+    $connection = $container->get('usageConnection');
+    if (!$connection->isEnabled()) {
+        throw new SeedFailure('usage fixtures need _APP_USAGE_STATS enabled on the reference');
+    }
+    if (!$connection->isReady()) {
+        $connection->setup();
+    }
+    $batches = [\Utopia\Usage\Usage::TYPE_EVENT => [], \Utopia\Usage\Usage::TYPE_GAUGE => []];
+    foreach ($entries as ['record' => $record, 'fixture' => $fixture, 'number' => $number]) {
+        $projectId = $record['projectId'] ?? null;
+        if (!\is_string($projectId) || $projectId === '') {
+            throw new SeedFailure("{$fixture} record {$number}: usage record has no projectId");
+        }
+        $project = $authorization->skip(fn () => $dbForPlatform->getDocument('projects', $projectId));
+        if ($project->isEmpty()) {
+            throw new SeedFailure("{$fixture} record {$number}: project {$projectId} is not loaded");
+        }
+        foreach ($batches as $type => $_) {
+            $row = $record[$type] ?? null;
+            if ($row === null) {
+                continue;
+            }
+            if (!\is_array($row) || !\is_string($row['metric'] ?? null) || !\is_int($row['value'] ?? null) || !\is_string($row['time'] ?? null)) {
+                throw new SeedFailure("{$fixture} record {$number}: {$type} needs metric, integer value and time");
+            }
+            $batches[$type][] = [
+                'metric' => $row['metric'],
+                'value' => $row['value'],
+                'time' => $row['time'],
+                'tags' => \is_array($row['dimensions'] ?? null) ? $row['dimensions'] : [],
+                'tenant' => (string) $project->getSequence(),
+            ];
+        }
+    }
+    $usage = $connection->getUsage();
+    foreach ($batches as $type => $metrics) {
+        if ($metrics !== []) {
+            $usage->addBatch($metrics, $type);
+        }
+    }
+    echo 'usage: loaded ', \count($batches[\Utopia\Usage\Usage::TYPE_EVENT]), ' event(s) and ',
+        \count($batches[\Utopia\Usage\Usage::TYPE_GAUGE]), " gauge(s)\n";
+}
+
+/**
  * Service documents (`alerts-sql`, `migrations-sql`, `videos-sql`,
  * `notifications-sql`, `reviews-sql`): monitors and their alerts, migration
  * jobs, videos, console notifications, review installations, repositories,
@@ -3786,6 +3845,7 @@ run(function () use (&$failure): void {
             'videos-sql' => [],
             'notifications-sql' => [],
             'reviews-sql' => [],
+            'usage-sql' => [],
         ];
         $lines = \file($planPath, FILE_IGNORE_NEW_LINES);
         if ($lines === false) {
@@ -4008,6 +4068,13 @@ run(function () use (&$failure): void {
             $entries['notifications-sql'],
             $entries['reviews-sql'],
         ));
+        try {
+            seed_usage($dbForPlatform, $authorization, $entries['usage-sql']);
+        } catch (SeedFailure $error) {
+            throw $error;
+        } catch (\Throwable $error) {
+            throw new SeedFailure('usage-sql: ' . $error->getMessage(), 0, $error);
+        }
 
         $projectCount = $dbForPlatform->count('projects');
         $keyCount = $dbForPlatform->count('keys');

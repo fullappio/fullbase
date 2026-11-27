@@ -32,6 +32,17 @@ import { fileURLToPath } from "node:url";
 
 import { migrate, sha256, sessionCredential } from "./worker-harness.mjs";
 
+// The reference `UsageDataPoint` model answers every rule: `time`, `value`,
+// then each dimension, null unless the point is broken down by it
+// (src/Appwrite/Utopia/Response/Model/UsageDataPoint.php).
+const POINT_DIMENSIONS = [
+  "path", "method", "status", "service", "country", "region", "hostname", "ip", "protocol", "accept",
+  "acceptLanguage", "queryKeys", "osName", "clientType", "clientName", "sdk", "sdkVersion", "deviceName",
+  "resourceId", "resourceType", "ordinal",
+];
+const points = (list) =>
+  list.map((point) => ({ time: null, value: 0, ...Object.fromEntries(POINT_DIMENSIONS.map((name) => [name, null])), ...point }));
+
 const [bundle, dataDirectory] = process.argv.slice(2);
 if (!bundle || !dataDirectory) {
   throw new Error("Usage: node console-admin-access-proof.mjs <worker bundle> <local D1 persistence directory>");
@@ -375,11 +386,11 @@ try {
     metrics: [
       {
         metric: "network.inbound",
-        points: [
+        points: points([
           { value: 700, path: "/v1/storage" },
           { value: 500, path: "/v1/users" },
           { value: 50, path: "/v1/locale" },
-        ],
+        ]),
       },
     ],
   });
@@ -389,10 +400,10 @@ try {
     null,
     "usage_events_dimensions_paged",
   );
-  assert.deepEqual(limited.json.metrics[0].points, [
+  assert.deepEqual(limited.json.metrics[0].points, points([
     { value: 500, path: "/v1/users" },
     { value: 50, path: "/v1/locale" },
-  ]);
+  ]));
   const hourly = expect(
     await admin(
       `/v1/usage/events?metrics[0]=network.inbound&dimensions[0]=path&dimensions[1]=method&interval=1h&${window}` +

@@ -321,7 +321,10 @@ impl Params {
             Some(value) => match parse_time(&value) {
                 Some(time) => time,
                 None => {
-                    return Ok(Err(invalid_parameter("endAt", "Value must be a valid ISO 8601 datetime.")?));
+                    return Ok(Err(invalid_parameter(
+                        "endAt",
+                        "Value must be valid date between 0000-01-01 00:00:00 and 9999-12-31 00:00:00.",
+                    )?));
                 }
             },
             None => Date::now().as_millis() as i64,
@@ -330,7 +333,10 @@ impl Params {
             Some(value) => match parse_time(&value) {
                 Some(time) => time,
                 None => {
-                    return Ok(Err(invalid_parameter("startAt", "Value must be a valid ISO 8601 datetime.")?));
+                    return Ok(Err(invalid_parameter(
+                        "startAt",
+                        "Value must be valid date between 0000-01-01 00:00:00 and 9999-12-31 00:00:00.",
+                    )?));
                 }
             },
             None => match single(&url, "range").filter(|value| !value.is_empty()) {
@@ -676,7 +682,7 @@ async fn aggregate(db: &D1Database, project: &str, endpoint: Endpoint, params: &
             let value = events_total(db, project, metric, params).await?;
             series.push(json!({
                 "metric": metric,
-                "points": [{"value": value, "time": timestamp(params.end_ms)?}],
+                "points": [data_point(json!(timestamp(params.end_ms)?), json!(value), &[])],
             }));
         }
         return Ok(series);
@@ -734,25 +740,53 @@ async fn aggregate(db: &D1Database, project: &str, endpoint: Endpoint, params: &
 }
 
 fn point_json(endpoint: Endpoint, point: &Point, interval: bool) -> Result<Value> {
+    let (value, time) = match endpoint {
+        // Event groups are summed counts; a flat breakdown has no time axis.
+        Endpoint::Events => (json!(point.value as i64), point.time.filter(|_| interval)),
+        Endpoint::Gauges => (json!(point.value), point.time),
+    };
+    let time = match time {
+        Some(time) => json!(timestamp(time)?),
+        None => Value::Null,
+    };
+    Ok(data_point(time, value, &point.dimensions))
+}
+
+/// Every rule of the reference `UsageDataPoint` model, in its order, after
+/// `time` and `value`; a rule the point is not broken down by answers null.
+const POINT_DIMENSIONS: &[&str] = &[
+    "path",
+    "method",
+    "status",
+    "service",
+    "country",
+    "region",
+    "hostname",
+    "ip",
+    "protocol",
+    "accept",
+    "acceptLanguage",
+    "queryKeys",
+    "osName",
+    "clientType",
+    "clientName",
+    "sdk",
+    "sdkVersion",
+    "deviceName",
+    "resourceId",
+    "resourceType",
+    "ordinal",
+];
+
+fn data_point(time: Value, value: Value, dimensions: &[(&'static str, String)]) -> Value {
     let mut model = Map::new();
-    match endpoint {
-        Endpoint::Events => {
-            model.insert("value".to_owned(), json!(point.value as i64));
-            if interval && let Some(time) = point.time {
-                model.insert("time".to_owned(), json!(timestamp(time)?));
-            }
-        }
-        Endpoint::Gauges => {
-            model.insert("value".to_owned(), json!(point.value));
-            if let Some(time) = point.time {
-                model.insert("time".to_owned(), json!(timestamp(time)?));
-            }
-        }
+    model.insert("time".to_owned(), time);
+    model.insert("value".to_owned(), value);
+    for name in POINT_DIMENSIONS {
+        let found = dimensions.iter().find(|(dimension, _)| dimension == name);
+        model.insert((*name).to_owned(), found.map_or(Value::Null, |(_, value)| json!(value)));
     }
-    for (name, value) in &point.dimensions {
-        model.insert((*name).to_owned(), json!(value));
-    }
-    Ok(Value::Object(model))
+    Value::Object(model)
 }
 
 async fn events_total(db: &D1Database, project: &str, metric: &str, params: &Params) -> Result<i64> {
@@ -855,7 +889,7 @@ async fn gauge_pipeline_snapshot(db: &D1Database, project: &str, metric: &str, p
             (Some(max), None) => max,
             (None, Some(seed)) => seed,
         };
-        return Ok(vec![json!({"value": value, "time": timestamp(time)?})]);
+        return Ok(vec![data_point(json!(timestamp(time)?), json!(value), &[])]);
     }
     let mut values = base_values(project, metric, params);
     let filters = params.filter_sql(&mut values);
@@ -865,7 +899,7 @@ async fn gauge_pipeline_snapshot(db: &D1Database, project: &str, metric: &str, p
         .first::<Snapshot>(None)
         .await?;
     match row {
-        Some(row) => Ok(vec![json!({"value": row.value, "time": timestamp(row.time_ms)?})]),
+        Some(row) => Ok(vec![data_point(json!(timestamp(row.time_ms)?), json!(row.value), &[])]),
         None => Ok(Vec::new()),
     }
 }
@@ -892,7 +926,7 @@ async fn storage_snapshot(db: &D1Database, project: &str, _metric: &str, params:
         .await?
         .unwrap_or(0.0);
     let time = params.interval.map_or(params.end_ms, |interval| bucket_start(params.end_ms, interval));
-    Ok(vec![json!({"value": value, "time": timestamp(time)?})])
+    Ok(vec![data_point(json!(timestamp(time)?), json!(value), &[])])
 }
 
 async fn gauge_groups(db: &D1Database, project: &str, metric: &str, params: &Params, cap: i64) -> Result<Vec<Point>> {

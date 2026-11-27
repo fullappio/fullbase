@@ -29,6 +29,17 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
+// The reference `UsageDataPoint` model answers every rule: `time`, `value`,
+// then each dimension, null unless the point is broken down by it
+// (src/Appwrite/Utopia/Response/Model/UsageDataPoint.php).
+const POINT_DIMENSIONS = [
+  "path", "method", "status", "service", "country", "region", "hostname", "ip", "protocol", "accept",
+  "acceptLanguage", "queryKeys", "osName", "clientType", "clientName", "sdk", "sdkVersion", "deviceName",
+  "resourceId", "resourceType", "ordinal",
+];
+const points = (list) =>
+  list.map((point) => ({ time: null, value: 0, ...Object.fromEntries(POINT_DIMENSIONS.map((name) => [name, null])), ...point }));
+
 const [bundle, dataDirectory] = process.argv.slice(2);
 if (!bundle || !dataDirectory) {
   throw new Error(
@@ -622,10 +633,10 @@ try {
   const events = await request("/v1/usage/events?metrics[]=proof.events&interval=1h&orderDir=asc&" + window);
   assert.equal(events.status, 200);
   assert.equal(events.body.interval, "1h");
-  assert.deepEqual(events.body.metrics[0].points, [
+  assert.deepEqual(events.body.metrics[0].points, points([
     { value: 5, time: "2026-01-01T00:00:00.000+00:00" },
     { value: 5, time: "2026-01-01T02:00:00.000+00:00" },
-  ]);
+  ]));
   const filtered = await request(
     "/v1/usage/events?metrics[]=proof.events&interval=1h&orderDir=asc&" +
       window +
@@ -633,7 +644,7 @@ try {
       encodeURIComponent('equal("resourceType", ["bucket"])'),
   );
   assert.equal(filtered.status, 200);
-  assert.deepEqual(filtered.body.metrics[0].points, [{ value: 5, time: "2026-01-01T02:00:00.000+00:00" }]);
+  assert.deepEqual(filtered.body.metrics[0].points, points([{ value: 5, time: "2026-01-01T02:00:00.000+00:00" }]));
   passed("usage_events_aggregation");
 
   const requests = await request(
@@ -641,29 +652,29 @@ try {
       window,
   );
   assert.equal(requests.status, 200);
-  assert.deepEqual(requests.body.metrics[0].points, [{ value: 2, time: "2026-01-01T00:00:00.000+00:00" }]);
-  assert.deepEqual(requests.body.metrics[1].points, [{ value: 2, time: "2026-01-01T00:00:00.000+00:00" }]);
-  assert.deepEqual(requests.body.metrics[2].points, [{ value: 1, time: "2026-01-01T02:00:00.000+00:00" }]);
+  assert.deepEqual(requests.body.metrics[0].points, points([{ value: 2, time: "2026-01-01T00:00:00.000+00:00" }]));
+  assert.deepEqual(requests.body.metrics[1].points, points([{ value: 2, time: "2026-01-01T00:00:00.000+00:00" }]));
+  assert.deepEqual(requests.body.metrics[2].points, points([{ value: 1, time: "2026-01-01T02:00:00.000+00:00" }]));
   const messages = await request("/v1/usage/events?metrics[]=messages.sent&interval=1h&orderDir=asc&" + window);
   assert.equal(messages.status, 200);
-  assert.deepEqual(messages.body.metrics[0].points, [{ value: 1, time: "2026-01-01T02:00:00.000+00:00" }]);
+  assert.deepEqual(messages.body.metrics[0].points, points([{ value: 1, time: "2026-01-01T02:00:00.000+00:00" }]));
   passed("usage_request_and_message_producers");
 
   const empty = await request("/v1/usage/events?metrics[]=test.unknown.event&interval=1h&" + window);
   assert.equal(empty.status, 200);
-  assert.deepEqual(empty.body.metrics[0].points, []);
+  assert.deepEqual(empty.body.metrics[0].points, points([]));
   const emptyGauge = await request("/v1/usage/gauges?metrics[]=test.unknown.gauge&interval=1h&" + window);
   assert.equal(emptyGauge.status, 200);
-  assert.deepEqual(emptyGauge.body.metrics[0].points, []);
+  assert.deepEqual(emptyGauge.body.metrics[0].points, points([]));
   passed("usage_empty_series");
 
   // 8. Gauges keep the latest sample (`last`) or the peak (`max`).
   const last = await request("/v1/usage/gauges?metrics[]=proof.gauge&interval=1h&aggregate=last&orderDir=asc&" + window);
   assert.equal(last.status, 200);
-  assert.deepEqual(last.body.metrics[0].points, [
+  assert.deepEqual(last.body.metrics[0].points, points([
     { value: 30, time: "2026-01-01T00:00:00.000+00:00" },
     { value: 20, time: "2026-01-01T02:00:00.000+00:00" },
-  ]);
+  ]));
   const max = await request("/v1/usage/gauges?metrics[]=proof.gauge&interval=1h&aggregate=max&orderDir=asc&" + window);
   assert.equal(max.status, 200);
   assert.deepEqual(
@@ -671,7 +682,7 @@ try {
     [30, 20],
   );
   const flat = await request("/v1/usage/gauges?metrics[]=proof.gauge&aggregate=last&" + window);
-  assert.deepEqual(flat.body.metrics[0].points, [{ value: 20, time: "2026-01-01T02:30:00.000+00:00" }]);
+  assert.deepEqual(flat.body.metrics[0].points, points([{ value: 20, time: "2026-01-01T02:30:00.000+00:00" }]));
   passed("usage_gauges_last_and_max");
 
   // 9. `range` and `period` alias the explicit window and interval.
@@ -680,10 +691,10 @@ try {
   );
   assert.equal(aliases.status, 200);
   assert.equal(aliases.body.interval, "1h");
-  assert.deepEqual(aliases.body.metrics[0].points, [
+  assert.deepEqual(aliases.body.metrics[0].points, points([
     { value: 5, time: "2026-01-01T00:00:00.000+00:00" },
     { value: 5, time: "2026-01-01T02:00:00.000+00:00" },
-  ]);
+  ]));
   passed("usage_range_and_period_aliases");
 
   // 10. Real mutations write the bounded producers: a user and a stored file.
@@ -732,7 +743,7 @@ try {
   const storageAlias = await request(`/v1/usage/gauges?metrics[]=storage&${recent}`);
   assert.equal(storageAlias.body.metrics[0].points.at(-1)?.value, liveStorage);
   const oldStorage = await request("/v1/usage/gauges?metrics[]=files.storage&" + window);
-  assert.deepEqual(oldStorage.body.metrics[0].points, []);
+  assert.deepEqual(oldStorage.body.metrics[0].points, points([]));
   passed("usage_mutation_producers");
 
   // 11. Scopes and validation answer the reference errors.
