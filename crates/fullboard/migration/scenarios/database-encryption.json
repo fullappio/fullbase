@@ -27,6 +27,28 @@
       ]
     },
     {
+      "id": "encryption_encrypted_attribute_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Attributes/Get.php:52:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-db/collections/encrypted-items/attributes/extra-secret",
+      "headers": {
+        "x-appwrite-project": "parity-encryption",
+        "x-appwrite-key": "standard_synthetic_parity_encryption"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "extra-secret",
+        "/encrypt": true,
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
       "id": "encryption_min_size_rejected",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Attributes/String/Create.php:44:POST",
       "method": "POST",
@@ -43,7 +65,7 @@
       },
       "expected_status": 400,
       "expect_json": {
-        "/type": "general_argument_invalid"
+        "/type": "general_bad_request"
       }
     },
     {
