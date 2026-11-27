@@ -1,0 +1,23 @@
+# Product decisions — candidate vs reference behaviour
+
+**Decided:** 2026-11-27 by the project owner, from the A/B run of candidate `b7fe5a7b2c`
+(`docs/ab-parity.md` §19). Each item was a client-visible difference where the frozen
+reference (`f5ceb0b92ad128b13f81110b85f63d044d426654`) and the candidate behaved differently
+on purpose. "Align" means the candidate reproduces the reference; "keep" means the
+candidate's behaviour stays and the difference is a documented, deliberate divergence.
+
+| # | Topic | Reference behaviour | Decision | Consequence |
+|---|---|---|---|---|
+| 1 | `project-controls`: standard API key on a disabled service or protocol | The key is let through | **Align** | Disabling a service or protocol still blocks sessions and guests, not server keys |
+| 2 | P-01: `password`, `hash`, `hashOptions` in `users` responses | Real credential material for a `users.write` key; hidden for read-only keys and impersonation | **Align** | Export and migration tools can read the hashes, as on Appwrite |
+| 3 | P-02: provider tokens on identities for an API key | Returned (hidden under impersonation) | **Align** | Server integrations reusing the OAuth token keep working |
+| 4 | Upload policy: SVG content and corrupted PNG | SVG stored unsanitized; corrupted PNG accepted | **Hybrid**: accept corrupted PNG like the reference, **keep** SVG sanitizing | Stored-XSS protection stays; the SVG scenarios are a documented security divergence |
+| 5 | SMTP provider on a private or loopback host | Accepted | **Keep** the refusal | Workers cannot reach private hosts; the refusal also prevents SSRF |
+| 6 | P-21: `X-Fallback-Cookies` on browser-origin responses | Sent | **Align** | Web SDKs without third-party cookies keep their session |
+| 7 | List cache (`ttl > 0`, `X-Appwrite-Cache`), including relationship selects | Cached, header `hit`/`miss` | **Align** | Same caching and header; related data may be stale for the TTL, as on the reference |
+| 8 | Timestamp text | `+00:00` offset | **Align** on output (`+00:00` everywhere); storage unchanged | Clients comparing or strictly parsing date strings see the reference text |
+| 9 | Upsert of a relationship list | Adds new links, never unlinks old ones (also in transactions and after rollback) | **Align** | Same resulting links after migration; `PATCH` updates keep replacing |
+| 10 | No-op upsert `$updatedAt` | Restamped on Legacy and TablesDB, unchanged on DocumentsDB and VectorsDB | **Align** per database type | Same ordering by `$updatedAt` after migration |
+
+Cloudflare publication is not covered here: it needs a green final campaign and an explicit
+go from the owner (RFC §4).
