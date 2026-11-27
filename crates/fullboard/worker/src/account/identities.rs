@@ -155,7 +155,13 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant) -> R
             Page::Rejected(response) => return Ok(response),
         };
     for identity in &mut identities {
-        let Some(Value::String(envelope)) = identity.remove("_sealed") else { continue };
+        let Some(Value::String(envelope)) = identity.remove("_sealed") else {
+            // No sealed credentials: the model's required token rules default to ''.
+            for field in CREDENTIALS {
+                identity.entry(field).or_insert_with(|| json!(""));
+            }
+            continue;
+        };
         let user = identity["userId"].as_str().unwrap_or_default();
         let id = identity["$id"].as_str().unwrap_or_default();
         let clear = auth_secrets::open(env, grant.project(), user, "identity", id, &envelope)?;

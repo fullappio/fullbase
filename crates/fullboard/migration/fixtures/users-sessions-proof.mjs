@@ -150,7 +150,10 @@ try {
   const listed = await request(projectA, "/v1/users/alpha/sessions", { key: keyA });
   assert.equal(listed.status, 200);
   assert.equal(listed.body.sessions.length, 1);
-  assert.equal(listed.body.sessions[0].secret, "", "the credential is revealed only at creation");
+  // A key sees the `sensitive` stored secret, i.e. its digest, never the
+  // credential (Model/Session.php:186-193, Response.php:669-677).
+  assert.equal(listed.body.sessions[0].secret, row.secret_digest, "a key lists the stored digest");
+  assert.ok(!JSON.stringify(listed.body).includes(store.secret), "the list never carries the raw secret");
   passed("secret_is_encoded_store_and_digest_at_rest");
 
   // 2. The credential authenticates as the client session.
