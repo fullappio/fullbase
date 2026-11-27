@@ -325,7 +325,10 @@ try {
     maxSessions: 10,
     accountDevices: true,
   });
-  const hosts = JSON.stringify(["127.0.0.1", "localhost", "app.example.test"]);
+  // app.example.com is the registered browser platform of the same-site
+  // fallback check; the reference admits an Origin only through a platform
+  // hostname, the console host or a rule (app/init/resources/request.php:273-309).
+  const hosts = JSON.stringify(["127.0.0.1", "localhost", "app.example.test", "app.example.com"]);
   for (const id of [project, foreign]) {
     await db
       .prepare(
@@ -400,6 +403,9 @@ try {
   console.log("checkpoint: cookie flags");
 
   // -------------------------------------------------------- server creation
+  // POST /v1/users/:userId/sessions needs an existing user (the reference
+  // answers 404 user_not_found otherwise), so register the account first.
+  await register("refresh-user", "refresh@proof.test");
   const serverSession = await call("POST", "/users/refresh-user/sessions", { key, status: 201 });
   assert.ok(serverSession.body.secret, "a project key reveals the credential of a server-created session");
   assert.equal(serverSession.body.provider, "server");
@@ -422,7 +428,6 @@ try {
   console.log("checkpoint: creation");
 
   // ------------------------------------------------------- expiry and refresh
-  await register("refresh-user", "refresh@proof.test");
   const refreshed = await login("refresh@proof.test");
   const refreshCookie = sessionCookie(refreshed);
   const refreshSession = await db
@@ -444,7 +449,9 @@ try {
     .bind(project, "refresh-user", refreshSession.id)
     .first();
   assert.ok(afterRenew.expires_at_ms > refreshSession.expires_at_ms, "PATCH extends the stored expiry");
-  assert.equal(renewed.body.expire, iso(afterRenew.expires_at_ms));
+  // The stored row keeps `Z`; the model leaves through `Model::formatDatetime()`
+  // (`DateTime::formatTz()`), which writes UTC as `+00:00` (a4e812a8e3).
+  assert.equal(renewed.body.expire, iso(afterRenew.expires_at_ms).replace(/Z$/, "+00:00"));
   assert.equal(renewed.body.secret, "");
   await call("GET", "/account", { session: refreshCookie, status: 200 });
 
