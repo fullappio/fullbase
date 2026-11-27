@@ -736,7 +736,7 @@ pub(super) fn preview_rules(
                    json_object('deploymentInternalId',(SELECT source_sequence FROM platform_compute_deployments
                        WHERE (project_id,id)=(?1,?6)),'deploymentResourceInternalId',?7),?5
                  WHERE EXISTS (SELECT 1 FROM platform_compute_deployments WHERE (project_id,id)=(?1,?6))
-                 ON CONFLICT(project_id,id) DO NOTHING",
+                 ON CONFLICT(id) DO NOTHING",
             )
             .bind_refs(
                 [

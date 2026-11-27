@@ -206,10 +206,14 @@ impl Deployment<'_> {
             Err(response) => return Ok(response),
         };
         let id = identifiers::unique()?;
-        // Domain execution is reached through a shared `&Request`; the body is
-        // carried by the function execution path, which owns the request. A
-        // domain-site POST body is not forwarded here.
-        let body = String::new();
+        // The router hands the executor the request body of a domain call
+        // (app/controllers/general.php: `body` of createExecution). The shared
+        // `&Request` is read through a clone, which tees its stream.
+        let body = if matches!(request.method(), Method::Get | Method::Head) {
+            String::new()
+        } else {
+            request.clone()?.text().await.unwrap_or_default()
+        };
         let mut config = RequestInit::new();
         config.with_method(request.method()).with_headers(request.headers().clone());
         let mut forwarded = Request::new_with_init(request.url()?.as_str(), &config)?;

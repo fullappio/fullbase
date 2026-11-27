@@ -9,7 +9,7 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use super::{Grant, create, event_dispatch, public_headers};
+use super::{Grant, create, event_dispatch};
 use crate::{
     compute_runtime::{self, Deployment},
     events,
@@ -289,8 +289,8 @@ async fn invoke(
     };
     let bundle = target.prepare(env, db).await?.map_err(|_| "function bundle is unavailable")?;
     let mut response = compute_runtime::run(env, db, &target, bundle, &mut request, &input.body).await?;
-    let headers = public_headers(response.headers(), create::RESPONSE_HEADERS);
     let body = create::response_text(&mut response).await?;
+    let headers = create::recorded_headers(response.headers(), &body);
     Ok(Outcome { status: response.status_code(), headers, body, deployment: deployment.clone() })
 }
 

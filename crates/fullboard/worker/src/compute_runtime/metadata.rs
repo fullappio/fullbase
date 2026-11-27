@@ -27,7 +27,7 @@ pub(super) async fn extend_environment(
 ) -> Result<()> {
     let row = db
         .prepare(
-            "SELECT coalesce(json_extract(p.project_metadata,'$.region'),'') AS region,
+            "SELECT coalesce(nullif(json_extract(p.project_metadata,'$.region'),''),'default') AS region,
                     r.document AS resource, d.document AS deployment,
                     d.runtime_metadata AS extra, d.provider_branch AS branch
              FROM platform_compute_deployments d

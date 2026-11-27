@@ -90,6 +90,11 @@ pub(super) async fn respond(
         return invalid_size();
     }
     let form = request.form_data().await.ok();
+    // Functions/Http/Deployments/Create.php declares `activate` without the
+    // optional flag (Sites/.../Create.php marks it optional).
+    if kind == Kind::Function && form.as_ref().and_then(|form| form.get_field("activate")).is_none() {
+        return http::error(400, "general_argument_invalid", "Param \"activate\" is not optional.");
+    }
     let configuration: Value = serde_json::from_str(&row.document)?;
     let options = match options(form.as_ref(), &configuration, kind) {
         Ok(options) => options,

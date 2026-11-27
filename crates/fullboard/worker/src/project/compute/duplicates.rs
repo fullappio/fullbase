@@ -253,6 +253,10 @@ pub(super) async fn respond(
         remote::detect_site_adapter(kind, &resource, &mut options, bytes);
     }
     model["$id"] = deployment.as_str().into();
+    // Deployments/Duplicate.php creates the copy for this resource; an
+    // imported source may store its document without the owner fields.
+    model["resourceId"] = id.into();
+    model["resourceType"] = resource_type.as_str().into();
     model["entrypoint"] = options["entrypoint"].clone();
     model["sourceSize"] =
         if provider.as_ref().is_some_and(|source| matches!(&source.payload, remote::SourcePayload::External(_))) {

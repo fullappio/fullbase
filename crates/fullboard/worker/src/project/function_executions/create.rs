@@ -25,6 +25,22 @@ use crate::{
 pub(super) const LIMIT: usize = 10 * 1024 * 1024;
 const REQUEST_HEADERS: &[&str] = &["content-type", "agent", "content-length", "host", "x-appwrite-client-ip"];
 pub(super) const RESPONSE_HEADERS: &[&str] = &["content-type", "content-length"];
+
+/// The allowlisted response headers an execution records. The Open Runtimes
+/// server answers a buffered response with its `content-length`, which the
+/// executor passes on and the reference stores
+/// (FUNCTION_ALLOWLIST_HEADERS_RESPONSE); a Worker `Response` built from a
+/// body does not expose that header, so it is derived from the body read.
+pub(super) fn recorded_headers(headers: &Headers, body: &str) -> Vec<Value> {
+    let mut recorded = public_headers(headers, RESPONSE_HEADERS);
+    if !recorded
+        .iter()
+        .any(|header| header["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case("content-length")))
+    {
+        recorded.push(json!({"name":"content-length","value":body.len().to_string()}));
+    }
+    recorded
+}
 const EXECUTE: &str = "r.enabled=1 AND EXISTS (
       SELECT 1 FROM json_each(r.execute_roles) configured_role
       JOIN json_each(?2,'$.roles') role ON role.value=configured_role.value
@@ -253,8 +269,8 @@ pub(super) async fn respond(
     document["responseStatusCode"] = status.into();
     document["duration"] = (now.saturating_sub(began) as f64 / 1000.0).into();
     document["$updatedAt"] = stamp.as_str().into();
-    if let Some((response, _)) = &outcome {
-        document["responseHeaders"] = json!(public_headers(response.headers(), RESPONSE_HEADERS));
+    if let Some((response, body)) = &outcome {
+        document["responseHeaders"] = json!(recorded_headers(response.headers(), body));
     }
     persist_result(db, grant, &function_id, &id, &stamp, &document).await?;
     if timeout {

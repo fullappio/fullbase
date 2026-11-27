@@ -447,7 +447,7 @@ async fn authorize(request: &Request, env: &Env, write: bool) -> Result<std::res
         }
         let scopes: Vec<String> = serde_json::from_str(&key.scopes).unwrap_or_default();
         if !scopes.iter().any(|name| name == scope) {
-            return Ok(Err(Denial::Scope { names: scope_names(write), role: "applications" }.response()?));
+            return Ok(Err(Denial::key_scope(request, &project, scope_names(write)).response()?));
         }
         if let Some(response) = disabled_response(&settings)? {
             return Ok(Err(response));
