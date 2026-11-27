@@ -160,6 +160,9 @@ impl Target<'_> {
         }
         let fields = super::super::columns(self.db, &self.args[..3]).await?;
         let fixed_parameters = if transaction.is_some() { transactions::QUERY_PARAMETERS } else { 8 };
+        if let Some(message) = filters.iter().find_map(|filter| unparsable_query(filter)) {
+            return http::error(400, "general_query_invalid", &message);
+        }
         let mut plan = match QueryPlan::mutation(&filters, Catalog::Records(&fields, self.family), fixed_parameters) {
             Ok(plan) => plan,
             Err(QueryError::Invalid) => return http::error(400, "general_query_invalid", "Invalid query"),
@@ -545,4 +548,20 @@ impl Target<'_> {
             .ok_or_else(|| Error::RustError("missing bulk mutation total".to_owned()))?;
         http::json_response(&json!({"total": total, group: rows})).map(Some)
     }
+}
+
+/// `Query::parse()` (`packages/query/src/Query.php`): the bulk actions parse their `queries`
+/// themselves and answer with the parser's message. A malformed string is a JSON syntax error;
+/// a JSON scalar is not an array. Anything else is validated by the plan.
+fn unparsable_query(filter: &str) -> Option<String> {
+    let kind = match serde_json::from_str::<Value>(filter) {
+        Err(_) => return Some("Invalid query: Syntax error".to_owned()),
+        Ok(Value::Object(_) | Value::Array(_)) => return None,
+        Ok(Value::Null) => "NULL",
+        Ok(Value::Bool(_)) => "boolean",
+        Ok(Value::Number(number)) if number.is_f64() => "double",
+        Ok(Value::Number(_)) => "integer",
+        Ok(Value::String(_)) => "string",
+    };
+    Some(format!("Invalid query. Must be an array, got {kind}"))
 }

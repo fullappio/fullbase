@@ -1012,6 +1012,30 @@ try {
     guestBulk.body.message,
     "The current user or API key does not have the required scopes to access the requested resource.",
   );
+  // The bulk actions answer with `Query::parse()`'s own message (`packages/query/src/Query.php`).
+  const malformed = await request("/v1/databases/txn-db/collections/txn-items/documents", {
+    method: "DELETE",
+    body: { queries: ["invalid-query"] },
+  });
+  assert.equal(malformed.status, 400);
+  assert.equal(malformed.body.type, "general_query_invalid");
+  assert.equal(malformed.body.message, "Invalid query: Syntax error");
+  const scalar = await request("/v1/databases/txn-db/collections/txn-items/documents", {
+    method: "DELETE",
+    body: { queries: ["7"] },
+  });
+  assert.equal(scalar.status, 400);
+  assert.equal(scalar.body.message, "Invalid query. Must be an array, got integer");
+  // `ArrayList(new Operation)` wraps the failing item's description.
+  const unknownAction = await request("/v1/databases/transactions/" + shapesTxn + "/operations", {
+    method: "POST",
+    body: { operations: [{ databaseId: "txn-db", collectionId: "txn-items", action: "unknown", documentId: "x", data: { tag: "x" } }] },
+  });
+  assert.equal(unknownAction.status, 400);
+  assert.equal(
+    unknownAction.body.message,
+    "Invalid `operations` param: Value must a valid array and Key 'action' must be one of: create, update, upsert, delete, increment, decrement, bulkCreate, bulkUpdate, bulkUpsert, bulkDelete",
+  );
   // `Range::getDescription()` prints both bounds through number_format().
   const shortLived = await request("/v1/databases/transactions", { method: "POST", body: { ttl: 59 } });
   assert.equal(shortLived.status, 400);
