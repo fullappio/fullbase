@@ -95,11 +95,11 @@ impl Reservation {
         let expiry = (now / window + 1) * window;
         let mut reservation =
             Self { project: project.to_owned(), limits: "[]".to_owned(), expiry: expiry as f64, closest: None };
-        if (trusted && !matches!(kind, Kind::LoginToken(..)))
-            || env.var("_APP_OPTIONS_ABUSE").ok().is_some_and(|value| value.to_string() == "disabled")
-        {
-            return Ok(Ok(reservation));
-        }
+        // A trusted caller, or every caller while abuse checks are disabled,
+        // only peeks at its counters: app/controllers/shared/api.php still
+        // reports the closest limit through `TimeLimit::peek()` without counting.
+        let peek = (trusted && !matches!(kind, Kind::LoginToken(..)))
+            || env.var("_APP_OPTIONS_ABUSE").ok().is_some_and(|value| value.to_string() == "disabled");
         let multiplier = if env
             .var("_APP_OPTIONS_ABUSE_INCREASED_LIMIT_PROJECTS")
             .ok()
@@ -155,6 +155,33 @@ impl Reservation {
             // project: signing up or querying GraphQL on one project must not
             // buy a fresh budget on another.
             reservation.project = "console".to_owned();
+        }
+        if peek {
+            // The reservation stays empty, so no release can take back a hit
+            // this request never made.
+            let subjects = serde_json::to_string(&limits)?;
+            let counts = db
+                .prepare(
+                    "SELECT subject, attempts FROM platform_auth_attempts
+                      WHERE project_id = ?1 AND expires_at_ms = ?2
+                        AND subject IN (SELECT json_extract(value, '$[0]') FROM json_each(?3))",
+                )
+                .bind_refs(
+                    [D1Type::Text(&reservation.project), D1Type::Real(reservation.expiry), D1Type::Text(&subjects)]
+                        .iter(),
+                )?
+                .all()
+                .await?
+                .results::<Count>()?;
+            // `TimeLimit::result()`: remaining is `max(0, limit - used - 1)`.
+            reservation.closest = limits
+                .iter()
+                .map(|(subject, maximum)| {
+                    let used = counts.iter().find(|row| row.subject == *subject).map_or(0, |row| row.attempts);
+                    (*maximum, maximum.saturating_sub(used).saturating_sub(1))
+                })
+                .min_by_key(|(_, remaining)| *remaining);
+            return Ok(Ok(reservation));
         }
         reservation.limits = serde_json::to_string(&limits)?;
         let rows = db
