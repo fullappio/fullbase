@@ -598,14 +598,37 @@ impl Attribute {
             return Err(Problem::Invalid(format!("Attribute \"{label}\" has invalid type. {description}")));
         }
 
-        let valid_format = match self.format.as_deref() {
-            None | Some("" | "datetime" | "intRange" | "bigintRange" | "floatRange") => true,
-            Some("enum") => value.as_str().is_some_and(|text| self.elements.iter().any(|item| item == text)),
-            Some("ip") => value.as_str().is_some_and(|text| text.parse::<IpAddr>().is_ok()),
+        // `app/init/database/formats.php`: each format validator, and the description
+        // `Structure` appends after `has invalid format.`.
+        let (valid_format, description) = match self.format.as_deref() {
+            None | Some("" | "datetime" | "intRange" | "bigintRange" | "floatRange") => return Ok(()),
+            Some("enum") => (
+                value.as_str().is_some_and(|text| self.elements.iter().any(|item| item == text)),
+                format!("Value must be one of ({})", self.elements.join(", ")),
+            ),
+            Some("ip") => (
+                value.as_str().is_some_and(|text| text.parse::<IpAddr>().is_ok()),
+                "Value must be a valid IP address".to_owned(),
+            ),
+            // `Utopia\Emails\Validator\Email`: untrimmed or non-printable text is refused
+            // before the address is parsed.
+            Some("email") => (
+                value.as_str().is_some_and(|text| {
+                    text == text.trim()
+                        && !text.is_empty()
+                        && text.bytes().all(|byte| (0x20..0x7f).contains(&byte))
+                        && utopia_emails::Email::new(text).is_ok_and(|email| email.is_valid())
+                }),
+                "Value must be a valid email address".to_owned(),
+            ),
+            Some("url") => (
+                value.as_str().is_some_and(crate::catalog_writes::schema::valid_url),
+                "Value must be a valid URL".to_owned(),
+            ),
             _ => return Err(Problem::Unsupported("Writes for this attribute format have not been ported.")),
         };
         if !valid_format {
-            return Err(Problem::Invalid(format!("Attribute \"{label}\" has invalid format.")));
+            return Err(Problem::Invalid(format!("Attribute \"{label}\" has invalid format. {description}")));
         }
         Ok(())
     }
@@ -925,4 +948,52 @@ pub(super) fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
         .ok()
         .or_else(|| NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f").map(|date| date.and_utc()).ok())
         .or_else(|| NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0).map(|date| date.and_utc()))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::{Attribute, Problem};
+
+    fn check(attribute: Value, value: Value) -> std::result::Result<(), String> {
+        let attribute: Attribute = serde_json::from_value(attribute).unwrap();
+        let mut value = value;
+        attribute.scalar(&mut value, &attribute.key).map_err(|problem| match problem {
+            Problem::Invalid(message) => message,
+            Problem::Unsupported(message) => format!("unsupported: {message}"),
+            _ => "other".to_owned(),
+        })
+    }
+
+    #[test]
+    fn string_formats_follow_the_reference_validators() {
+        let email = json!({"key": "owner", "type": "string", "size": 254, "format": "email"});
+        assert_eq!(check(email.clone(), json!("ada@example.com")), Ok(()));
+        for bad in ["not-an-email", " ada@example.com", "ada@example.com\u{7}", ""] {
+            assert_eq!(
+                check(email.clone(), json!(bad)),
+                Err("Attribute \"owner\" has invalid format. Value must be a valid email address".to_owned()),
+                "{bad:?}"
+            );
+        }
+        let url = json!({"key": "site", "type": "string", "size": 2000, "format": "url"});
+        assert_eq!(check(url.clone(), json!("https://example.com/a?b=c")), Ok(()));
+        assert_eq!(
+            check(url, json!("example dot com")),
+            Err("Attribute \"site\" has invalid format. Value must be a valid URL".to_owned())
+        );
+        let kind = json!({"key": "kind", "type": "string", "size": 1, "format": "enum", "elements": ["a", "b"]});
+        assert_eq!(check(kind.clone(), json!("b")), Ok(()));
+        assert_eq!(
+            check(kind, json!("z")),
+            Err("Attribute \"kind\" has invalid format. Value must be one of (a, b)".to_owned())
+        );
+        let ip = json!({"key": "addr", "type": "string", "size": 45, "format": "ip"});
+        assert_eq!(check(ip.clone(), json!("2001:db8::1")), Ok(()));
+        assert_eq!(
+            check(ip, json!("999.1.1.1")),
+            Err("Attribute \"addr\" has invalid format. Value must be a valid IP address".to_owned())
+        );
+    }
 }

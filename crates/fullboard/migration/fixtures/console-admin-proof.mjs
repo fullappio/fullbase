@@ -11,6 +11,7 @@
 //   - cross-project denial for a console grant, a project key and an
 //     organization header
 //   - admin-mode reads and writes (project model, preferences, databases)
+//   - admin-mode user sessions (create, list, bulk delete) and the identities list
 //   - service-disabled and REST-disabled 403s for guests, with standard keys
 //     and the privileged admin path let through (reference isKey/isPrivileged)
 //   - the organization/projects helpers the Console calls (list, create,
@@ -600,6 +601,42 @@ try {
   assert.equal((await expectStatus(projectKeyRead, 200, "project key reading the project")).$id, "matrix-project");
   passed("admin_mode_project_reads");
   passed("admin_mode_project_writes");
+
+  // The admin Users routes the Console's user page calls (`auth: [ADMIN, KEY]` in
+  // Users/Sessions/XList.php, Create.php, Bulk/Delete.php and Identities/XList.php):
+  // a user's sessions and the identities list accept the console grant in admin
+  // mode, and a member without the project grant is still denied.
+  const adminUser = await adminRequest("/v1/users", {
+    cookie: cookies.owner,
+    method: "POST",
+    body: { userId: "matrix-user", email: "matrix-user@example.com", password: "matrix-user-pass" },
+  });
+  await expectStatus(adminUser, 201, "matrix owner creating a user");
+  const adminSession = await adminRequest("/v1/users/matrix-user/sessions", { cookie: cookies.owner, method: "POST" });
+  assert.equal((await expectStatus(adminSession, 201, "matrix owner creating a user session")).userId, "matrix-user");
+  const adminSessions = await adminRequest("/v1/users/matrix-user/sessions", { cookie: cookies.owner });
+  assert.equal((await expectStatus(adminSessions, 200, "matrix owner listing a user's sessions")).total, 1);
+  await expectDenied(
+    await adminRequest("/v1/users/matrix-user/sessions", { cookie: cookies.member }),
+    "member listing a user's sessions",
+  );
+  await expectDenied(
+    await adminRequest("/v1/users/matrix-user/sessions", { cookie: cookies.outsider }),
+    "outsider listing a user's sessions",
+  );
+  const adminIdentities = await adminRequest("/v1/users/identities", { cookie: cookies.owner });
+  const identities = await expectStatus(adminIdentities, 200, "matrix owner listing identities");
+  assert.equal(identities.total, 0);
+  assert.deepEqual(identities.identities, []);
+  await expectDenied(await adminRequest("/v1/users/identities", { cookie: cookies.member }), "member listing identities");
+  const adminSessionsDelete = await adminRequest("/v1/users/matrix-user/sessions", {
+    cookie: cookies.owner,
+    method: "DELETE",
+  });
+  assert.equal(adminSessionsDelete.status, 204, await adminSessionsDelete.text());
+  const afterDelete = await adminRequest("/v1/users/matrix-user/sessions", { cookie: cookies.owner });
+  assert.equal((await expectStatus(afterDelete, 200, "sessions after the bulk delete")).total, 0);
+  passed("admin_mode_user_sessions_and_identities");
 
   // 9. Service and protocol switches. Guests get the reference 403; a standard
   // key and a privileged admin grant still reach the service, since both gates

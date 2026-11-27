@@ -11,13 +11,14 @@ use crate::{
     catalog_page::{self, Page},
     collections::decode_id,
     database_queries::Catalog,
-    http,
+    http, project,
     session::{ACTIVE_ACCOUNT, SessionUser},
 };
 
-const KEY_ACTIVE: &str = "SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
-    WHERE k.project_id=?1 AND k.secret_digest=?2 AND s.value=?3
-      AND (k.expires_at_ms IS NULL OR k.expires_at_ms>=?4)";
+/// The admin gate (`auth: [ADMIN, KEY]`): `project::GRANTED` with `?2` the credential
+/// proof (`{"key": digest}` for a project key, the console session proof in admin
+/// mode), `?3` the route scope and `?4` the request time.
+const KEY_ACTIVE: project::GrantedAt = project::GrantedAt { proof: "?2", scopes: "json_array(?3)", now: "?4" };
 const CREDENTIALS: [&str; 3] = ["providerAccessToken", "providerRefreshToken", "providerIdToken"];
 pub(crate) const OWNED_TABLES: [&str; 2] = ["platform_identities", "platform_legacy_identity_emails"];
 
@@ -75,8 +76,11 @@ impl<'a> Route<'a> {
         };
         let grant = match access::require(request, env, scope).await? {
             Access::Granted { session: Some(user), .. } if self.account => Grant::Owner(user),
-            Access::Granted { project, key_digest: Some(digest), .. } if !self.account => {
-                Grant::Key { project, digest, scope }
+            Access::Granted { project, session, key_digest } if !self.account => {
+                match project::granted_proof(request, &project, session.as_ref(), key_digest.as_deref())? {
+                    Some(digest) => Grant::Key { project, digest, scope },
+                    None => return Denial::Unauthorized.response(),
+                }
             }
             Access::Granted { .. } => return Denial::Unauthorized.response(),
             Access::Denied(denial) => return denial.response(),
@@ -124,7 +128,7 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant) -> R
             "i.user_id=?2",
         ),
         Grant::Owner(_) => (format!("EXISTS ({ACTIVE_ACCOUNT})"), "i.user_id=?2"),
-        Grant::Key { .. } => (format!("EXISTS ({KEY_ACTIVE})"), "1"),
+        Grant::Key { .. } => (KEY_ACTIVE.to_string(), "1"),
     };
     // Provider credentials are sealed per identity record. The owner and a
     // project key read them, as the reference's `credential` rules send them
@@ -176,7 +180,7 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant) -> R
 async fn delete(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
     let (filter, actor) = match grant {
         Grant::Owner(_) => (format!("user_id=?2 AND EXISTS ({ACTIVE_ACCOUNT})"), "?2"),
-        Grant::Key { .. } => (format!("EXISTS ({KEY_ACTIVE})"), "''"),
+        Grant::Key { .. } => (KEY_ACTIVE.to_string(), "''"),
     };
     let now = Date::now().as_millis();
     let mut bindings = grant.bindings(now);

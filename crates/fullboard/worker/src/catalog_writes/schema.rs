@@ -623,7 +623,7 @@ fn normalize_default_for(
 
 /// PHP `FILTER_VALIDATE_URL` accepts a scheme followed by a non-empty rest and
 /// no whitespace; this mirrors the defaults the schema endpoints can store.
-fn valid_url(value: &str) -> bool {
+pub(crate) fn valid_url(value: &str) -> bool {
     let Some((scheme, rest)) = value.split_once("://") else { return false };
     !scheme.is_empty()
         && !rest.is_empty()

@@ -9,12 +9,13 @@ use super::{authenticate::country_code, invalid_parameter, iso, policy, sessions
 use crate::{
     access::{self, Access, Denial, Scope},
     collections::decode_id,
-    http, identifiers, session,
+    http, identifiers, project, session,
 };
 
-const KEY: &str = "EXISTS (SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
-    WHERE k.project_id = ?1 AND k.secret_digest = ?3 AND s.value IN (?5, ?6)
-      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= ?4))";
+/// The admin gate of every statement: `project::GRANTED` with `?3` the credential
+/// proof (`{"key": digest}` for a project key, the console session proof in admin
+/// mode), `?5`/`?6` the route's two scopes and `?4` the request time.
+const KEY: project::GrantedAt = project::GrantedAt { proof: "?3", scopes: "json_array(?5, ?6)", now: "?4" };
 
 enum Operation<'a> {
     Create,
@@ -72,9 +73,15 @@ impl<'a> Route<'a> {
     pub async fn respond(self, request: &Request, env: &Env) -> Result<Response> {
         let scope =
             if matches!(self.operation, Operation::List) { Scope::UserSessionsRead } else { Scope::UserSessionsWrite };
+        // A project key, or a console member in admin mode (the Console's user
+        // page), like every other admin Users route.
         let (project, key) = match access::require(request, env, scope).await? {
-            Access::Granted { project, key_digest: Some(key), .. } => (project, key),
-            Access::Granted { .. } => return Denial::Unauthorized.response(),
+            Access::Granted { project, session, key_digest } => {
+                match project::granted_proof(request, &project, session.as_ref(), key_digest.as_deref())? {
+                    Some(proof) => (project, proof),
+                    None => return Denial::Unauthorized.response(),
+                }
+            }
             Access::Denied(denial) => return denial.response(),
         };
         let Some(user) = decode_id(self.user) else {
