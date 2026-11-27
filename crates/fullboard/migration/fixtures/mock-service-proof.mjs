@@ -391,6 +391,11 @@ async function api(runtime, method, path, { project = projectA, key, cookie, jso
   return { status: response.status, headers: response.headers, body: data, text, cookies: cookiesOf(response) };
 }
 
+// The OTP inside a phone token's encoded `{id, secret}` client secret.
+function tokenOtp(token) {
+  return JSON.parse(Buffer.from(token.body.secret, "base64").toString("utf8")).secret;
+}
+
 async function bytes(runtime, path, { method = "GET", headers = {} } = {}) {
   const response = await runtime.dispatchFetch("http://127.0.0.1" + path, { method, headers, redirect: "manual" });
   return { status: response.status, headers: response.headers, bytes: new Uint8Array(await response.arrayBuffer()) };
@@ -540,14 +545,14 @@ try {
   assert.equal(decodedHeader.typ, "JWT");
   assert.equal(decodedPayload.sub, "proof");
 
-  const token = await api(
+  const oauthToken = await api(
     runtime,
     "GET",
     "/v1/mock/tests/general/oauth2/token?client_id=1&client_secret=123456&grant_type=authorization_code&code=abcdef",
     { project: null, status: 200 },
   );
-  assert.equal(token.body.access_token, "123456");
-  assert.equal(token.body.refresh_token, "tuvwxyz");
+  assert.equal(oauthToken.body.access_token, "123456");
+  assert.equal(oauthToken.body.refresh_token, "tuvwxyz");
 
   const user = await api(runtime, "GET", "/v1/mock/tests/general/oauth2/user?token=123456", {
     project: null,
@@ -822,12 +827,13 @@ try {
 
   const otherNumber = "+12025550121";
   const otherCreated = await api(runtime, "POST", "/v1/project/mock-phones", {
+    project: projectB,
     key: fullKeyB,
     json: { number: otherNumber, otp: "777777" },
     status: 201,
   });
   assert.equal(otherCreated.body.number, otherNumber);
-  const otherList = await api(runtime, "GET", "/v1/project/mock-phones", { key: fullKeyB, status: 200 });
+  const otherList = await api(runtime, "GET", "/v1/project/mock-phones", { project: projectB, key: fullKeyB, status: 200 });
   assert.equal(otherList.body.total, 1);
   assert.equal(otherList.body.mockNumbers[0].number, otherNumber);
   const crossProjectKey = await api(runtime, "GET", "/v1/project/mock-phones", {
@@ -839,7 +845,7 @@ try {
   await db.prepare("UPDATE platform_projects SET auth_policy=? WHERE id=?").bind(JSON.stringify(basePolicy()), projectA).run();
   const afterResetA = await api(runtime, "GET", "/v1/project/mock-phones", { key: fullKeyA, status: 200 });
   assert.equal(afterResetA.body.total, 0);
-  const untouchedB = await api(runtime, "GET", "/v1/project/mock-phones", { key: fullKeyB, status: 200 });
+  const untouchedB = await api(runtime, "GET", "/v1/project/mock-phones", { project: projectB, key: fullKeyB, status: 200 });
   assert.equal(untouchedB.body.total, 1);
   passed("mock_phones_are_project_scoped");
 
@@ -926,8 +932,11 @@ try {
     json: { userId: "unique()", phone: number },
     status: 201,
   });
-  assert.equal(token.body.secret, "246810", "the trusted key receives the mock OTP");
+  // The token route hands clients the encoded `{id, secret}` store
+  // (Account/Tokens/Phone/Create.php:285-290), not the bare OTP.
+  assert.equal(tokenOtp(token), "246810", "the trusted key receives the mock OTP");
   const userId = token.body.userId;
+  assert.equal(JSON.parse(Buffer.from(token.body.secret, "base64").toString("utf8")).id, userId);
 
   const wrongOtp = await api(runtime, "PUT", "/v1/account/sessions/phone", {
     project: projectA,
@@ -999,7 +1008,7 @@ try {
     json: { userId: "unique()", phone: otherNumber },
     status: 201,
   });
-  assert.notEqual(crossProjectToken.body.secret, "777777");
+  assert.notEqual(tokenOtp(crossProjectToken), "777777");
   const crossProjectSession = await api(runtime, "PUT", "/v1/account/sessions/phone", {
     project: projectA,
     json: { userId: crossProjectToken.body.userId, secret: "777777" },
@@ -1028,7 +1037,7 @@ try {
     json: { userId: "unique()", phone: number },
     status: 201,
   });
-  assert.notEqual(fallbackToken.body.secret, "246810");
+  assert.notEqual(tokenOtp(fallbackToken), "246810");
   const staleOtp = await api(runtime, "PUT", "/v1/account/sessions/phone", {
     project: projectA,
     json: { userId: fallbackToken.body.userId, secret: "246810" },
@@ -1063,7 +1072,7 @@ try {
   assert.equal(messages.body.messages[0].$id, "captured-sms");
   assert.equal(messages.body.messages[0].status, "sent");
   assert.equal(messages.body.messages[0].data.content, "Your code is 246810");
-  const otherMessages = await api(runtime, "GET", "/v1/messaging/messages", { key: fullKeyB, status: 200 });
+  const otherMessages = await api(runtime, "GET", "/v1/messaging/messages", { project: projectB, key: fullKeyB, status: 200 });
   assert.equal(otherMessages.body.total, 0);
   passed("mock_provider_captures_and_messages_list");
 
