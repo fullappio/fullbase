@@ -9,7 +9,7 @@ candidate's behaviour stays and the difference is a documented, deliberate diver
 | # | Topic | Reference behaviour | Decision | Consequence |
 |---|---|---|---|---|
 | 1 | `project-controls`: standard API key on a disabled service or protocol | The key is let through | **Align** | Disabling a service or protocol still blocks sessions and guests, not server keys |
-| 2 | P-01: `password`, `hash`, `hashOptions` in `users` responses | Real credential material for a `users.write` key; hidden for read-only keys and impersonation | **Align** | Export and migration tools can read the hashes, as on Appwrite |
+| 2 | P-01: `password`, `hash`, `hashOptions` in `users` responses | Real credential material for any project key and console member (read-only keys included, `app/controllers/shared/api.php:388-394`); hidden under impersonation | **Align** | Export and migration tools can read the hashes, as on Appwrite. The decision first described read-only keys as hidden; the frozen reference shows them, and the candidate follows the reference |
 | 3 | P-02: provider tokens on identities for an API key | Returned (hidden under impersonation) | **Align** | Server integrations reusing the OAuth token keep working |
 | 4 | Upload policy: SVG content and corrupted PNG | SVG stored unsanitized; corrupted PNG accepted | **Hybrid**: accept corrupted PNG like the reference, **keep** SVG sanitizing | Stored-XSS protection stays; the SVG scenarios are a documented security divergence |
 | 5 | SMTP provider on a private or loopback host | Accepted | **Keep** the refusal | Workers cannot reach private hosts; the refusal also prevents SSRF |
