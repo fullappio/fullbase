@@ -1775,8 +1775,12 @@ validate_partitions() {
       add_missing "partition file places $name in $count partitions"
     fi
   done
+  # A here-string, not `printf | grep -q`: under pipefail, grep leaving at the
+  # first match can SIGPIPE printf and report a registered manifest as missing.
+  local registered
+  registered=$(printf '%s\n' "${MANIFESTS[@]}")
   while IFS= read -r listed; do
-    if ! printf '%s\n' "${MANIFESTS[@]}" | grep -Fxq -- "$listed"; then
+    if ! grep -Fxq -- "$listed" <<<"$registered"; then
       add_missing "partition file names an unregistered manifest: $listed"
     fi
   done < <(jq -r '.partitions[].manifests[]' "$PARTITIONS_FILE")
