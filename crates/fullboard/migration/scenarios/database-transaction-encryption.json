@@ -400,7 +400,7 @@
       },
       "expected_status": 200,
       "expect_headers": {
-        "x-appwrite-cache": null
+        "x-appwrite-cache": "miss"
       },
       "expect_json": {
         "/total": 4,

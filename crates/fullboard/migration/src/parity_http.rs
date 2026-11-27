@@ -53,6 +53,10 @@ struct Scenario {
     expect_json: BTreeMap<String, Value>,
     #[serde(default)]
     expect_json_from_capture: BTreeMap<String, String>,
+    /// Pointers whose value must differ from a value captured earlier on the same side, e.g. a
+    /// `$updatedAt` an operation restamps; each side is compared with its own capture.
+    #[serde(default)]
+    expect_json_changed_from_capture: BTreeMap<String, String>,
     #[serde(default)]
     expect_json_patterns: BTreeMap<String, String>,
     #[serde(default)]
@@ -415,6 +419,7 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
                 .normalize_json_pointers
                 .iter()
                 .chain(scenario.expect_json_from_capture.keys())
+                .chain(scenario.expect_json_changed_from_capture.keys())
                 .chain(scenario.expect_json_patterns.keys())
                 .chain(scenario.expect_duration.iter().flat_map(|check| [&check.start, &check.end]))
                 .any(|pointer| !pointer.starts_with('/'))
@@ -430,7 +435,12 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
         {
             return Err(format!("scenario {}: invalid status, request body or JSON pointer", scenario.id).into());
         }
-        if scenario.expect_json_from_capture.values().any(|value| !names.contains_key(value)) {
+        if scenario
+            .expect_json_from_capture
+            .values()
+            .chain(scenario.expect_json_changed_from_capture.values())
+            .any(|value| !names.contains_key(value))
+        {
             return Err(format!("scenario {}: response assertion uses an unavailable capture", scenario.id).into());
         }
         for pattern in scenario.expect_json_patterns.values() {
@@ -932,6 +942,15 @@ fn compare<'a>(
                     differences.push(format!("response JSON assertion against capture at {pointer} failed"));
                 }
             }
+            for (pointer, name) in &scenario.expect_json_changed_from_capture {
+                let captured = captures_a.get(name).zip(captures_b.get(name));
+                if !captured.is_some_and(|(left, right)| {
+                    capture_value(&parsed_a, pointer).is_some_and(|value| value != left.as_str())
+                        && capture_value(&parsed_b, pointer).is_some_and(|value| value != right.as_str())
+                }) {
+                    differences.push(format!("response JSON change against capture at {pointer} failed"));
+                }
+            }
             for (pointer, pattern) in &scenario.expect_json_patterns {
                 let pattern = Regex::new(pattern)?;
                 if [&parsed_a, &parsed_b].iter().any(|body| {
@@ -985,6 +1004,7 @@ fn compare<'a>(
         || !scenario.capture_json.is_empty()
         || !scenario.expect_json.is_empty()
         || !scenario.expect_json_from_capture.is_empty()
+        || !scenario.expect_json_changed_from_capture.is_empty()
         || !scenario.expect_json_patterns.is_empty()
         || !scenario.expect_duration.is_empty()
     {

@@ -62,6 +62,30 @@
       }
     },
     {
+      "id": "typed_catalog_disables_shared_document_database",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Update.php:29:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/typed-shared-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "typed-shared-doc",
+        "/type": "documentsdb",
+        "/name": "Documents rouges",
+        "/enabled": false
+      },
+      "json_body": {
+        "name": "Documents rouges",
+        "enabled": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
       "id": "typed_catalog_reads_disabled_database_with_scoped_key",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Get.php:26:GET",
       "method": "GET",
@@ -75,7 +99,34 @@
         "/type": "documentsdb",
         "/name": "Documents rouges",
         "/enabled": false
-      }
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "typed_catalog_enables_shared_document_database",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Update.php:29:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/typed-shared-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "typed-shared-doc",
+        "/type": "documentsdb",
+        "/name": "Documents rouges",
+        "/enabled": true
+      },
+      "json_body": {
+        "name": "Documents rouges",
+        "enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
     },
     {
       "id": "typed_catalog_reuses_id_in_another_project",

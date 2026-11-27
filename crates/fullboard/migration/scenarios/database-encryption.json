@@ -120,7 +120,7 @@
       ]
     },
     {
-      "id": "encryption_list_plaintext_without_cache",
+      "id": "encryption_list_plaintext_cache_miss",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
       "method": "GET",
       "path": "/v1/databases/encryption-db/collections/encrypted-items/documents?ttl=120&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
@@ -130,7 +130,7 @@
       },
       "expected_status": 200,
       "expect_headers": {
-        "x-appwrite-cache": null
+        "x-appwrite-cache": "miss"
       },
       "expect_json": {
         "/total": 1,

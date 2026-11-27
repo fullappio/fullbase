@@ -1196,7 +1196,7 @@
       ]
     },
     {
-      "id": "tx_nested_update_noop_child_untouched",
+      "id": "tx_nested_update_noop_child_restamped",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
       "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/nu-b",
@@ -1213,14 +1213,16 @@
         ]
       },
       "expect_json_from_capture": {
-        "/$updatedAt": "nu_b_updated",
         "/$sequence": "nu_b_sequence"
       },
       "normalize_json_pointers": [
         "/$id",
         "/$createdAt",
         "/$updatedAt"
-      ]
+      ],
+      "expect_json_changed_from_capture": {
+        "/$updatedAt": "nu_b_updated"
+      }
     }
   ]
 }

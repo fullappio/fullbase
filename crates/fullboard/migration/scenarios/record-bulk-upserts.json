@@ -2,7 +2,7 @@
   "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
   "scenarios": [
     {
-      "id": "record_bulk_upsert_legacy_create_and_replace_omit_unchanged",
+      "id": "record_bulk_upsert_legacy_create_and_replace_restamps_unchanged",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Upsert.php:53:PUT",
       "method": "PUT",
       "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
@@ -31,13 +31,15 @@
         ]
       },
       "expect_json": {
-        "/total": 2,
-        "/documents/0/$id": "filter-legacy-a",
-        "/documents/0/tag": "legacy-edit",
-        "/documents/0/$permissions": [
+        "/total": 3,
+        "/documents/0/$id": "filter-legacy-b",
+        "/documents/0/tag": "beta",
+        "/documents/1/$id": "filter-legacy-a",
+        "/documents/1/tag": "legacy-edit",
+        "/documents/1/$permissions": [
           "read(\"any\")"
         ],
-        "/documents/1/$id": "filter-legacy-new"
+        "/documents/2/$id": "filter-legacy-new"
       },
       "normalize_json_pointers": [
         "/documents/0/$createdAt",
@@ -45,11 +47,14 @@
         "/documents/0/$sequence",
         "/documents/1/$createdAt",
         "/documents/1/$updatedAt",
-        "/documents/1/$sequence"
+        "/documents/1/$sequence",
+        "/documents/2/$createdAt",
+        "/documents/2/$updatedAt",
+        "/documents/2/$sequence"
       ]
     },
     {
-      "id": "record_bulk_upsert_legacy_equal_updates_return_empty",
+      "id": "record_bulk_upsert_legacy_equal_updates_restamped",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Upsert.php:53:PUT",
       "method": "PUT",
       "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
@@ -71,9 +76,18 @@
         ]
       },
       "expect_json": {
-        "/total": 0,
-        "/documents": []
-      }
+        "/total": 2,
+        "/documents/0/$id": "filter-legacy-a",
+        "/documents/1/$id": "filter-legacy-b"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence"
+      ]
     },
     {
       "id": "record_bulk_upsert_legacy_duplicate_ids_refused",

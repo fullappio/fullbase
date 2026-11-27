@@ -450,9 +450,41 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/total": 1,
-        "/documents/0/$id": "txn-commit-doc",
-        "/documents/0/$sequence": ""
+        "/total": 14,
+        "/documents/0/$id": "ops-delete-seeded",
+        "/documents/12/$id": "batch-composed",
+        "/documents/13/$id": "txn-commit-doc",
+        "/documents/13/$sequence": ""
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$sequence",
+        "/documents/1/$sequence",
+        "/documents/2/$sequence",
+        "/documents/3/$sequence",
+        "/documents/4/$sequence",
+        "/documents/5/$sequence",
+        "/documents/6/$sequence",
+        "/documents/7/$sequence",
+        "/documents/8/$sequence",
+        "/documents/9/$sequence",
+        "/documents/10/$sequence",
+        "/documents/11/$sequence",
+        "/documents/12/$sequence"
+      ],
+      "expect_json_patterns": {
+        "/documents/0/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/1/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/2/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/3/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/4/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/5/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/6/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/7/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/8/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/9/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/10/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/11/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "/documents/12/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
       }
     },
     {

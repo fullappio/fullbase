@@ -354,7 +354,7 @@
       ]
     },
     {
-      "id": "txn_bulk_upsert_legacy_noop_keeps_timestamp",
+      "id": "txn_bulk_upsert_legacy_noop_restamps_timestamp",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
       "method": "GET",
       "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-unchanged",
@@ -371,7 +371,7 @@
         "/$sequence",
         "/$updatedAt"
       ],
-      "expect_json_from_capture": {
+      "expect_json_changed_from_capture": {
         "/$updatedAt": "legacy_unchanged_updated_at"
       }
     },
@@ -1032,7 +1032,7 @@
       ]
     },
     {
-      "id": "txn_bulk_upsert_tables_noop_keeps_timestamp",
+      "id": "txn_bulk_upsert_tables_noop_restamps_timestamp",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
       "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/batch-unchanged",
@@ -1049,7 +1049,7 @@
         "/$sequence",
         "/$updatedAt"
       ],
-      "expect_json_from_capture": {
+      "expect_json_changed_from_capture": {
         "/$updatedAt": "tables_unchanged_updated_at"
       }
     },

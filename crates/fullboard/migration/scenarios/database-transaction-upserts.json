@@ -396,7 +396,7 @@
       ]
     },
     {
-      "id": "txn_upsert_legacy_noop_keeps_timestamp",
+      "id": "txn_upsert_legacy_noop_restamps_timestamp",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
       "method": "GET",
       "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/upsert-existing",
@@ -413,7 +413,7 @@
         "/$sequence",
         "/$updatedAt"
       ],
-      "expect_json_from_capture": {
+      "expect_json_changed_from_capture": {
         "/$updatedAt": "legacy_prior_updated_at"
       }
     },
@@ -1264,7 +1264,6 @@
         "/$permissions": [
           "read(\"any\")"
         ],
-        "/$sequence": "4962",
         "/object": {
           "nullable": null
         }
@@ -1273,7 +1272,10 @@
         "/$createdAt",
         "/$sequence",
         "/$updatedAt"
-      ]
+      ],
+      "expect_json_patterns": {
+        "/$sequence": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+      }
     },
     {
       "id": "txn_upsert_documents_open_documents_recreate",

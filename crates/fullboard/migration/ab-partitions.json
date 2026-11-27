@@ -2,7 +2,7 @@
   "schema": "fullboard.ab-partitions/1",
   "generated_by": "node crates/fullboard/migration/ab-partitions.mjs",
   "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
-  "inputs_sha256": "0211fa27f529fb31d3393e4a503032a982d8d1545551db6746a2de58a3611a74",
+  "inputs_sha256": "5ead90227c1862d089084153c455f6bd81b5bcb63527a2d476c3776ea80349ce",
   "summary": {
     "manifests": 124,
     "partitions": 16,
@@ -580,13 +580,13 @@
     "database-families.json": {
       "writes": [
         "parity-catalog-red/db/typed-new-doc",
-        "parity-catalog-red/db/typed-new-vector"
+        "parity-catalog-red/db/typed-new-vector",
+        "parity-catalog-red/db/typed-shared-doc"
       ],
       "reads": [
         "parity-catalog-blue/db/typed-shared-doc",
         "parity-catalog-red/auth",
         "parity-catalog-red/db",
-        "parity-catalog-red/db/typed-shared-doc",
         "parity-catalog-red/db/typed-shared-vector"
       ],
       "conflicts": [

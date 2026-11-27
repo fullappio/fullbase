@@ -468,13 +468,33 @@
       },
       "expect_json": {
         "/$id": "parent-two-level",
-        "/name": "Parent Two Level Renamed"
+        "/name": "Parent Two Level Renamed",
+        "/children/0/$id": "level-book-1",
+        "/children/1/chapters/0/$id": "level-chapter-3",
+        "/children/2/$id": "level-book-4",
+        "/children/2/chapters/0/$id": "level-chapter-5"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/0/chapters/0/$id",
+        "/children/0/chapters/0/$createdAt",
+        "/children/0/chapters/0/$updatedAt",
+        "/children/0/chapters/1/$createdAt",
+        "/children/0/chapters/1/$updatedAt",
+        "/children/1/$id",
+        "/children/1/$createdAt",
+        "/children/1/$updatedAt",
+        "/children/1/chapters/0/$createdAt",
+        "/children/1/chapters/0/$updatedAt",
+        "/children/2/$createdAt",
+        "/children/2/$updatedAt",
+        "/children/2/chapters/0/$createdAt",
+        "/children/2/chapters/0/$updatedAt"
       ]
     },
     {
@@ -520,7 +540,7 @@
       ]
     },
     {
-      "id": "nested_depth_upsert_detached_book",
+      "id": "nested_depth_upsert_keeps_book",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
       "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/level-book-1",
@@ -531,7 +551,7 @@
       "expected_status": 200,
       "expect_json": {
         "/label": "Level Book 1",
-        "/parent": null
+        "/parent": "parent-two-level"
       },
       "normalize_json_pointers": [
         "/$createdAt",

@@ -774,7 +774,8 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/links/0/$id": "child-b"
+        "/links/0/$id": "child-a",
+        "/links/1/$id": "child-b"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -782,11 +783,13 @@
         "/$sequence",
         "/$id",
         "/links/0/$createdAt",
-        "/links/0/$updatedAt"
+        "/links/0/$updatedAt",
+        "/links/1/$createdAt",
+        "/links/1/$updatedAt"
       ]
     },
     {
-      "id": "tx_relation_many_replace_child_a",
+      "id": "tx_relation_many_upsert_keeps_child_a",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",
       "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%2A%22%2C%22parents.%2A%22%5D%7D",
@@ -796,13 +799,15 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/parents": []
+        "/parents/0/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
+        "/$id",
+        "/parents/0/$createdAt",
+        "/parents/0/$updatedAt"
       ]
     },
     {
@@ -1039,7 +1044,9 @@
       "expect_json": {
         "/children": [
           "child-a"
-        ]
+        ],
+        "/links/0/$id": "child-a",
+        "/links/1/$id": "child-b"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -1047,7 +1054,11 @@
         "/$sequence",
         "/$id",
         "/links/0/$createdAt",
-        "/links/0/$updatedAt"
+        "/links/0/$updatedAt",
+        "/links/1/$createdAt",
+        "/links/1/$updatedAt",
+        "/links/1/parent/$createdAt",
+        "/links/1/parent/$updatedAt"
       ]
     },
     {
@@ -1145,7 +1156,9 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/name": "Parent A"
+        "/name": "Parent A",
+        "/links/0/$id": "child-a",
+        "/links/1/$id": "child-b"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -1157,7 +1170,13 @@
         "/children/0/parents/0/$createdAt",
         "/children/0/parents/0/$updatedAt",
         "/children/1/$createdAt",
-        "/children/1/$updatedAt"
+        "/children/1/$updatedAt",
+        "/links/0/$createdAt",
+        "/links/0/$updatedAt",
+        "/links/1/$createdAt",
+        "/links/1/$updatedAt",
+        "/links/1/parent/$createdAt",
+        "/links/1/parent/$updatedAt"
       ]
     },
     {

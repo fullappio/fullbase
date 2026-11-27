@@ -303,17 +303,29 @@
         "x-appwrite-mode": "admin",
         "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
       },
-      "expected_status": 400,
+      "expected_status": 200,
       "expect_json": {
-        "/type": "general_argument_invalid",
-        "/message": "Param \"name\" is not optional."
+        "/$id": "typed-collection-new-doc",
+        "/name": "Documents de test",
+        "/description": "Mis à jour dans la console",
+        "/documentSecurity": true,
+        "/enabled": true,
+        "/attributes": [],
+        "/indexes/0/key": "by-name"
       },
       "json_body": {
+        "name": "Documents de test",
         "description": "Mis à jour dans la console",
         "documentSecurity": true,
         "purge": true
       },
-      "normalize_json_pointers": []
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/indexes/0/$createdAt",
+        "/indexes/0/$updatedAt",
+        "/indexes/0/$id"
+      ]
     },
     {
       "id": "typed_collection_vectors_dimension_update_keeps_physical_definition",
@@ -324,16 +336,34 @@
         "x-appwrite-project": "parity-catalog-red",
         "x-appwrite-key": "standard_synthetic_typed_catalog_red"
       },
-      "expected_status": 400,
+      "expected_status": 200,
       "expect_json": {
-        "/type": "general_argument_invalid",
-        "/message": "Param \"name\" is not optional."
+        "/$id": "typed-collection-new-vector",
+        "/name": "Vecteurs de test",
+        "/dimension": 7,
+        "/enabled": false,
+        "/documentSecurity": false,
+        "/attributes/0/key": "embeddings",
+        "/attributes/0/size": 5,
+        "/attributes/1/key": "metadata",
+        "/indexes/0/key": "_key_metadata"
       },
       "json_body": {
+        "name": "Vecteurs de test",
         "dimension": 7,
         "enabled": null
       },
-      "normalize_json_pointers": []
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/attributes/0/$createdAt",
+        "/attributes/0/$updatedAt",
+        "/attributes/1/$createdAt",
+        "/attributes/1/$updatedAt",
+        "/indexes/0/$createdAt",
+        "/indexes/0/$updatedAt",
+        "/indexes/0/$id"
+      ]
     },
     {
       "id": "typed_collection_vector_delete_through_documents_namespace_rejected",
