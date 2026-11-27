@@ -412,7 +412,9 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
                 .concurrent_status
                 .is_some_and(|status| !(100..=599).contains(&status) || status == scenario.expected_status)
             || scenario.await_status_ms.is_some_and(|time| {
-                scenario.method != "GET" || scenario.concurrent_status.is_some() || !(1..=30_000).contains(&time)
+                // Two minutes bound the wait: a scheduled function (`* * * * *`)
+                // runs once a minute, so a shorter budget cannot always see it.
+                scenario.method != "GET" || scenario.concurrent_status.is_some() || !(1..=120_000).contains(&time)
             })
             || scenario.await_expected_json && (scenario.await_status_ms.is_none() || scenario.expect_json.is_empty())
             || scenario

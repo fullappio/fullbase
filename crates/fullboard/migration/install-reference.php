@@ -352,6 +352,24 @@ run(function () use (&$failure, &$failedBuilds): void {
             throw new InstallFailure('the built documents kept changing; the seeded metadata could not be restored');
         }
 
+        // The running functions scheduler reads changed schedules by
+        // `resourceUpdatedAt >= its last sync` every few seconds and rereads
+        // every schedule only every five minutes (src/Appwrite/Schedule/Source/
+        // Database.php, packages/schedule Scheduler `syncSeconds`/`snapshotSeconds`).
+        // Restoring the seeded stamp can hide the activation the build made, so
+        // a schedule an install touched is stamped once more, now. No manifest
+        // reads the console schedules collection.
+        foreach ($seeded as $key => ['db' => $db, 'collection' => $collection, 'id' => $id]) {
+            if ($collection !== 'schedules') {
+                continue;
+            }
+            $authorization->skip(fn () => $db->updateDocument($collection, $id, new Document([
+                'resourceUpdatedAt' => \Utopia\Database\DateTime::now(),
+            ])));
+            $db->purgeCachedDocument($collection, $id);
+            echo "resync {$key}: resourceUpdatedAt\n";
+        }
+
         // A site build is followed by a screenshot, which runs the site and
         // leaves its runtime warm with the environment of the build-time
         // documents (OPEN_RUNTIMES_STATIC_FALLBACK from the detected
