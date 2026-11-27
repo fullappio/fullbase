@@ -21,6 +21,11 @@ pub(crate) enum Action {
         key: String,
         record: String,
         ids: Vec<String>,
+        /// Collection of `record` when it does not store the relation itself (`oneToMany`
+        /// parent, `manyToOne` child): a different set of related ids refreshes its
+        /// `$updatedAt`, as the reference's replayed `updateDocument()` does.
+        #[serde(default)]
+        owner: Option<String>,
     },
     Junction {
         database: String,
@@ -89,6 +94,7 @@ pub(super) fn plan(
             key: two_way_key.clone(),
             record: id.to_owned(),
             ids,
+            owner: (!attribute.stores_relationship_key()).then(|| collection.to_owned()),
         });
     }
     actions
@@ -235,7 +241,7 @@ pub(crate) async fn publish(
         let index = row.operation_index as u32;
         let list = statements.entry(index).or_default();
         match action {
-            Action::Scalar { database, collection, key, record, ids } => {
+            Action::Scalar { database, collection, key, record, ids, owner } => {
                 let ids = serde_json::to_string(&ids)?;
                 let path = format!("$.\"{}\"", key.replace('"', "\\\""));
                 let bindings = [
@@ -248,24 +254,46 @@ pub(crate) async fn publish(
                     D1Type::Text(&path),
                     D1Type::Text(&ids),
                     D1Type::Integer(index as i32),
+                    owner.as_deref().map_or(D1Type::Null, D1Type::Text),
                 ];
                 let gate = format!("{COMMITTED} AND {}", effective(9));
+                if owner.is_some() {
+                    // Before the reconcile below: the owner changes when a related row names it
+                    // and is left out, or a supplied row does not name it yet.
+                    let touch = format!(
+                        "UPDATE platform_data_records
+                         SET response=json_set(response,'$.\"$updatedAt\"',strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                         WHERE project_id=?1 AND database_id=?2 AND collection_id=?10 AND id=?6 AND {gate}
+                           AND (EXISTS(SELECT 1 FROM platform_data_records related
+                                 WHERE related.project_id=?1 AND related.database_id=?2 AND related.collection_id=?5
+                                   AND json_extract(related.response,?7)=?6
+                                   AND related.id NOT IN (SELECT CAST(value AS TEXT) FROM json_each(?8)))
+                             OR EXISTS(SELECT 1 FROM json_each(?8) wanted
+                                 WHERE NOT EXISTS(SELECT 1 FROM platform_data_records related
+                                   WHERE related.project_id=?1 AND related.database_id=?2 AND related.collection_id=?5
+                                     AND related.id=CAST(wanted.value AS TEXT)
+                                     AND json_extract(related.response,?7)=?6)))"
+                    );
+                    list.push(db.prepare(touch).bind_refs(bindings.iter())?);
+                }
                 let unset = format!(
-                    "UPDATE platform_data_records SET response=json_set(response,?7,json('null'))
+                    "UPDATE platform_data_records
+                     SET response=json_set(response,?7,json('null'),'$.\"$updatedAt\"',strftime('%Y-%m-%dT%H:%M:%fZ','now'))
                      WHERE project_id=?1 AND database_id=?2 AND collection_id=?5
                        AND json_extract(response,?7)=?6
                        AND id NOT IN (SELECT CAST(value AS TEXT) FROM json_each(?8))
                        AND {gate}"
                 );
                 let set = format!(
-                    "UPDATE platform_data_records SET response=json_set(response,?7,?6)
+                    "UPDATE platform_data_records
+                     SET response=json_set(response,?7,?6,'$.\"$updatedAt\"',strftime('%Y-%m-%dT%H:%M:%fZ','now'))
                      WHERE project_id=?1 AND database_id=?2 AND collection_id=?5
                        AND json_extract(response,?7) IS NOT ?6
                        AND id IN (SELECT CAST(value AS TEXT) FROM json_each(?8))
                        AND {gate}"
                 );
-                list.push(db.prepare(unset).bind_refs(bindings.iter())?);
-                list.push(db.prepare(set).bind_refs(bindings.iter())?);
+                list.push(db.prepare(unset).bind_refs(bindings[..9].iter())?);
+                list.push(db.prepare(set).bind_refs(bindings[..9].iter())?);
             }
             Action::Junction {
                 database,
@@ -333,6 +361,26 @@ pub(crate) async fn publish(
                         ),
                     )
                 };
+                // Before the reconcile: the record changes when its junction rows and the
+                // supplied ids differ, as the reference's replayed `updateDocument()` compares.
+                let (own, other) = if self_is_parent { ("parent", "child") } else { ("child", "parent") };
+                let touch = format!(
+                    "UPDATE platform_data_records
+                     SET response=json_set(response,'$.\"$updatedAt\"',strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                     WHERE project_id=?1 AND database_id=?2 AND collection_id=?5 AND id=?7 AND {gate}
+                       AND (EXISTS(SELECT 1 FROM platform_record_relations edge
+                             WHERE edge.project_id=?1 AND edge.database_id=?2
+                               AND edge.{own}_collection_id=?5 AND edge.{own}_key=?6 AND edge.{own}_id=?7
+                               AND edge.{other}_collection_id=?8 AND edge.{other}_key=?9
+                               AND edge.{other}_id NOT IN (SELECT CAST(value AS TEXT) FROM json_each(?10)))
+                         OR EXISTS(SELECT 1 FROM json_each(?10) wanted
+                             WHERE NOT EXISTS(SELECT 1 FROM platform_record_relations edge
+                               WHERE edge.project_id=?1 AND edge.database_id=?2
+                                 AND edge.{own}_collection_id=?5 AND edge.{own}_key=?6 AND edge.{own}_id=?7
+                                 AND edge.{other}_collection_id=?8 AND edge.{other}_key=?9
+                                 AND edge.{other}_id=CAST(wanted.value AS TEXT))))"
+                );
+                list.push(db.prepare(touch).bind_refs(bindings.iter())?);
                 list.push(db.prepare(delete).bind_refs(bindings.iter())?);
                 list.push(db.prepare(insert).bind_refs(bindings.iter())?);
             }

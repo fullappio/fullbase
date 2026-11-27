@@ -261,6 +261,16 @@ fn nested_fields(value: &Value) -> Option<Map<String, Value>> {
     user.then(|| fields.clone())
 }
 
+/// The related id one item of a relationship list names: the id itself or a nested
+/// document's `$id`; `None` for a nested document still without one.
+fn relation_item_id(value: &Value) -> Option<String> {
+    match value {
+        Value::String(id) => Some(id.clone()),
+        Value::Object(fields) => fields.get("$id").and_then(Value::as_str).map(str::to_owned),
+        _ => None,
+    }
+}
+
 fn relationship_ids(value: Option<&Value>) -> BTreeSet<String> {
     fn add(value: &Value, ids: &mut BTreeSet<String>) {
         let id = match value {
@@ -533,12 +543,18 @@ impl Target<'_> {
             }
             let changed =
                 operator_write || patch.iter().any(|(key, value)| current.get(key).unwrap_or(&Value::Null) != value);
-            // A virtual relationship (one the parent does not store) only writes nested documents:
-            // it must not refresh the parent's `$updatedAt`.
+            // A virtual relationship (one the parent does not store) is not part of the stored
+            // patch; only a change of its related ids refreshes the parent's `$updatedAt`.
             let mut stored_patch = patch.clone();
             schema::strip_relationship_fields(attributes, &mut stored_patch);
-            let stored_changed = operator_write
+            let mut stored_changed = operator_write
                 || stored_patch.iter().any(|(key, value)| current.get(key).unwrap_or(&Value::Null) != value);
+            // The reference's `updateDocument()` compares a virtual relationship's related ids,
+            // in order, with the ones the row has: a different list refreshes `$updatedAt`,
+            // the same ids (even as nested documents) do not.
+            if !stored_changed {
+                stored_changed = self.virtual_relations_changed(attributes, &patch, id).await?;
+            }
             let (granted, allowed_actions) = if changed {
                 (snapshot.granted != 0, self.args[3])
             } else {
@@ -841,17 +857,17 @@ impl Target<'_> {
                 }
                 statements.extend(self.nested_links(document, &token)?);
             }
-            let relations = match self.relationship_statements(&data, change.previous, schema, id, &token, nested).await
-            {
-                Ok(relations) => relations,
-                Err(error) => {
-                    worker::console_error!("relationship statements failed: {error}");
-                    if let Some(detail) = relationship_failure(&error) {
-                        return Ok(Some(http::error(400, "relationship_value_invalid", &detail)?));
+            let relations =
+                match self.relationship_statements(&data, change.previous, schema, id, &token, now, nested).await {
+                    Ok(relations) => relations,
+                    Err(error) => {
+                        worker::console_error!("relationship statements failed: {error}");
+                        if let Some(detail) = relationship_failure(&error) {
+                            return Ok(Some(http::error(400, "relationship_value_invalid", &detail)?));
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
-                }
-            };
+                };
             statements.extend(relations);
         }
         let results = match self.db.batch(statements).await {
@@ -1383,6 +1399,65 @@ impl Target<'_> {
             .await
     }
 
+    /// Whether a supplied virtual relationship (`oneToMany` parent, `manyToOne` child or
+    /// `manyToMany`) names other related ids, or the same ids in another order, than the row
+    /// has now. The order is the one the reference populates: the related rows' sequence for a
+    /// key stored on the related row, the junction order for a `manyToMany`.
+    async fn virtual_relations_changed(
+        &self,
+        attributes: &[schema::Attribute],
+        patch: &Map<String, Value>,
+        id: &str,
+    ) -> Result<bool> {
+        let [project, database, collection, _, _] = self.args;
+        for attribute in attributes.iter().filter(|attribute| attribute.kind == "relationship") {
+            if attribute.stores_relationship_key() {
+                continue;
+            }
+            let (Some(Value::Array(items)), Some(related), Some(two_way_key)) =
+                (patch.get(&attribute.key), &attribute.related_collection, &attribute.two_way_key)
+            else {
+                continue;
+            };
+            let new = items.iter().map(relation_item_id).collect::<Vec<_>>();
+            let old = if attribute.relation_type.as_deref() == Some("manyToMany") {
+                let sql = if attribute.side.as_deref() == Some("parent") {
+                    "SELECT child_id AS id FROM platform_record_relations
+                     WHERE project_id=?1 AND database_id=?2 AND parent_collection_id=?3
+                       AND parent_key=?4 AND parent_id=?5 ORDER BY rowid"
+                } else {
+                    "SELECT parent_id AS id FROM platform_record_relations
+                     WHERE project_id=?1 AND database_id=?2 AND child_collection_id=?3
+                       AND child_key=?4 AND child_id=?5 ORDER BY rowid"
+                };
+                self.db
+                    .prepare(sql)
+                    .bind_refs([project, database, collection, &attribute.key, id].map(D1Type::Text).iter())?
+                    .all()
+                    .await?
+                    .results::<IdRow>()?
+            } else {
+                let path = format!("$.{}", serde_json::json!(two_way_key));
+                self.db
+                    .prepare(
+                        "SELECT id FROM platform_data_records
+                         WHERE project_id=?1 AND database_id=?2 AND collection_id=?3
+                           AND json_extract(response, ?4)=?5
+                         ORDER BY coalesce(source_sequence, rowid)",
+                    )
+                    .bind_refs([project, database, related, &path, id].map(D1Type::Text).iter())?
+                    .all()
+                    .await?
+                    .results::<IdRow>()?
+            };
+            if old.len() != new.len() || old.iter().zip(&new).any(|(old, new)| new.as_deref() != Some(old.id.as_str()))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     async fn relationship_statements(
         &self,
         data: &Map<String, Value>,
@@ -1390,6 +1465,7 @@ impl Target<'_> {
         schema: &Schema,
         id: &str,
         token: &str,
+        now: &str,
         nested: &[NestedDocument],
     ) -> Result<Vec<worker::d1::D1PreparedStatement>> {
         let [project, database, collection, _, _] = self.args;
@@ -1565,11 +1641,11 @@ impl Target<'_> {
                         .prepare(format!(
                             "UPDATE platform_data_records
                              SET response=CASE WHEN json_extract(response,?8)=?6
-                               THEN json_set(response,?8,json('null')) ELSE response END
+                               THEN json_set(response,?8,json('null'),'$.\"$updatedAt\"',?9) ELSE response END
                              WHERE project_id=?1 AND database_id=?2 AND collection_id=?4 AND id=?5 AND {primary}"
                         ))
                         .bind_refs(
-                            [project, database, collection, related, related_id, id, token, &path]
+                            [project, database, collection, related, related_id, id, token, &path, now]
                                 .map(D1Type::Text)
                                 .iter(),
                         )?,
@@ -1579,11 +1655,12 @@ impl Target<'_> {
                 statements.push(
                     self.db
                         .prepare(format!(
-                            "UPDATE platform_data_records SET response=json_set(response,?8,?6)
+                            "UPDATE platform_data_records
+                             SET response=json_set(response,?8,?6,'$.\"$updatedAt\"',?9)
                              WHERE project_id=?1 AND database_id=?2 AND collection_id=?4 AND id=?5 AND {primary}"
                         ))
                         .bind_refs(
-                            [project, database, collection, related, related_id, id, token, &path]
+                            [project, database, collection, related, related_id, id, token, &path, now]
                                 .map(D1Type::Text)
                                 .iter(),
                         )?,
