@@ -729,7 +729,7 @@ async fn update_policy(
             return http::error(
                 400,
                 "general_argument_invalid",
-                "Value for `auths` is too long. It must be at most 16384 characters.",
+                "Invalid document structure: Attribute \"auths\" has invalid type. Value must be a valid string and no longer than 16384 chars",
             );
         }
         let stamp = iso(Date::now().as_millis() as i64)?;

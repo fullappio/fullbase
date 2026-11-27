@@ -214,7 +214,7 @@ struct ProjectKey {
     track: u8,
 }
 
-fn session_actor(session: &SessionUser) -> String {
+pub(crate) fn session_actor(session: &SessionUser) -> String {
     serde_json::from_str::<serde_json::Value>(&session.account_profile)
         .ok()
         .and_then(|profile| profile["email"].as_str().map(str::to_owned))

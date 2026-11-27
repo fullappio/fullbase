@@ -137,7 +137,7 @@ pub(super) async fn create(
     match team_access(db, user, team).await? {
         None => team_missing(),
         Some(membership) if membership.member == 0 => Denial::Unauthorized.response(),
-        Some(membership) if membership.writer == 0 => missing_write_scope(),
+        Some(membership) if membership.writer == 0 => missing_write_scope(user),
         Some(_) => http::error(
             409,
             "project_already_exists",
@@ -297,7 +297,7 @@ async fn target_denial(db: &D1Database, user: &SessionUser, team: &str, id: &str
         )?
         .first::<u8>(Some("present"))
         .await?;
-    if present.is_some() { missing_write_scope() } else { Denial::ProjectNotFound.response() }
+    if present.is_some() { missing_write_scope(user) } else { Denial::ProjectNotFound.response() }
 }
 
 fn audit(
@@ -358,6 +358,9 @@ fn valid_project_id(id: &str) -> bool {
         && id.bytes().all(|byte| alphanumeric(byte) || byte == b'-')
 }
 
-fn missing_write_scope() -> Result<Response> {
-    Denial::Scope { names: &["projects.write"], role: "users" }.response()
+/// The reference names the member's email before the role
+/// (app/controllers/shared/api.php:560).
+fn missing_write_scope(user: &SessionUser) -> Result<Response> {
+    Denial::ScopeActor { names: &["projects.write"], role: "users", actor: crate::access::session_actor(user) }
+        .response()
 }

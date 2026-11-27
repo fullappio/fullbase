@@ -89,7 +89,9 @@ pub(in crate::project) async fn legacy(
     let changes = [("Appid", json!(app_id)), ("Secret", json!(secret)), ("Enabled", json!(enabled))];
     for _ in 0..4 {
         let Some(row) = settings(db, grant).await? else {
-            return Denial::ProjectNotFound.response();
+            // A console member outside the project's organization is refused
+            // before the project is looked up (app/controllers/shared/api.php:317).
+            return grant.denied(db).await;
         };
         if row.legacy_write_allowed == 0 {
             return Denial::Unauthorized.response();

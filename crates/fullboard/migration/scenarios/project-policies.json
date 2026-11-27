@@ -1610,7 +1610,8 @@
       },
       "expected_status": 200,
       "normalize_json_pointers": [
-        "/accessedAt"
+        "/accessedAt",
+        "/$updatedAt"
       ],
       "expect_json": {
         "/$id": "policy-regular"

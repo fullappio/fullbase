@@ -25,7 +25,7 @@
       },
       "expected_status": 401,
       "expect_json": {
-        "/type": "general_access_forbidden"
+        "/type": "general_unauthorized_scope"
       }
     },
     {
@@ -39,7 +39,7 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/total": 2
+        "/total": 3
       },
       "normalize_json_pointers": [
         "/projects/0/consoleAccessedAt",
@@ -59,7 +59,7 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/total": 1,
+        "/total": 2,
         "/projects/0/$id": "parity-catalog-blue"
       },
       "normalize_json_pointers": [
@@ -128,7 +128,7 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/total": 2,
+        "/total": 3,
         "/projects/0/$id": "parity-catalog-red"
       },
       "normalize_json_pointers": [

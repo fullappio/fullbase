@@ -683,7 +683,7 @@
         "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
         "x-appwrite-response-format": "1.9.4"
       },
-      "expected_status": 404,
+      "expected_status": 401,
       "json_body": {
         "provider": "github",
         "appId": "synthetic-legacy-github-a",
@@ -691,7 +691,7 @@
         "enabled": true
       },
       "expect_json": {
-        "/type": "project_not_found"
+        "/type": "user_unauthorized"
       }
     },
     {

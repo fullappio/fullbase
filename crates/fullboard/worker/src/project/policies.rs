@@ -298,7 +298,10 @@ impl Field {
         };
         normalized.map(Some).ok_or_else(|| match self.kind {
             Kind::Bool => "Value must be a valid boolean".to_owned(),
-            Kind::Integer(min, max) => format!("Value must be a valid range between {min} and {max}"),
+            // Utopia's Range validator prints its bounds through `number_format`.
+            Kind::Integer(min, max) => {
+                format!("Value must be a valid range between {} and {}", thousands(min), thousands(max))
+            }
             Kind::DenyList => "Value must be an array of up to 100 strings with 1 to 256 characters".to_owned(),
             Kind::RelyingParty => {
                 "Value must be a valid registrable domain. Use \"localhost\" for local development.".to_owned()
@@ -321,4 +324,17 @@ impl DefaultValue {
 pub(super) fn invalid_policy() -> Result<Response> {
     let ids = POLICIES.iter().map(|policy| policy.id).collect::<Vec<_>>().join(", ");
     http::error(400, "general_argument_invalid", &format!("Invalid `policyId` param: Value must be one of ({ids})"))
+}
+
+/// PHP `number_format($value)`: the digits grouped by three with commas.
+fn thousands(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }

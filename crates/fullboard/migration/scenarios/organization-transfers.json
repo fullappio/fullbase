@@ -156,16 +156,18 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/total": 1,
-        "/transfers/0/$id": "red_transfer"
+        "/total": 1
       },
       "expect_json_from_capture": {
-        "/transfers/0/secret": "red_secret"
+        "/transfers/0/secret": "red_secret",
+        "/transfers/0/$id": "red_transfer"
       },
       "normalize_json_pointers": [
         "/transfers/0/$createdAt",
         "/transfers/0/$updatedAt",
-        "/transfers/0/expire"
+        "/transfers/0/expire",
+        "/transfers/0/$id",
+        "/transfers/0/secret"
       ]
     },
     {

@@ -34,7 +34,11 @@ pub(super) async fn respond(
         return Denial::Unauthorized.response();
     }
     if membership.writer == 0 {
-        return Denial::Scope { names: WRITE, role: "users" }.response();
+        // The reference names the member's email; its role label comes from
+        // the membership role, which is empty for a role outside
+        // app/config/roles.php (reported, not copied).
+        return Denial::ScopeActor { names: WRITE, role: "users", actor: crate::access::session_actor(user) }
+            .response();
     }
     let owned = db
         .prepare(format!(
