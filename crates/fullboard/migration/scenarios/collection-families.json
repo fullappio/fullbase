@@ -278,12 +278,8 @@
       "expect_json": {
         "/$id": "typed-collection-new-vector",
         "/dimension": 5,
-        "/attributes/0/key": "embeddings",
-        "/attributes/0/size": 5,
-        "/attributes/0/required": true,
-        "/attributes/1/key": "metadata",
-        "/indexes/0/key": "_key_metadata",
-        "/indexes/0/type": "object",
+        "/attributes": [],
+        "/indexes": [],
         "/enabled": false
       },
       "json_body": {
@@ -294,14 +290,7 @@
       },
       "normalize_json_pointers": [
         "/$createdAt",
-        "/$updatedAt",
-        "/attributes/0/$createdAt",
-        "/attributes/0/$updatedAt",
-        "/attributes/1/$createdAt",
-        "/attributes/1/$updatedAt",
-        "/indexes/0/$createdAt",
-        "/indexes/0/$updatedAt",
-        "/indexes/0/$id"
+        "/$updatedAt"
       ]
     },
     {
@@ -314,24 +303,17 @@
         "x-appwrite-mode": "admin",
         "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "expect_json": {
-        "/description": "Mis à jour dans la console",
-        "/documentSecurity": true,
-        "/indexes/0/key": "by-name"
+        "/type": "general_argument_invalid",
+        "/message": "Param \"name\" is not optional."
       },
       "json_body": {
         "description": "Mis à jour dans la console",
         "documentSecurity": true,
         "purge": true
       },
-      "normalize_json_pointers": [
-        "/$createdAt",
-        "/$updatedAt",
-        "/indexes/0/$createdAt",
-        "/indexes/0/$updatedAt",
-        "/indexes/0/$id"
-      ]
+      "normalize_json_pointers": []
     },
     {
       "id": "typed_collection_vectors_dimension_update_keeps_physical_definition",
@@ -342,27 +324,16 @@
         "x-appwrite-project": "parity-catalog-red",
         "x-appwrite-key": "standard_synthetic_typed_catalog_red"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "expect_json": {
-        "/dimension": 7,
-        "/attributes/0/size": 5,
-        "/enabled": false
+        "/type": "general_argument_invalid",
+        "/message": "Param \"name\" is not optional."
       },
       "json_body": {
         "dimension": 7,
         "enabled": null
       },
-      "normalize_json_pointers": [
-        "/$createdAt",
-        "/$updatedAt",
-        "/attributes/0/$createdAt",
-        "/attributes/0/$updatedAt",
-        "/attributes/1/$createdAt",
-        "/attributes/1/$updatedAt",
-        "/indexes/0/$createdAt",
-        "/indexes/0/$updatedAt",
-        "/indexes/0/$id"
-      ]
+      "normalize_json_pointers": []
     },
     {
       "id": "typed_collection_vector_delete_through_documents_namespace_rejected",

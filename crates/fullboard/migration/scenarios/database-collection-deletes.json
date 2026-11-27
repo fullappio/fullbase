@@ -257,7 +257,7 @@
         }
       },
       "expect_json": {
-        "/parent": "parent-a"
+        "/parent/$id": "parent-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",
@@ -331,7 +331,7 @@
         }
       },
       "expect_json": {
-        "/other": "peer-a"
+        "/other/$id": "peer-a"
       },
       "normalize_json_pointers": [
         "/$createdAt",

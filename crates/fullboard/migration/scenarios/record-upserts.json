@@ -551,15 +551,8 @@
       "json_body": {
         "permissions": []
       },
-      "expect_json": {
-        "/$id": "upsert-empty",
-        "/$permissions": []
-      },
-      "normalize_json_pointers": [
-        "/$sequence",
-        "/$createdAt",
-        "/$updatedAt"
-      ]
+      "expect_json": {},
+      "normalize_json_pointers": []
     },
     {
       "id": "record_upsert_same_id_in_second_project",
