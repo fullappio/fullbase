@@ -955,7 +955,10 @@ pub(crate) mod multipart {
                         cursor += 1;
                     }
                     if body.get(cursor..).is_some_and(|rest| rest.starts_with(b"\r\n")) {
-                        return Ok((line, cursor + 2));
+                        // Point at the CRLF that ends the delimiter line: the
+                        // caller's loop consumes it before the next part's
+                        // headers, exactly as it does after the first delimiter.
+                        return Ok((line, cursor));
                     }
                 }
             }
@@ -1002,7 +1005,7 @@ pub(crate) mod multipart {
 
     fn disposition(headers: &[(String, String)]) -> Result<(String, Option<String>), Error> {
         let value = header(headers, "content-disposition").ok_or(Error::Malformed)?;
-        let mut segments = value.split(';');
+        let mut segments = parameters(value).into_iter();
         if !segments.next().unwrap_or_default().trim().eq_ignore_ascii_case("form-data") {
             return Err(Error::Malformed);
         }
@@ -1022,6 +1025,28 @@ pub(crate) mod multipart {
         let filename =
             filename.filter(|value| !value.is_empty()).or_else(|| extended.as_deref().and_then(extended_filename));
         Ok((name, filename))
+    }
+
+    /// Split a header value on the `;` separators outside quoted strings, so a
+    /// quoted `filename="a;b.txt"` stays one parameter (RFC 7578 section 4.2
+    /// uses the RFC 2183 quoted-string syntax).
+    fn parameters(value: &str) -> Vec<&str> {
+        let mut segments = Vec::new();
+        let (mut start, mut quoted, mut escaped) = (0, false, false);
+        for (index, byte) in value.bytes().enumerate() {
+            if escaped {
+                escaped = false;
+            } else if quoted && byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                quoted = !quoted;
+            } else if byte == b';' && !quoted {
+                segments.push(&value[start..index]);
+                start = index + 1;
+            }
+        }
+        segments.push(&value[start..]);
+        segments
     }
 
     /// A quoted or token parameter. Backslash escapes are removed; CR, LF and
