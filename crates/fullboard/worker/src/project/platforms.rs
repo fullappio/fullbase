@@ -340,7 +340,18 @@ async fn write(
         let result = db.batch(vec![write, event(db, grant, &id, action, &stamp, &payload)?]).await?;
         if changed(&result)? {
             let response = private_json(&view(&document, Some(kind), format))?;
-            return Ok(response.with_status(if update.is_none() { 201 } else { 200 }));
+            if update.is_some() {
+                return Ok(response);
+            }
+            let stage = match kind {
+                Kind::Web => "project.createWebPlatform",
+                Kind::Android => "project.createAndroidPlatform",
+                Kind::Apple => "project.createApplePlatform",
+                Kind::Linux => "project.createLinuxPlatform",
+                Kind::Windows => "project.createWindowsPlatform",
+            };
+            super::directory::complete_onboarding(request, db, grant.project, stage).await;
+            return Ok(response.with_status(201));
         }
         if update.is_none() {
             if grant.read(db).await?.is_none() {

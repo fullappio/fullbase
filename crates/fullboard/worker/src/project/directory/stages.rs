@@ -84,6 +84,69 @@ pub(super) const ONBOARDING: &[&str] = &[
     "videos.getCmafDashManifest",
 ];
 
+/// The reference's API shutdown hook (app/controllers/shared/api.php, the
+/// `onboarding` shutdown): a successful answer to a route whose SDK method is
+/// an onboarding stage marks that stage `completed` on the project, unless it
+/// already is; a skipped stage is upgraded. As there, the stage write never
+/// changes the answer: a failure is only logged.
+pub(crate) async fn complete(request: &Request, db: &D1Database, project: &str, stage: &str) {
+    if let Err(error) = record_completed(request, db, project, stage).await {
+        worker::console_error!("onboarding stage {stage} not recorded: {error}");
+    }
+}
+
+async fn record_completed(request: &Request, db: &D1Database, project: &str, stage: &str) -> Result<()> {
+    // The path is built from the closed stage list only, never from input.
+    let Some(stage) = ONBOARDING.iter().find(|known| **known == stage) else {
+        return Ok(());
+    };
+    let now = Date::now().as_millis() as i64;
+    let at = chrono::DateTime::from_timestamp_millis(now)
+        .map(|date| date.format("%Y-%m-%d %H:%M:%S%.3f").to_string())
+        .ok_or_else(|| worker::Error::RustError("invalid onboarding timestamp".into()))?;
+    let row = json!({"status": "completed", "at": at, "actorType": actor_type(request)?}).to_string();
+    let path = format!("$.onboarding.\"{stage}\"");
+    db.prepare(format!(
+        "UPDATE platform_projects
+         SET project_metadata=json_set(
+               CASE WHEN json_type(project_metadata,'$.onboarding')='object' THEN project_metadata
+                    ELSE json_set(project_metadata,'$.onboarding',json('{{}}')) END,
+               '{path}', json(?2), '$.\"$updatedAt\"', ?3)
+         WHERE id=?1 AND coalesce(json_extract(project_metadata,'{path}.status'),'')<>'completed'"
+    ))
+    .bind_refs([D1Type::Text(project), D1Type::Text(&row), D1Type::Text(&iso(now)?)].iter())?
+    .run()
+    .await?;
+    Ok(())
+}
+
+/// `actorType` as the reference hook derives it: the key kind for an API
+/// key, `admin` for a console member acting in admin mode, `user` for any
+/// other session, `guest` without one.
+fn actor_type(request: &Request) -> Result<&'static str> {
+    if let Some(key) = request.headers().get("x-appwrite-key")?.filter(|key| !key.is_empty()) {
+        return Ok(match key.split_once('_').map(|(kind, _)| kind) {
+            Some("organization") => "keyOrganization",
+            Some("account") => "keyAccount",
+            _ => "keyProject",
+        });
+    }
+    let session = request.headers().get("x-appwrite-session")?.is_some_and(|value| !value.is_empty())
+        || request.headers().get("x-appwrite-jwt")?.is_some_and(|value| !value.is_empty())
+        || request.headers().get("cookie")?.is_some_and(|cookie| cookie.contains("a_session_"));
+    // The reference `mode` resource: the `mode` query parameter, else the header.
+    let url = request.url()?;
+    let mode = match url.query_pairs().filter(|(name, _)| name == "mode").last() {
+        Some((_, mode)) => Some(mode.into_owned()),
+        None => request.headers().get("x-appwrite-mode")?,
+    };
+    Ok(match (session, mode.as_deref() == Some("admin")) {
+        (false, _) => "guest",
+        (true, true) => "admin",
+        (true, false) => "user",
+    })
+}
+
 pub(super) async fn list(db: &D1Database, user: &SessionUser, raw: &str) -> Result<Response> {
     let project = match owned(db, raw).await? {
         Ok(project) => project,

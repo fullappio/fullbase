@@ -23,6 +23,7 @@ mod mocks;
 mod organization_keys;
 mod schedules;
 mod stages;
+pub(crate) use stages::complete as complete_onboarding;
 mod team;
 pub(crate) mod transfers;
 mod write;
@@ -140,10 +141,24 @@ impl<'a> Route<'a> {
         };
         let project = access::request_project(request)?;
         if project != "console" {
-            return if organization {
-                Denial::Unauthorized.response()
-            } else {
-                http::error(401, "general_access_forbidden", "Access to this API is forbidden.")
+            if organization {
+                return Denial::Unauthorized.response();
+            }
+            // The legacy directory routes run the shared scope check on the
+            // named project, where no role carries `projects.*`: a key answers
+            // as its service account, a session of that project as its user,
+            // anything else (a console session included) as a guest
+            // (app/controllers/shared/api.php:560).
+            let names: &'static [&'static str] = if read { &["projects.read"] } else { &["projects.write"] };
+            if request.headers().get("X-Appwrite-Key")?.is_some_and(|key| !key.is_empty()) {
+                return Denial::key_scope(request, &project, names).response();
+            }
+            let db = env.d1("PLATFORM")?;
+            return match crate::session::resolve(request, &db, &project).await? {
+                Some(user) => {
+                    Denial::ScopeActor { names, role: "users", actor: access::session_actor(&user) }.response()
+                }
+                None => Denial::Scope { names, role: "guests" }.response(),
             };
         }
         let db = env.d1("PLATFORM")?;
@@ -399,9 +414,12 @@ pub(super) async fn require_writer(
     match team_access(db, user, team).await? {
         None => Ok(Err(team_missing()?)),
         Some(membership) if membership.member == 0 => Ok(Err(Denial::Unauthorized.response()?)),
-        Some(membership) if membership.writer == 0 => {
-            Ok(Err(Denial::Scope { names: &["projects.write"], role: "users" }.response()?))
+        Some(membership) if membership.writer == 0 => Ok(Err(Denial::ScopeActor {
+            names: &["projects.write"],
+            role: "users",
+            actor: crate::access::session_actor(user),
         }
+        .response()?)),
         Some(_) => Ok(Ok(())),
     }
 }
@@ -459,7 +477,13 @@ async fn list(
                 let project: Project = serde_json::from_value(Value::Object(document))?;
                 let mut response = project_response(env, db, user, &project, format, keys_visible).await?;
                 if !selected.is_empty() {
-                    response.retain(|name, _| selected.iter().any(|field| field == name));
+                    // The database adds its internal attributes to every
+                    // selection; of those the project model shows the
+                    // identifier and both timestamps.
+                    response.retain(|name, _| {
+                        matches!(name.as_str(), "$id" | "$createdAt" | "$updatedAt")
+                            || selected.iter().any(|field| field == name)
+                    });
                 }
                 projects.push(response);
             }

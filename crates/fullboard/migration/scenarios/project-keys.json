@@ -234,14 +234,17 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/$id": "parity-keys-a"
+        "/$id": "parity-keys-a",
+        "/onboarding/project.createKey/status": "completed",
+        "/onboarding/project.createKey/actorType": "admin"
       },
       "headers_from_capture": {
         "x-appwrite-key": "key_created"
       },
       "normalize_json_pointers": [
         "/$updatedAt",
-        "/consoleAccessedAt"
+        "/consoleAccessedAt",
+        "/onboarding/project.createKey/at"
       ]
     },
     {
@@ -410,14 +413,17 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/$id": "parity-keys-a"
+        "/$id": "parity-keys-a",
+        "/onboarding/project.createKey/status": "completed",
+        "/onboarding/project.createKey/actorType": "admin"
       },
       "headers_from_capture": {
         "x-appwrite-key": "key_temp"
       },
       "normalize_json_pointers": [
         "/$updatedAt",
-        "/consoleAccessedAt"
+        "/consoleAccessedAt",
+        "/onboarding/project.createKey/at"
       ]
     },
     {

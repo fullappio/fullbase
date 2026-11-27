@@ -361,11 +361,13 @@ async fn write(
     let results = db.batch(vec![statement, audit]).await?;
     let row = first(&results)?.results::<KeyRow>()?.into_iter().next();
     if let Some(row) = row {
-        return Ok(private_json(&row.view(env, grant.project)?)?.with_status(if update_id.is_none() {
-            201
-        } else {
-            200
-        }));
+        let response = private_json(&row.view(env, grant.project)?)?;
+        if update_id.is_some() {
+            return Ok(response);
+        }
+        let stage = if grant.names.is_some() { "organization.createProjectKey" } else { "project.createKey" };
+        super::directory::complete_onboarding(request, db, grant.project, stage).await;
+        return Ok(response.with_status(201));
     }
     if grant.read(db).await?.is_none() {
         return grant.denied(db).await;
