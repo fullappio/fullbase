@@ -14,6 +14,11 @@
  *   CANDIDATE_SHOTS_DIR=/tmp/opencode/console-shots \
  *   node node_modules/.bin/playwright test --config playwright.candidate.config.ts
  *
+ * Production lane: with CANDIDATE_SIGN_IN_EMAIL_FILE and
+ * CANDIDATE_SIGN_IN_PASSWORD_FILE set (plus CANDIDATE_CONSOLE_URL and
+ * CANDIDATE_API_URL pointing at the deployed hosts), journey 01 signs in to the
+ * existing console account and creates a throwaway project instead of signing up.
+ *
  * Journeys run in file order in one worker and are independent tests: a
  * failed journey is reported and the next one still runs. Shared state (the
  * account, organization and project) is kept in `<shots>/run-state.json`.
@@ -259,8 +264,124 @@ async function noErrorPage(page: Page) {
 
 const unique = Date.now().toString(36)
 
+// Production lane: sign in to an existing console account instead of signing up.
+// The credentials are read from files (never from the environment or argv) and
+// never written to the run state, the network log or a screenshot.
+const SIGN_IN_EMAIL_FILE = process.env.CANDIDATE_SIGN_IN_EMAIL_FILE
+const SIGN_IN_PASSWORD_FILE = process.env.CANDIDATE_SIGN_IN_PASSWORD_FILE
+const SIGN_IN = Boolean(SIGN_IN_EMAIL_FILE && SIGN_IN_PASSWORD_FILE)
+
 test.describe('candidate screens', () => {
+  test('01 console sign-in and project (existing account)', async ({
+    browser,
+  }) => {
+    test.skip(!SIGN_IN, 'sign-up lane: journey 01 below runs instead')
+    const journey = 'Console: sign-in, project'
+    const email = fs.readFileSync(SIGN_IN_EMAIL_FILE!, 'utf8').trim()
+    const password = fs.readFileSync(SIGN_IN_PASSWORD_FILE!, 'utf8').trim()
+    writeState({ email: '(existing account)', password: '***', name: '' })
+    const session = await openSession(browser, { fresh: true })
+    const { page } = session
+
+    await step(session, journey, '01-sign-in-form', 'Sign-in form', async () => {
+      await visit(page, '/sign-in')
+      await expect(
+        page.getByRole('heading', { name: 'Welcome back' }),
+      ).toBeVisible({ timeout: SLOW })
+      await expect(page.locator('input[name="email"]')).toBeEditable()
+      await expect(
+        page.getByRole('button', { name: 'Login', exact: true }),
+      ).toBeVisible()
+    })
+
+    await step(
+      session,
+      journey,
+      '02-signed-in-landing',
+      'Signed in, landed on the organization',
+      async () => {
+        await page.locator('input[name="email"]').fill(email)
+        await page.locator('input[name="password"]').fill(password)
+        await expectApiCall(page, 'POST', /\/v1\/account\/sessions\/email$/, () =>
+          page.getByRole('button', { name: 'Login', exact: true }).click(),
+        )
+        await page.waitForURL(/\/organizations\/[^/]+/, { timeout: SLOW })
+        await settle(page)
+        const orgId = new URL(page.url()).pathname.split('/')[2]
+        writeState({ orgId })
+        await noErrorPage(page)
+        await page.context().storageState({ path: AUTH_FILE })
+      },
+    )
+
+    await step(
+      session,
+      journey,
+      '03-create-project',
+      'Project created through the dialog',
+      async () => {
+        const projectName = `Prod E2E ${unique}`
+        const dialog = page.getByRole('dialog')
+        if (!(await dialog.isVisible().catch(() => false))) {
+          await page
+            .getByRole('button', { name: 'Create project', disabled: false })
+            .first()
+            .click()
+        }
+        await expect(dialog.locator('#name')).toBeVisible({ timeout: SLOW })
+        await dialog.locator('#name').fill(projectName)
+        const response = await expectApiCall(
+          page,
+          'POST',
+          /\/v1\/(projects|organization\/projects)\/?$/,
+          () =>
+            dialog.getByRole('button', { name: 'Create', exact: true }).click(),
+        )
+        const body = (await response.json()) as { $id: string }
+        writeState({ projectId: body.$id, projectName })
+        await page.waitForURL(new RegExp(`/projects/${body.$id}`), {
+          timeout: SLOW,
+        })
+        await settle(page)
+      },
+    )
+
+    await step(
+      session,
+      journey,
+      '04-project-overview',
+      'Project overview renders',
+      async () => {
+        const { projectId, projectName } = readState()
+        await visit(page, `/projects/${projectId}/overview`)
+        await noErrorPage(page)
+        await expect(page.getByText(projectName!).first()).toBeVisible({
+          timeout: SLOW,
+        })
+        await page.context().storageState({ path: AUTH_FILE })
+      },
+    )
+
+    await step(
+      session,
+      journey,
+      '05-organization-projects',
+      'Organization lists the project',
+      async () => {
+        const { orgId, projectName } = readState()
+        await visit(page, `/organizations/${orgId}`)
+        await noErrorPage(page)
+        await expect(page.getByText(projectName!).first()).toBeVisible({
+          timeout: SLOW,
+        })
+      },
+    )
+
+    await session.context.close()
+  })
+
   test('01 console account, organization and project', async ({ browser }) => {
+    test.skip(SIGN_IN, 'production lane: journey 01 signs in instead')
     const journey = 'Console: sign-up, organization, project'
     const state = writeState({
       email: `candidate-${unique}@local.test`,
