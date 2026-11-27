@@ -14,7 +14,7 @@ First deployment of the frozen candidate to Cloudflare, approved by the owner.
 | Queues | `fullboard-events`, DLQ `fullboard-events-dlq` (created first) |
 | Durable Objects | `Realtime`, `MqttBroker` (SQLite-backed migrations `realtime-v1`, `mqtt-v1`) |
 | Other bindings | `COMPUTE_LOADER` (Worker Loader), `AUTH_EMAIL` (Send Email), cron `* * * * *` |
-| Secrets | `_APP_OPENSSL_KEY_V1` (fresh production key), `_APP_DOMAIN`, `_APP_CONSOLE_DOMAIN`, `_APP_CONSOLE_URL`; values kept in the operator's protected `~/.config/fullboard/production-secrets.json` (production config: `~/.config/fullboard/wrangler.production.toml`), never printed or committed |
+| Secrets | `_APP_OPENSSL_KEY_V1` (fresh production key), `_APP_DOMAIN`, `_APP_CONSOLE_DOMAIN`, `_APP_CONSOLE_URL`, `_APP_CONSOLE_HOSTNAMES` (Console hostnames, see below); values kept in the operator's protected `~/.config/fullboard/production-secrets.json` (production config: `~/.config/fullboard/wrangler.production.toml`), never printed or committed |
 
 **Configuration.** The tracked `crates/fullboard/worker/wrangler.toml` stays the frozen local
 configuration. The deployment used a derived `wrangler.production.toml` in the candidate
@@ -26,9 +26,90 @@ geolocation; `GET /v1/locale/countries` 200; guest `GET /v1/account` and `/v1/he
 `general_unauthorized_scope`; HSTS, CORS and `X-Fallback-Cookies` exposure headers present.
 
 **Not configured yet (owner decisions):** `AUTH_EMAIL_FROM` (mail routes answer 503 until a
-verified Email Sending sender is set), a custom domain, and the Console app deployment
-(`apps/console` ships separately). The console accepts one root account: the first sign-up on
-the public URL becomes the owner, so the owner should sign up immediately.
+verified Email Sending sender is set) and a custom domain. The console accepts one root
+account: the first sign-up on the public URL becomes the owner, so the owner should sign up
+immediately at https://fullboard-console.mbza.workers.dev/sign-up.
 
 **Rollback.** `wrangler rollback` to a previous version id from `wrangler deployments list
 --config wrangler.production.toml`; the D1 schema is forward-only (fix-forward migrations).
+
+## Console — 2026-11-27
+
+| | |
+|---|---|
+| URL | https://fullboard-console.mbza.workers.dev (`workers_dev = true`, owner decision 13) |
+| Worker | `fullboard-console`, static assets only (no Worker script), version `7ad3e426-ca7e-41cc-ad7b-385c9338995c` |
+| Source | `apps/console` at the commit recording this section, built with `CONSOLE_SPA=true` |
+| Endpoint | `https://fullboard.mbza.workers.dev/v1`, self-hosted profile (`VITE_CONSOLE_PROFILE=self-hosted`, user verification, cookie banner, construction and pre-launch off, as in `candidate-screens.sh`) |
+| API change | Secrets only, no code redeploy: `_APP_CONSOLE_DOMAIN` and `_APP_CONSOLE_HOSTNAMES` = `fullboard-console.mbza.workers.dev`, `_APP_CONSOLE_URL` = `https://fullboard-console.mbza.workers.dev`; API version after the secret change `d771d845-ded0-45a7-9819-63e1b2564857` (bundle unchanged) |
+
+**Why a static SPA.** The TanStack Start SSR bundle (`dist/server`) is 10.6 MiB gzipped before
+its `node_modules` imports, over the 10 MiB Worker limit, and the console routes (`_auth`,
+`_protected`, `_public`) already declare `ssr: false`. `CONSOLE_SPA=true` in
+`apps/console/vite.config.ts` prerenders only the TanStack SPA shell as `dist/client/index.html`;
+`runtimeConfigMiddleware` stamps `window.__APP_CONFIG__` from the build environment into it.
+`apps/console/wrangler.console.toml` serves `dist/client` with
+`not_found_handling = "single-page-application"`, so every unknown path gets the shell and the
+client router resolves it. The request middlewares of the Bun server do not run: the
+self-hosted redirect to `/sign-in` is done client-side by `SelfHostedRouteRedirect`, and the
+docs/marketing server functions are unavailable. The Bun server and Docker image are
+unchanged (the flag is off by default). Two marketing videos over the 25 MiB asset limit are
+excluded by the generated `.assetsignore`; hashed `/assets/*` get an immutable `_headers` rule.
+
+**Redeploy.** The build environment is persisted, without secrets, in
+`~/.config/fullboard/console.production.env` (account id and the public `VITE_*` values):
+
+```sh
+set -a; . ~/.config/fullboard/console.production.env; set +a
+WRANGLER=<path to Wrangler 4.166.0> nice -n 10 apps/console/scripts/cloudflare-spa.sh --deploy
+```
+
+The script needs `apps/console/node_modules`; `WRANGLER` defaults to the Worker crate's pinned
+Wrangler. Rollback: `wrangler rollback` with an earlier version id from
+`wrangler deployments list --config apps/console/wrangler.console.toml`. The API's console
+hostnames are in `production-secrets.json`; restoring the previous values means uploading
+them with `wrangler secret bulk` (no code deploy).
+
+**Session cookies and `X-Fallback-Cookies`.** `workers.dev` is a PRIVATE entry of the public
+suffix list, so the registrable domain of both hosts is `mbza.workers.dev`: Console and API are
+same-site. The reference's `domainVerification` therefore holds and, as on the reference
+(owner decision 6, `session.rs` `fallback_allowed`), the API sends no `X-Fallback-Cookies` to
+the Console. The session is the `a_session_console` cookie (`Domain=.fullboard.mbza.workers.dev`,
+`SameSite=None`, `Secure`, `HttpOnly`), which browsers send on the Console's credentialed
+requests because they are same-site; third-party-cookie blocking does not apply. Step 07 below
+shows the browser sending that cookie from the Console origin with Chrome's third-party-cookie
+phase-out enabled. A real sign-in was not run (the root account is the owner's), so the
+`Set-Cookie` of a successful login is not yet observed on production.
+
+**Checks (2026-11-27).** `curl`: `/`, `/sign-in`, `/sign-up` and an unknown path answer 200 with
+the shell carrying the production endpoint and profile; `/assets/*.js` 200
+`text/javascript`, `Cache-Control: public, max-age=31536000, immutable`. CORS from the Console
+origin: preflight 204 with `Access-Control-Allow-Origin: https://fullboard-console.mbza.workers.dev`
+and `Allow-Credentials: true`; guest `GET /v1/account` 401 `general_unauthorized_scope`; a
+foreign origin 403 `general_unknown_origin`.
+
+**Screenshots.** `apps/console/e2e/production-screens.spec.ts` with
+`playwright.production.config.ts` drives the deployed Console. It is read-only: a route guard
+aborts `POST /v1/account` and every session or token creation except one invalid-credentials
+probe, and the run fails if one is attempted. Command (from `apps/console`):
+
+```sh
+PRODUCTION_SHOTS_DIR=/tmp/opencode/prod-console-shots \
+  PRODUCTION_CHROMIUM=<chrome-headless-shell, when the pinned build is missing> \
+  node node_modules/.bin/playwright test --config playwright.production.config.ts
+```
+
+Run of 2026-11-27: 7/7 steps passed; screenshots and `report.md` in
+`/tmp/opencode/prod-console-shots/` (not tracked).
+
+| Step | Evidence |
+|---|---|
+| 01 `GET /v1/health/version` | 200, `2.7.2` |
+| 02 `GET /v1/locale` | 200 with edge geolocation |
+| 03 guest on `/` | redirected to `/sign-in`; `__APP_CONFIG__` has the production endpoint and the self-hosted profile |
+| 04 sign-in page | rendered; browser `fetch` from the Console origin: `/v1/locale` 200, `/v1/account` 401 |
+| 05 invalid credentials | `POST /v1/account/sessions/email` 401 `user_invalid_credentials`, message shown |
+| 06 sign-up form | rendered with editable fields; not filled, not submitted |
+| 07 session cookie | the API cookie is sent from the Console origin (third-party cookies blocked); 401 for the unknown session, no `X-Fallback-Cookies` |
+
+This is candidate evidence on production, not a parity claim.
