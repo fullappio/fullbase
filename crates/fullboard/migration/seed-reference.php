@@ -133,6 +133,7 @@ function decode_record(string $line, int $number, string $fixture): array
         ?? $record['learning']['$id']
         ?? $record['report']['$id']
         ?? $record['presence']['$id']
+        ?? $record['log']['$id']
         // Usage rows (usage-seed.jsonl) are identified by their sequence.
         ?? (\is_scalar($record['event']['sequence'] ?? null) ? 'usage-' . $record['event']['sequence'] : null)
         ?? (\is_scalar($record['gauge']['sequence'] ?? null) ? 'usage-' . $record['gauge']['sequence'] : null)
