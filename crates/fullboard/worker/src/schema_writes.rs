@@ -416,10 +416,13 @@ impl<'a> Route<'a> {
             return self.duplicate(&key);
         }
         if relation_type == "manyToMany" && conflicts.many_to_many != 0 {
+            let parent = if self.tables { "table" } else { "collection" };
             return self.error(
                 409,
                 "already_exists",
-                "Creating more than one \"manyToMany\" relationship on the same collection is currently not permitted.",
+                &format!(
+                    "Creating more than one \"manyToMany\" relationship on the same {parent} is currently not permitted."
+                ),
             );
         }
         if conflicts.conflict != 0 {
@@ -746,7 +749,15 @@ impl Mutation<'_> {
             None | Some(Value::Null) => key,
             Some(value) => match value.as_str().filter(|value| valid_id(value)) {
                 Some(value) => value,
-                None => return invalid_id("newKey"),
+                // `Nullable(Key)`: the Key description followed by Nullable's " or null".
+                None => {
+                    return http::error(
+                        400,
+                        "general_argument_invalid",
+                        "Invalid `newKey` param: Parameter must contain at most 36 chars. Valid chars are a-z, A-Z, \
+                         0-9, period, hyphen, and underscore. Can't start with a special char or null",
+                    );
+                }
             },
         };
         let two_way = current.get("twoWay").and_then(Value::as_bool).unwrap_or(false);

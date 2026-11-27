@@ -438,15 +438,32 @@ impl Attribute {
             return Ok(());
         }
         if self.stores_relationship_key() {
+            if let Value::Array(items) = value {
+                // Appwrite's `prepareRelationships()` checks every item of a list first; the
+                // database then refuses a list for a key that holds one related document.
+                for item in items.iter() {
+                    relationship_id(item)?;
+                }
+                return Err(Problem::Relationship(
+                    "Invalid relationship value. Must be either a document ID or a document, array given.".to_owned(),
+                ));
+            }
             let id = relationship_id(value)?;
             *value = Value::String(id);
             return Ok(());
         }
         let Some(items) = value.as_array_mut() else {
-            return Err(Problem::Relationship(
-                "Invalid relationship value. Must be either an array of documents or document IDs, array given."
-                    .to_owned(),
-            ));
+            // `Database::updateDocument()` names the PHP type of the value it refused.
+            let given = match value {
+                Value::String(_) => "string",
+                Value::Bool(_) => "boolean",
+                Value::Number(number) if number.is_f64() => "double",
+                Value::Number(_) => "integer",
+                _ => "array",
+            };
+            return Err(Problem::Relationship(format!(
+                "Invalid relationship value. Must be either an array of documents or document IDs, {given} given."
+            )));
         };
         let mut ids = Vec::with_capacity(items.len());
         for item in items.iter_mut() {
@@ -517,7 +534,18 @@ impl Attribute {
             )));
         }
         if !valid {
-            return Err(Problem::Invalid(format!("Attribute \"{label}\" has invalid type. Expected {}.", self.kind)));
+            // `Structure` prefixes the description of the validator that refused the value:
+            // `Text` for a string or varchar, `ByteLength` for the text types.
+            let description = match (self.kind.as_str(), self.size) {
+                ("string" | "varchar", Some(size)) => {
+                    format!("Value must be a valid string and no longer than {size} chars")
+                }
+                ("text" | "mediumtext" | "longtext", Some(size)) => {
+                    format!("Value must be a valid string no longer than {size} bytes")
+                }
+                (kind, _) => format!("Expected {kind}."),
+            };
+            return Err(Problem::Invalid(format!("Attribute \"{label}\" has invalid type. {description}")));
         }
 
         let valid_format = match self.format.as_deref() {
@@ -576,11 +604,17 @@ fn relationship_id(value: &Value) -> std::result::Result<String, Problem> {
                 Problem::Relationship("Invalid relationship value. Document must have a valid $id.".to_owned())
             })
         }
+        // Appwrite's `validateRelationship()` checks a string with `CustomId`.
+        Value::String(_) => Err(Problem::Relationship(CUSTOM_ID_DESCRIPTION.to_owned())),
         _ => Err(Problem::Relationship(
             "Relationship value must be an object, document ID string, or associative array".to_owned(),
         )),
     }
 }
+
+/// `Appwrite\Utopia\Database\Validator\CustomId::getDescription()`.
+const CUSTOM_ID_DESCRIPTION: &str = "Parameter must contain at most 36 chars. Valid chars are a-z, A-Z, 0-9, period, \
+     hyphen, and underscore. Can't start with a special char";
 
 fn integer_bound(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| value.as_str()?.parse::<i64>().ok())
