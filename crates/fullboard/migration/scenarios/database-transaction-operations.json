@@ -1456,7 +1456,10 @@
       },
       "expect_json": {
         "/type": "transaction_not_found"
-      }
+      },
+      "normalize_json_pointers": [
+        "/message"
+      ]
     },
     {
       "id": "txn_operations_documents_reject_limit",
