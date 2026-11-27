@@ -485,6 +485,9 @@ try {
   assert.equal(byKey(collection.attributes, "site").default, "https://example.com/path");
   assert.equal(byKey(collection.attributes, "tags").array, true);
   assert.equal(byKey(collection.attributes, "secret").encrypt, true);
+  // The reference string attribute model prints `encrypt` and has no `filters` field.
+  assert.equal(Object.hasOwn(byKey(collection.attributes, "secret"), "filters"), false);
+  assert.equal(byKey(collection.attributes, "plain").encrypt, false);
   assert.deepEqual(byKey(collection.indexes, "by-point").attributes, ["point"]);
   assert.equal(byKey(collection.indexes, "trigram-plain").type, "trigram");
   passed("collection_create_all_attribute_types");

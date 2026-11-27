@@ -10,8 +10,10 @@
 //   removing the expired transaction with everything it staged, a permission failure at
 //   commit applying nothing, a manyToMany edge that names a record a later operation creates,
 //   a dangling edge failing the commit with the reference relationship error, the
-//   operation-count limit, project isolation, and the deferred encryption contract (the journal
-//   holds the envelope, the reader and the event hold the caller's plaintext).
+//   operation-count limit, project isolation, the deferred encryption contract (the journal
+//   holds the envelope, the reader and the event hold the caller's plaintext), and the reference
+//   shapes of staged answers (a staged upsert answers with the submitted data only, an operation
+//   create without permissions has none pending, the bulk scope refusal and the TTL range text).
 //
 // Run after building the Worker and applying the migrations in a fresh local state:
 //
@@ -955,6 +957,68 @@ try {
   assert.equal(danglingRetry.status, 400);
   assert.equal(danglingRetry.body.type, "transaction_not_ready", "the failed transaction is terminal");
   passed("failed_commit_relationship");
+
+  // ------------------------------------------------------------- staged answers carry what was sent
+
+  // `Documents/Upsert.php` answers a staged upsert with `[$id, $collectionId, $databaseId,
+  // ...$data]` and the Document model fills the stored fields with '': never the record it replaces.
+  const shapes = await request("/v1/databases/transactions", { method: "POST", body: { ttl: 3600 } });
+  assert.equal(shapes.status, 201);
+  const shapesTxn = shapes.body.$id;
+  const replacing = await request("/v1/databases/txn-db/collections/txn-items/documents/seed-a", {
+    method: "PUT",
+    body: { transactionId: shapesTxn, data: { tag: "seed-a-replaced" } },
+  });
+  assert.equal(replacing.status, 201);
+  assert.deepEqual(
+    replacing.body,
+    {
+      $id: "seed-a",
+      $databaseId: "txn-db",
+      $collectionId: "txn-items",
+      $permissions: ['read("any")'],
+      tag: "seed-a-replaced",
+      $createdAt: "",
+      $updatedAt: "",
+      $sequence: "",
+    },
+    "a staged upsert answers with the submitted data and the inherited permissions only",
+  );
+  // An operation is staged as sent (`Operations/Create.php`): without `$permissions` its pending
+  // view has none.
+  const appended = await request("/v1/databases/transactions/" + shapesTxn + "/operations", {
+    method: "POST",
+    body: {
+      operations: [
+        { databaseId: "txn-db", collectionId: "txn-items", action: "create", documentId: "ops-bare", data: { tag: "ops-bare" } },
+      ],
+    },
+  });
+  assert.equal(appended.status, 201);
+  const bare = await request("/v1/databases/txn-db/collections/txn-items/documents/ops-bare?transactionId=" + shapesTxn);
+  assert.equal(bare.status, 200);
+  assert.equal(bare.body.tag, "ops-bare");
+  assert.equal(Object.hasOwn(bare.body, "$permissions"), false, "the pending operation create has no $permissions");
+  // The bulk refusal is the general_unauthorized_scope description (`app/config/errors.php`).
+  const guestBulk = await request("/v1/databases/txn-db/collections/txn-items/documents", {
+    method: "POST",
+    secret: null,
+    session,
+    body: { transactionId: shapesTxn, documents: [{ $id: "guest-bulk", tag: "guest-bulk" }] },
+  });
+  assert.equal(guestBulk.status, 401);
+  assert.equal(guestBulk.body.type, "general_unauthorized_scope");
+  assert.equal(
+    guestBulk.body.message,
+    "The current user or API key does not have the required scopes to access the requested resource.",
+  );
+  // `Range::getDescription()` prints both bounds through number_format().
+  const shortLived = await request("/v1/databases/transactions", { method: "POST", body: { ttl: 59 } });
+  assert.equal(shortLived.status, 400);
+  assert.equal(shortLived.body.message, "Invalid `ttl` param: Value must be a valid range between 60 and 3,600");
+  const rolledBack = await request("/v1/databases/transactions/" + shapesTxn, { method: "PATCH", body: { rollback: true } });
+  assert.equal(rolledBack.status, 200);
+  passed("staged_answers_carry_what_was_sent");
 
   // ------------------------------------------------------------------- no orphan staged object
 
