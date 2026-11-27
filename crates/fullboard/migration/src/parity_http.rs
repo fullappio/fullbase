@@ -726,6 +726,24 @@ fn strip_dev_error_fields(body: &mut Value) {
             object.remove("line");
             object.remove("trace");
         }
+        // A development reference also writes the exception location into each
+        // GraphQL error's `extensions`; a production one writes no extensions.
+        if let Some(errors) = object.get_mut("errors").and_then(Value::as_array_mut) {
+            for error in errors.iter_mut().filter_map(Value::as_object_mut) {
+                if let Some(extensions) = error.get_mut("extensions").and_then(Value::as_object_mut) {
+                    extensions.remove("file");
+                    extensions.remove("line");
+                    extensions.remove("trace");
+                    if extensions.is_empty() {
+                        error.remove("extensions");
+                    }
+                }
+            }
+        }
+    }
+    // A GraphQL batch answers one body per query.
+    if let Some(items) = body.as_array_mut() {
+        items.iter_mut().filter(|item| item.get("errors").is_some()).for_each(strip_dev_error_fields);
     }
 }
 
@@ -1117,6 +1135,24 @@ fn is_json(response: &Response<Body>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_development_locations_from_graphql_errors() {
+        let mut body = serde_json::json!({
+            "errors": [{"message": "Row missing", "path": ["missing"],
+                        "extensions": {"file": "/usr/src/code/x.php", "line": 380, "trace": []}}],
+            "data": {"missing": null}
+        });
+        strip_dev_error_fields(&mut body);
+        assert_eq!(
+            body,
+            serde_json::json!({"errors": [{"message": "Row missing", "path": ["missing"]}], "data": {"missing": null}})
+        );
+        let mut kept =
+            serde_json::json!({"errors": [{"message": "x", "extensions": {"category": "graphql", "line": 1}}]});
+        strip_dev_error_fields(&mut kept);
+        assert_eq!(kept, serde_json::json!({"errors": [{"message": "x", "extensions": {"category": "graphql"}}]}));
+    }
 
     fn header_capture(value: Value) -> HeaderCapture {
         serde_json::from_value(value).expect("header capture fixture")

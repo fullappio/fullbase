@@ -40,7 +40,12 @@
       "expected_status": 200,
       "expect_json": {
         "/total": 2
-      }
+      },
+      "normalize_json_pointers": [
+        "/projects/0/consoleAccessedAt",
+        "/projects/1/consoleAccessedAt",
+        "/projects/2/consoleAccessedAt"
+      ]
     },
     {
       "id": "organization_project_directory_has_only_one_organization",
@@ -56,7 +61,11 @@
       "expect_json": {
         "/total": 1,
         "/projects/0/$id": "parity-catalog-blue"
-      }
+      },
+      "normalize_json_pointers": [
+        "/projects/0/consoleAccessedAt",
+        "/projects/1/consoleAccessedAt"
+      ]
     },
     {
       "id": "organization_project_directory_rejects_unconfirmed_membership",
@@ -102,7 +111,10 @@
       "expect_json": {
         "/total": 1,
         "/projects/0/$id": "parity-catalog-red"
-      }
+      },
+      "normalize_json_pointers": [
+        "/projects/0/consoleAccessedAt"
+      ]
     },
     {
       "id": "organization_project_directory_prioritizes_cursor_after_order",
@@ -118,7 +130,10 @@
       "expect_json": {
         "/total": 2,
         "/projects/0/$id": "parity-catalog-red"
-      }
+      },
+      "normalize_json_pointers": [
+        "/projects/0/consoleAccessedAt"
+      ]
     },
     {
       "id": "legacy_project_directory_combines_label_and_search",
@@ -133,7 +148,10 @@
       "expect_json": {
         "/total": 1,
         "/projects/0/$id": "parity-catalog-red"
-      }
+      },
+      "normalize_json_pointers": [
+        "/projects/0/consoleAccessedAt"
+      ]
     },
     {
       "id": "organization_project_directory_select_and_total_false",
@@ -164,7 +182,10 @@
       "expected_status": 200,
       "expect_json": {
         "/$id": "parity-catalog-red"
-      }
+      },
+      "normalize_json_pointers": [
+        "/consoleAccessedAt"
+      ]
     },
     {
       "id": "organization_project_detail_does_not_cross_org",
