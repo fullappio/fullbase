@@ -465,27 +465,37 @@
         "/name": "Parent A"
       },
       "normalize_json_pointers": [
-        "/$createdAt",
         "/$updatedAt",
         "/$sequence",
         "/$id",
-        "/children/0/$createdAt",
         "/children/0/$updatedAt",
-        "/children/0/artist/$createdAt",
         "/children/0/artist/$updatedAt",
-        "/children/0/parents/0/$createdAt",
         "/children/0/parents/0/$updatedAt",
-        "/children/1/$createdAt",
         "/children/1/$updatedAt",
-        "/children/1/artist/$createdAt",
         "/children/1/artist/$updatedAt",
-        "/children/1/parents/0/$createdAt",
         "/children/1/parents/0/$updatedAt",
-        "/links/0/$createdAt",
         "/links/0/$updatedAt",
-        "/links/0/parent/$createdAt",
-        "/links/0/parent/$updatedAt"
-      ]
+        "/links/0/parent/$updatedAt",
+        "/links/0/artist/$updatedAt",
+        "/links/1/$updatedAt",
+        "/links/1/parent/$updatedAt",
+        "/links/1/artist/$updatedAt"
+      ],
+      "expect_json_patterns": {
+        "/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/children/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/children/0/artist/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/children/0/parents/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/children/1/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/children/1/artist/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/children/1/parents/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/links/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/links/0/parent/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/links/0/artist/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/links/1/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/links/1/parent/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/links/1/artist/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$"
+      }
     },
     {
       "id": "relationship_select_parent_expands_links",

@@ -34,13 +34,13 @@
         "/documents/0/tag": "seed-000"
       },
       "normalize_json_pointers": [
-        "/documents/0/$createdAt",
-        "/documents/0/$updatedAt",
         "/documents/0/$sequence",
-        "/documents/1/$createdAt",
-        "/documents/1/$updatedAt",
-        "/documents/1/$sequence"
-      ]
+        "/documents/1/$sequence",
+        "/documents/*/$updatedAt"
+      ],
+      "expect_json_patterns": {
+        "/documents/*/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$"
+      }
     },
     {
       "id": "filter_operator_last_page_persisted",

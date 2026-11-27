@@ -954,7 +954,14 @@ fn compare<'a>(
             for (pointer, pattern) in &scenario.expect_json_patterns {
                 let pattern = Regex::new(pattern)?;
                 if [&parsed_a, &parsed_b].iter().any(|body| {
-                    !body.pointer(pointer).and_then(Value::as_str).is_some_and(|value| pattern.is_match(value))
+                    !expand_pointer(body, pointer).is_some_and(|pointers| {
+                        !pointers.is_empty()
+                            && pointers.iter().all(|pointer| {
+                                body.pointer(pointer)
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|value| pattern.is_match(value))
+                            })
+                    })
                 }) {
                     differences.push(format!("response JSON pattern at {pointer} did not match"));
                 }
@@ -978,13 +985,22 @@ fn compare<'a>(
                     _ => differences.push(format!("capture {name} missing or empty")),
                 }
             }
-            for pointer in &scenario.normalize_json_pointers {
-                match (parsed_a.pointer_mut(pointer), parsed_b.pointer_mut(pointer)) {
-                    (Some(left), Some(right)) if value_kind(left) == value_kind(right) => {
-                        *left = Value::Null;
-                        *right = Value::Null;
+            for pattern in &scenario.normalize_json_pointers {
+                let pointers = match (expand_pointer(&parsed_a, pattern), expand_pointer(&parsed_b, pattern)) {
+                    (Some(left), Some(right)) if left == right && !left.is_empty() => left,
+                    _ => {
+                        differences.push(format!("normalization path {pattern} missing or changed type"));
+                        continue;
                     }
-                    _ => differences.push(format!("normalization path {pointer} missing or changed type")),
+                };
+                for pointer in pointers {
+                    match (parsed_a.pointer_mut(&pointer), parsed_b.pointer_mut(&pointer)) {
+                        (Some(left), Some(right)) if value_kind(left) == value_kind(right) => {
+                            *left = Value::Null;
+                            *right = Value::Null;
+                        }
+                        _ => differences.push(format!("normalization path {pointer} missing or changed type")),
+                    }
                 }
             }
             if parsed_a != parsed_b {
@@ -1186,6 +1202,34 @@ fn query_parameter<'a>(url: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
+/// The concrete pointers a manifest pointer names. A `*` segment stands for
+/// every element of the array at that position, so a stamp both sides write
+/// independently can be normalized (or pattern-checked) in each related row of
+/// a long list. `None` when a `*` does not land on an array; a pointer without
+/// `*` names itself.
+fn expand_pointer(value: &Value, pointer: &str) -> Option<Vec<String>> {
+    if !pointer.split('/').any(|segment| segment == "*") {
+        return Some(vec![pointer.to_owned()]);
+    }
+    let mut prefixes = vec![String::new()];
+    for segment in pointer.split('/').skip(1) {
+        if segment == "*" {
+            let mut next = Vec::new();
+            for prefix in &prefixes {
+                let items = value.pointer(prefix)?.as_array()?;
+                next.extend((0..items.len()).map(|index| format!("{prefix}/{index}")));
+            }
+            prefixes = next;
+        } else {
+            for prefix in &mut prefixes {
+                prefix.push('/');
+                prefix.push_str(segment);
+            }
+        }
+    }
+    Some(prefixes)
+}
+
 fn value_kind(value: &Value) -> std::mem::Discriminant<Value> {
     std::mem::discriminant(value)
 }
@@ -1223,6 +1267,24 @@ mod tests {
             serde_json::json!({"errors": [{"message": "x", "extensions": {"category": "graphql", "line": 1}}]});
         strip_dev_error_fields(&mut kept);
         assert_eq!(kept, serde_json::json!({"errors": [{"message": "x", "extensions": {"category": "graphql"}}]}));
+    }
+
+    #[test]
+    fn wildcard_pointers_name_every_array_element() {
+        let body = serde_json::json!({"rows": [{"stamp": "a"}, {"stamp": "b"}], "one": {"stamp": "c"}, "none": []});
+        assert_eq!(expand_pointer(&body, "/one/stamp"), Some(vec!["/one/stamp".to_owned()]));
+        assert_eq!(
+            expand_pointer(&body, "/rows/*/stamp"),
+            Some(vec!["/rows/0/stamp".to_owned(), "/rows/1/stamp".to_owned()])
+        );
+        assert_eq!(expand_pointer(&body, "/none/*/stamp"), Some(Vec::new()));
+        assert_eq!(expand_pointer(&body, "/one/*/stamp"), None);
+        assert_eq!(expand_pointer(&body, "/missing/*"), None);
+        let nested = serde_json::json!({"a": [{"b": [1, 2]}, {"b": [3]}]});
+        assert_eq!(
+            expand_pointer(&nested, "/a/*/b/*"),
+            Some(vec!["/a/0/b/0".to_owned(), "/a/0/b/1".to_owned(), "/a/1/b/0".to_owned()])
+        );
     }
 
     fn header_capture(value: Value) -> HeaderCapture {

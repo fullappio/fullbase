@@ -1489,11 +1489,27 @@
         "/owner/$id": "parent-a"
       },
       "normalize_json_pointers": [
-        "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
-      ]
+        "/$id",
+        "/parents/0/$updatedAt",
+        "/parents/0/children/*/$updatedAt",
+        "/owner/$updatedAt",
+        "/owner/children/*/$updatedAt",
+        "/owner/links/0/$updatedAt",
+        "/owner/links/1/$updatedAt",
+        "/owner/links/2/$updatedAt"
+      ],
+      "expect_json_patterns": {
+        "/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/parents/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/parents/0/children/*/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/children/*/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/links/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/links/1/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/links/2/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$"
+      }
     },
     {
       "id": "schema_delete_relation_owner_link_1",
@@ -1514,11 +1530,27 @@
         "/owner/$id": "parent-a"
       },
       "normalize_json_pointers": [
-        "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
-      ]
+        "/$id",
+        "/parents/0/$updatedAt",
+        "/parents/0/children/*/$updatedAt",
+        "/owner/$updatedAt",
+        "/owner/children/*/$updatedAt",
+        "/owner/links/0/$updatedAt",
+        "/owner/links/1/$updatedAt",
+        "/owner/links/2/$updatedAt"
+      ],
+      "expect_json_patterns": {
+        "/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/parents/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/parents/0/children/*/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/children/*/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/links/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/links/1/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/links/2/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$"
+      }
     },
     {
       "id": "schema_delete_relation_owner_link_2",
@@ -1539,11 +1571,27 @@
         "/owner/$id": "parent-a"
       },
       "normalize_json_pointers": [
-        "/$createdAt",
         "/$updatedAt",
         "/$sequence",
-        "/$id"
-      ]
+        "/$id",
+        "/parents/0/$updatedAt",
+        "/parents/0/children/*/$updatedAt",
+        "/owner/$updatedAt",
+        "/owner/children/*/$updatedAt",
+        "/owner/links/0/$updatedAt",
+        "/owner/links/1/$updatedAt",
+        "/owner/links/2/$updatedAt"
+      ],
+      "expect_json_patterns": {
+        "/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/parents/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/parents/0/children/*/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/children/*/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/links/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/links/1/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/links/2/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$"
+      }
     },
     {
       "id": "schema_delete_relation_one_to_many_first",

@@ -260,10 +260,12 @@
         "/parent/$id": "parent-a"
       },
       "normalize_json_pointers": [
-        "/$createdAt",
         "/$updatedAt",
         "/$sequence"
-      ]
+      ],
+      "expect_json_patterns": {
+        "/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$"
+      }
     },
     {
       "id": "collection_delete_parent_link_children",
@@ -286,10 +288,20 @@
         "/$id": "parent-a"
       },
       "normalize_json_pointers": [
-        "/$createdAt",
         "/$updatedAt",
-        "/$sequence"
-      ]
+        "/$sequence",
+        "/children/0/$updatedAt",
+        "/children/0/parents/0/$updatedAt",
+        "/links/0/$updatedAt",
+        "/links/0/parent/$updatedAt"
+      ],
+      "expect_json_patterns": {
+        "/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/children/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/children/0/parents/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/links/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/links/0/parent/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$"
+      }
     },
     {
       "id": "collection_delete_peer_link_parent",
@@ -310,10 +322,18 @@
         "/$id": "peer-a"
       },
       "normalize_json_pointers": [
-        "/$createdAt",
         "/$updatedAt",
-        "/$sequence"
-      ]
+        "/$sequence",
+        "/owner/$updatedAt",
+        "/owner/children/0/$updatedAt",
+        "/owner/links/0/$updatedAt"
+      ],
+      "expect_json_patterns": {
+        "/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/children/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/owner/links/0/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$"
+      }
     },
     {
       "id": "collection_delete_unrelated_link_peer",
@@ -334,10 +354,16 @@
         "/other/$id": "peer-a"
       },
       "normalize_json_pointers": [
-        "/$createdAt",
         "/$updatedAt",
-        "/$sequence"
-      ]
+        "/$sequence",
+        "/other/$updatedAt",
+        "/other/owner/$updatedAt"
+      ],
+      "expect_json_patterns": {
+        "/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/other/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$",
+        "/other/owner/$updatedAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\+00:00$"
+      }
     },
     {
       "id": "collection_delete_parent_table",
