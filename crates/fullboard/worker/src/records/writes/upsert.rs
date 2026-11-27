@@ -237,7 +237,7 @@ impl Target<'_> {
                 }
             }
             nested::pending_fields(schema, &mut view);
-            let relation_actions = super::relations::plan(self, schema, data, &next, id);
+            let relation_actions = super::relations::plan(self, schema, data, &next, id, true);
             let virtual_relations = schema
                 .attributes
                 .iter()

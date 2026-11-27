@@ -26,6 +26,10 @@ pub(crate) enum Action {
         /// `$updatedAt`, as the reference's replayed `updateDocument()` does.
         #[serde(default)]
         owner: Option<String>,
+        /// A staged upsert of a relationship list: the commit adds the supplied links and keeps
+        /// the others, as the reference's replayed `upsertDocuments()` relates like a create.
+        #[serde(default)]
+        keep: bool,
     },
     Junction {
         database: String,
@@ -36,6 +40,9 @@ pub(crate) enum Action {
         related_collection: String,
         related_key: String,
         ids: Vec<String>,
+        /// See `Scalar::keep`.
+        #[serde(default)]
+        keep: bool,
     },
 }
 
@@ -45,6 +52,7 @@ pub(super) fn plan(
     supplied: &Map<String, Value>,
     data: &Map<String, Value>,
     id: &str,
+    upsert: bool,
 ) -> Vec<Action> {
     let [_, database, collection, _, _] = target.args;
     let mut actions = Vec::new();
@@ -70,6 +78,7 @@ pub(super) fn plan(
                 related_collection: related.clone(),
                 related_key: two_way_key.clone(),
                 ids,
+                keep: upsert,
             });
             continue;
         }
@@ -95,6 +104,8 @@ pub(super) fn plan(
             record: id.to_owned(),
             ids,
             owner: (!attribute.stores_relationship_key()).then(|| collection.to_owned()),
+            // Only a list keeps its links; a single related row is replaced.
+            keep: upsert && !attribute.stores_relationship_key(),
         });
     }
     actions
@@ -241,7 +252,7 @@ pub(crate) async fn publish(
         let index = row.operation_index as u32;
         let list = statements.entry(index).or_default();
         match action {
-            Action::Scalar { database, collection, key, record, ids, owner } => {
+            Action::Scalar { database, collection, key, record, ids, owner, keep } => {
                 let ids = serde_json::to_string(&ids)?;
                 let path = format!("$.\"{}\"", key.replace('"', "\\\""));
                 let bindings = [
@@ -257,6 +268,16 @@ pub(crate) async fn publish(
                     owner.as_deref().map_or(D1Type::Null, D1Type::Text),
                 ];
                 let gate = format!("{COMMITTED} AND {}", effective(9));
+                // A kept list only gains links, so only a supplied row that does not name the
+                // owner yet changes it.
+                let left_out = if keep {
+                    "0"
+                } else {
+                    "EXISTS(SELECT 1 FROM platform_data_records related
+                                 WHERE related.project_id=?1 AND related.database_id=?2 AND related.collection_id=?5
+                                   AND json_extract(related.response,?7)=?6
+                                   AND related.id NOT IN (SELECT CAST(value AS TEXT) FROM json_each(?8)))"
+                };
                 if owner.is_some() {
                     // Before the reconcile below: the owner changes when a related row names it
                     // and is left out, or a supplied row does not name it yet.
@@ -264,10 +285,7 @@ pub(crate) async fn publish(
                         "UPDATE platform_data_records
                          SET response=json_set(response,'$.\"$updatedAt\"',strftime('%Y-%m-%dT%H:%M:%fZ','now'))
                          WHERE project_id=?1 AND database_id=?2 AND collection_id=?10 AND id=?6 AND {gate}
-                           AND (EXISTS(SELECT 1 FROM platform_data_records related
-                                 WHERE related.project_id=?1 AND related.database_id=?2 AND related.collection_id=?5
-                                   AND json_extract(related.response,?7)=?6
-                                   AND related.id NOT IN (SELECT CAST(value AS TEXT) FROM json_each(?8)))
+                           AND ({left_out}
                              OR EXISTS(SELECT 1 FROM json_each(?8) wanted
                                  WHERE NOT EXISTS(SELECT 1 FROM platform_data_records related
                                    WHERE related.project_id=?1 AND related.database_id=?2 AND related.collection_id=?5
@@ -292,7 +310,9 @@ pub(crate) async fn publish(
                        AND id IN (SELECT CAST(value AS TEXT) FROM json_each(?8))
                        AND {gate}"
                 );
-                list.push(db.prepare(unset).bind_refs(bindings[..9].iter())?);
+                if !keep {
+                    list.push(db.prepare(unset).bind_refs(bindings[..9].iter())?);
+                }
                 list.push(db.prepare(set).bind_refs(bindings[..9].iter())?);
             }
             Action::Junction {
@@ -304,6 +324,7 @@ pub(crate) async fn publish(
                 related_collection,
                 related_key,
                 ids,
+                keep,
             } => {
                 let ids = serde_json::to_string(&ids)?;
                 let bindings = [
@@ -363,16 +384,24 @@ pub(crate) async fn publish(
                 };
                 // Before the reconcile: the record changes when its junction rows and the
                 // supplied ids differ, as the reference's replayed `updateDocument()` compares.
+                // A kept list only gains links, so only a supplied id it lacks changes it.
                 let (own, other) = if self_is_parent { ("parent", "child") } else { ("child", "parent") };
+                let left_out = if keep {
+                    "0".to_owned()
+                } else {
+                    format!(
+                        "EXISTS(SELECT 1 FROM platform_record_relations edge
+                             WHERE edge.project_id=?1 AND edge.database_id=?2
+                               AND edge.{own}_collection_id=?5 AND edge.{own}_key=?6 AND edge.{own}_id=?7
+                               AND edge.{other}_collection_id=?8 AND edge.{other}_key=?9
+                               AND edge.{other}_id NOT IN (SELECT CAST(value AS TEXT) FROM json_each(?10)))"
+                    )
+                };
                 let touch = format!(
                     "UPDATE platform_data_records
                      SET response=json_set(response,'$.\"$updatedAt\"',strftime('%Y-%m-%dT%H:%M:%fZ','now'))
                      WHERE project_id=?1 AND database_id=?2 AND collection_id=?5 AND id=?7 AND {gate}
-                       AND (EXISTS(SELECT 1 FROM platform_record_relations edge
-                             WHERE edge.project_id=?1 AND edge.database_id=?2
-                               AND edge.{own}_collection_id=?5 AND edge.{own}_key=?6 AND edge.{own}_id=?7
-                               AND edge.{other}_collection_id=?8 AND edge.{other}_key=?9
-                               AND edge.{other}_id NOT IN (SELECT CAST(value AS TEXT) FROM json_each(?10)))
+                       AND ({left_out}
                          OR EXISTS(SELECT 1 FROM json_each(?10) wanted
                              WHERE NOT EXISTS(SELECT 1 FROM platform_record_relations edge
                                WHERE edge.project_id=?1 AND edge.database_id=?2
@@ -381,7 +410,9 @@ pub(crate) async fn publish(
                                  AND edge.{other}_id=CAST(wanted.value AS TEXT))))"
                 );
                 list.push(db.prepare(touch).bind_refs(bindings.iter())?);
-                list.push(db.prepare(delete).bind_refs(bindings.iter())?);
+                if !keep {
+                    list.push(db.prepare(delete).bind_refs(bindings.iter())?);
+                }
                 list.push(db.prepare(insert).bind_refs(bindings.iter())?);
             }
         }

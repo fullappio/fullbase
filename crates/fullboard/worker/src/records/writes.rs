@@ -450,7 +450,7 @@ impl Target<'_> {
                     data = parsed;
                 }
                 let validation_error = operator_error.or(validation_error);
-                let relation_actions = relations::plan(self, &schema, &supplied, &data, id);
+                let relation_actions = relations::plan(self, &schema, &supplied, &data, id, false);
                 // The staged payload, the pending view and the commit patch keep the envelope; the
                 // response below puts the caller's plaintext back.
                 schema::seal_plain(self.env, attributes, &mut data)?;
@@ -848,9 +848,10 @@ impl Target<'_> {
                      RETURNING response"
             )
         } else {
+            let sequence_text = self.family.sequence_text("sequence");
             format!(
                 r#"INSERT INTO platform_data_records (project_id, database_id, collection_id, id, source_sequence, response, mutation_token)
-                       SELECT ?1, ?2, ?3, ?6, sequence, json_set(?7, '$."$sequence"', CAST(sequence AS TEXT)), ?9
+                       SELECT ?1, ?2, ?3, ?6, sequence, json_set(?7, '$."$sequence"', {sequence_text}), ?9
                        FROM ({eligible}) WHERE EXISTS ({same_schema}) AND NOT EXISTS ({unique_collision})
                        ON CONFLICT (project_id, database_id, collection_id, id) DO NOTHING
                        RETURNING response"#
@@ -893,17 +894,19 @@ impl Target<'_> {
                 }
                 statements.extend(self.nested_links(document, &token)?);
             }
-            let relations =
-                match self.relationship_statements(&data, change.previous, schema, id, &token, now, nested).await {
-                    Ok(relations) => relations,
-                    Err(error) => {
-                        worker::console_error!("relationship statements failed: {error}");
-                        if let Some(detail) = relationship_failure(&error) {
-                            return Ok(Some(http::error(400, "relationship_value_invalid", &detail)?));
-                        }
-                        return Err(error);
+            let relations = match self
+                .relationship_statements(&data, change.previous, schema, id, &token, now, nested, operation)
+                .await
+            {
+                Ok(relations) => relations,
+                Err(error) => {
+                    worker::console_error!("relationship statements failed: {error}");
+                    if let Some(detail) = relationship_failure(&error) {
+                        return Ok(Some(http::error(400, "relationship_value_invalid", &detail)?));
                     }
-                };
+                    return Err(error);
+                }
+            };
             statements.extend(relations);
         }
         let results = match self.db.batch(statements).await {
@@ -1497,6 +1500,7 @@ impl Target<'_> {
         Ok(false)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn relationship_statements(
         &self,
         data: &Map<String, Value>,
@@ -1506,8 +1510,13 @@ impl Target<'_> {
         token: &str,
         now: &str,
         nested: &[NestedDocument],
+        operation: &str,
     ) -> Result<Vec<worker::d1::D1PreparedStatement>> {
         let [project, database, collection, _, _] = self.args;
+        // An upsert relates its documents the way a create does (`Trait/Documents.php` `upsert()`
+        // calls `afterDocumentCreate()`): a relationship list gains the supplied links and keeps
+        // the ones it had. An update (`afterDocumentUpdate()`) replaces the list.
+        let keep_links = operation == "upsert" && previous.is_some();
         let previous: Option<Map<String, Value>> =
             previous.map(|snapshot| serde_json::from_str(&snapshot.response)).transpose()?;
         // A related id supplied by the caller must name an existing record of
@@ -1570,7 +1579,9 @@ impl Target<'_> {
                 let primary = "EXISTS(SELECT 1 FROM platform_data_records p
                     WHERE p.project_id=?1 AND p.database_id=?2 AND p.collection_id=?9
                       AND p.id=?10 AND p.mutation_token=?11)";
-                for related_id in old.difference(&new) {
+                let unlinked: BTreeSet<String> =
+                    if keep_links { BTreeSet::new() } else { old.difference(&new).cloned().collect() };
+                for related_id in &unlinked {
                     let (parent_id, child_id) = if attribute.side.as_deref() == Some("parent") {
                         (id, related_id.as_str())
                     } else {
@@ -1674,7 +1685,14 @@ impl Target<'_> {
             };
             let new = relationship_ids(Some(value));
             let path = format!("$.{}", serde_json::json!(two_way_key));
-            for related_id in old.difference(&new) {
+            // Only a list (`oneToMany` parent, `manyToOne` child) keeps its links on an upsert; a
+            // single related row stored on either side is replaced as before.
+            let unlinked: BTreeSet<String> = if keep_links && !attribute.stores_relationship_key() {
+                BTreeSet::new()
+            } else {
+                old.difference(&new).cloned().collect()
+            };
+            for related_id in &unlinked {
                 statements.push(
                     self.db
                         .prepare(format!(

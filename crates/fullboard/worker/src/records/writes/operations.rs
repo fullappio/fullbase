@@ -134,7 +134,7 @@ pub(crate) async fn stage_operation(
             // transaction reader decrypts it for an authorized caller.
             schema::seal_plain(target.env, &schema.attributes, &mut data)?;
             schema::seal_plain(target.env, &schema.attributes, &mut pending)?;
-            let relation_actions = super::relations::plan(&target, &schema, &supplied, &data, id);
+            let relation_actions = super::relations::plan(&target, &schema, &supplied, &data, id, false);
             let mut stored = data.clone();
             schema::strip_relationship_fields(&schema.attributes, &mut stored);
             let view_patch = (data != pending || schema::virtual_relationship_write(&schema.attributes, &stored))

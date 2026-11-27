@@ -113,7 +113,7 @@ impl Target<'_> {
         } else {
             None
         };
-        let relation_actions = super::relations::plan(self, schema, &changes, &current, id);
+        let relation_actions = super::relations::plan(self, schema, &changes, &current, id, false);
         let mut stored = current.clone();
         schema::strip_relationship_fields(&schema.attributes, &mut stored);
         if let Some(rejected) = transactions::stage_write(
