@@ -264,7 +264,8 @@ fn duplicate() -> Result<Response> {
 pub(super) fn personal_password_error() -> Result<Response> {
     http::error(
         400,
-        "user_password_personal_data",
+        // `Exception::USER_PASSWORD_PERSONAL_DATA` is `password_personal_data`.
+        "password_personal_data",
         "The password you are trying to use contains references to your name, email, phone or userID. For your security, please choose a different password and try again.",
     )
 }

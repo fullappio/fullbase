@@ -464,7 +464,7 @@
         "password": "Fresh-AddressStrong#1"
       },
       "expect_json": {
-        "/type": "user_password_personal_data"
+        "/type": "password_personal_data"
       }
     },
     {

@@ -524,7 +524,7 @@ try {
       json: { password: "Aa1!12025550111", oldPassword: "Abcdef1§" },
       status: 400,
     })).body.type,
-    "user_password_personal_data",
+    "password_personal_data",
   );
   passed("password_bounds_strength_and_personal_data");
 

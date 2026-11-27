@@ -505,7 +505,7 @@ try {
     },
   });
   assert.equal(response.status, 400, JSON.stringify(response.body));
-  assert.equal(response.body.type, "user_password_personal_data");
+  assert.equal(response.body.type, "password_personal_data");
   response = await request(policyProject, policyWriteKey, "/v1/users", {
     method: "POST",
     body: {
@@ -523,7 +523,7 @@ try {
     body: { password: "policy@example" },
   });
   assert.equal(response.status, 400);
-  assert.equal(response.body.type, "user_password_personal_data");
+  assert.equal(response.body.type, "password_personal_data");
   for (const password of ["First-pass-111", "Second-pass-222"]) {
     response = await request(policyProject, policyWriteKey, "/v1/users/policy-user/password", {
       method: "PATCH",
