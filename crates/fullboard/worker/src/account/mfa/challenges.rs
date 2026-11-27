@@ -212,7 +212,12 @@ async fn redeem(request: &Request, mfa: &Context<'_>, mut snapshot: Snapshot, id
     model.insert("$id".to_owned(), Value::from(mfa.user.session_id.as_str()));
     let name = updated.profile["name"].as_str().unwrap_or_default();
     let locale = mfa.env.var("APP_LOCALE")?.to_string();
-    private_json(&sessions::render(request, &locale, &mfa.user.user_id, name, model, true)?, 200)
+    // MFA/Challenges/Update.php answers with the `session` resource, the stored
+    // document: it never sets `current` or `countryName` (neither is a stored
+    // attribute), so both carry the Session model defaults, false and ''.
+    let mut session = sessions::render(request, &locale, &mfa.user.user_id, name, model, false)?;
+    session["countryName"] = Value::from("");
+    private_json(&session, 200)
 }
 
 fn model(id: &str, user: &str, created: i64, expires: i64) -> Result<Value> {

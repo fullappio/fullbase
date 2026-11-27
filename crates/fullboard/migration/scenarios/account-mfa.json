@@ -193,7 +193,7 @@
       "expect_json": {
         "/$id": "mfa-session-main",
         "/userId": "mfa-user",
-        "/current": true,
+        "/current": false,
         "/factors/0": "password",
         "/factors/1": "recoveryCode"
       },
