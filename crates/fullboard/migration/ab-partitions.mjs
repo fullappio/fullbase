@@ -594,6 +594,12 @@ function verify(file) {
   const errors = [];
   if (given.schema !== SCHEMA) errors.push(`schema is ${given.schema}, expected ${SCHEMA}`);
   const seen = new Map();
+  // Whether `first` is a prerequisite of `second`, directly or through a chain
+  // of `after` links (a unit runs its whole chain in order).
+  const precedes = (first, second) => {
+    for (let n = after.get(second); n !== undefined; n = after.get(n)) if (n === first) return true;
+    return false;
+  };
   for (const group of given.partitions ?? []) {
     if (typeof group.id !== "string" || !Array.isArray(group.manifests)) {
       errors.push("every partition needs an id and a manifests array");
@@ -607,8 +613,8 @@ function verify(file) {
     for (let i = 0; i < group.manifests.length; i++) {
       for (let j = i + 1; j < group.manifests.length; j++) {
         const [a, b] = [group.manifests[i], group.manifests[j]];
-        if (after.get(b) === a) continue;
-        if (after.get(a) === b) {
+        if (precedes(a, b)) continue;
+        if (precedes(b, a)) {
           errors.push(`${group.id}: ${a} must run after ${b}`);
           continue;
         }
