@@ -322,6 +322,10 @@ const UNCASCADED_TABLES: &[(&str, &str)] = &[
     ("platform_record_delete_plan", "scratch plan deleted inline by the delete path"),
     ("platform_identity_email_conflicts", "operator work list with no key by design (M-32)"),
     ("platform_record_search_index", "FTS mapping purged by the record-search triggers"),
+    (
+        "platform_s3_uploads",
+        "cascades through platform_storage_files(object_key); the project deletion also removes its rows by project_id",
+    ),
 ];
 
 /// Foreign keys whose `NO ACTION` default is intentional.
@@ -1091,14 +1095,9 @@ impl Lint {
             return;
         };
         let body = &tokens[open + 1..close];
+        // Judged on the final schema (see the project-scope pass), so a table rebuilt as
+        // STRICT and renamed into place by a later migration is not reported.
         let strict = tokens[close + 1..].iter().any(|token| token.is("STRICT"));
-        if !strict {
-            self.error(
-                line,
-                "strict",
-                format!("table {name} is not STRICT; every application table must end with STRICT"),
-            );
-        }
         let (columns, pk, uniques, fks) = self.columns(body, line, &name);
         if columns.len() > 100 {
             self.error(line, "limits", format!("table {name} has {} columns; D1 limits a table to 100", columns.len()));
@@ -1552,6 +1551,18 @@ impl Lint {
             if table.virtual_table {
                 continue;
             }
+            if !table.strict && !table.virtual_table {
+                findings.push(Finding {
+                    file: table.file.clone(),
+                    line: table.line,
+                    rule: "strict",
+                    severity: Severity::Error,
+                    message: format!(
+                        "table {} is not STRICT; every application table must end with STRICT",
+                        table.name
+                    ),
+                });
+            }
             let scoped = project.contains(table.name.as_str());
             if table.name.starts_with("platform_")
                 && !scoped
@@ -1765,7 +1776,20 @@ impl Lint {
                 candidate.len() == fk.parent_columns.len()
                     && candidate.iter().zip(&fk.parent_columns).all(|(left, right)| left == right)
             };
-            if !matches(&parent.pk) && !parent.uniques.iter().any(|unique| matches(&unique.columns)) {
+            // SQLite also accepts a parent key backed by a separate `CREATE UNIQUE INDEX`
+            // on exactly those plain columns, as long as the index is not partial.
+            let unique_index = self.indexes.values().any(|index| {
+                index.unique
+                    && !index.partial
+                    && index.table == parent.name
+                    && index.columns.len() == fk.parent_columns.len()
+                    && index
+                        .columns
+                        .iter()
+                        .zip(&fk.parent_columns)
+                        .all(|(column, wanted)| column.name.as_ref() == Some(wanted))
+            });
+            if !matches(&parent.pk) && !parent.uniques.iter().any(|unique| matches(&unique.columns)) && !unique_index {
                 findings.push(Finding {
                     file: fk.file.clone(),
                     line: fk.line,
