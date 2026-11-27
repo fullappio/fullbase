@@ -1492,3 +1492,41 @@ The nine remaining failures are the ones listed under "Not changed": SSR seed
 (4), `compute-runtime-api` environment (2), the `deploymentCreatedAt` reference
 bug (2) and decision P-01 (1). This is a candidate-versus-reference result, not
 a parity claim.
+
+## 20. Final candidate — 2026-11-27
+
+Frozen candidate `3dcefc20ea28d5f53ce1a53c8f6fb285063a1717` (bundle `build/index_bg.wasm`
+SHA-256 `60fbacafbee45f78d87c6abcec3e6733fb2ba308110ae375f5cc8c0633bbff75`, 145 artifacts,
+`verify-candidate` and `check-candidate` exit 0; see `candidate-freeze.md`). All owner
+decisions of `product-decisions.md` are implemented.
+
+**Full partitioned run** on `3bcc1007e5` (`/tmp/opencode/ab-final-5`): 3,023 scenarios,
+2,989 passed, 31 failed, 3 blocked. The commits after it change the Okta domain validator, a
+providers model, a host-only test seam and the platform-list schema-miss answer; they were
+re-checked by targeted runs on the final bundles:
+
+| Targeted run | Manifests | Result |
+|---|---|---|
+| `/tmp/opencode/ab-targeted-final` (`e8efed8973`) | project-oauth2, runtime-keys, migrations-jobs, graphql, database-schema-deletes | 106 / 107 (`graphql_batch` only) |
+| `/tmp/opencode/ab-targeted-final2` (`3dcefc20ea`) | project-platforms, project-policies, project-keys | 161 / 161 |
+
+The six failures of the full run in runtime-keys, migrations-jobs and database-schema-deletes
+pass on a fresh rerun: they were reference-side races (runtime key issuance, the migration
+worker picking the retried job, a deferred schema delete).
+
+**Combined result: 2,996 of 3,023 scenarios pass; 106 of 124 manifests are fully green.**
+The 27 remaining differences are all classified; none is an open candidate defect:
+
+| Class | Scenarios |
+|---|---|
+| Reference bugs or unstable reference answers, not copied | `cascade_absent_node_s2`; restricted delete at commit answering 500 (`oneway_restrict_transaction_commit`, `relationship_delete_restrict_transaction_commit`, `relationship_peer_events_restrict_transaction_commit`); `relationship_update_duplicate` (500); `relationship_peer_events_deferred_*` ×3 (reference self-conflict); `oauth2_provider_start_wordpress` (class-name case); `session_refresh_mock_store`, `session_refresh_native_renews_without_exchange` (stale `$updatedAt`); `deployment_mutation_*` ×2 (`deploymentCreatedAt` turned into now); `notifications_missing` (literal `%s`); `org_key_create_member_denied` (empty role label); `graphql_batch` (object or array, unstable) |
+| Owner decisions keeping the candidate behaviour | `storage_upload_policy_svg_*` ×3 (decision 4, LIM-89); `messaging_provider_smtp_private_literal` (decision 5, LIM-90) |
+| Environment limits of the local recipe | SSR site build needs npm network (`worker_ssr_domain`, `project_variables_site_*` ×2, `compute_runtime_metadata_site_uses_its_runtime_and_deployment`; LIM-93); reference runtime cannot reach its own API (`runtime_*_reads_users_and_cannot_create_one` ×2; LIM-92) |
+| Seed | `passkey_consume_imported_ceremony` (the reference also rejects the imported challenge) |
+
+Candidate-only evidence on the frozen bundle family: local proof campaign 96 passed and the 3
+remaining failures were stale proof expectations, fixed and re-run green
+(`database-relation-join-proof`, `fuzz-http`, `http-core-proof`); Worker unit tests 285/285;
+migration unit tests 113/113; Console screenshot lane 33/33 (`/tmp/opencode/console-shots-8`).
+This is the local campaign of RFC §3. It is not a deployment, and it does not prove network-
+only behaviour (TLS edge, Spectrum, global propagation, real third-party delivery).

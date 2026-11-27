@@ -24,6 +24,15 @@ comparison (see below).
 > candidate directory `/tmp/opencode/candidate-final`. The `90911045` freeze below remains
 > the last candidate-only campaign evidence before these fixes.
 
+> **Final freeze 2026-11-27.** Revision `3dcefc20ea28d5f53ce1a53c8f6fb285063a1717`, clean
+> working tree, 145 artifacts, 31,244,248 bytes; bundle `build/index_bg.wasm` 30,655,728 bytes,
+> SHA-256 `60fbacafbee45f78d87c6abcec3e6733fb2ba308110ae375f5cc8c0633bbff75`; 132 migrations.
+> `verify-candidate` and `check-candidate` exit `0` with manifest
+> `/tmp/opencode/manifest-3dcefc20ea.json` and candidate directory
+> `/tmp/opencode/candidate-3dcefc20ea` (Cargo.lock, build/, entry.mjs, wrangler.toml,
+> migrations/, runtime_catalog.jsonl). A/B evidence: `ab-parity.md` §20 (2,996 / 3,023, every
+> remaining difference classified). The entries below are superseded history.
+
 ## 1. What was frozen
 
 `/tmp/opencode/candidate-build68` contains only the release inputs a deployment reads:
