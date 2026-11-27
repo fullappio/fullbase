@@ -108,7 +108,7 @@ impl Target<'_> {
             return http::error(
                 401,
                 "general_unauthorized_scope",
-                "The current user is not authorized to perform the requested action.",
+                "The current user or API key does not have the required scopes to access the requested resource.",
             );
         }
         let Some(schema) = self.schema().await? else {

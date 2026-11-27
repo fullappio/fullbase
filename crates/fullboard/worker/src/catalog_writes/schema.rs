@@ -306,12 +306,9 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
         definition.insert("elements".to_owned(), Value::from(elements.to_vec()));
     }
     if matches!(kind, "string" | "varchar" | "text" | "mediumtext" | "longtext") && format.is_empty() {
-        if encrypt {
-            definition.insert("encrypt".to_owned(), Value::from(true));
-            definition.insert("filters".to_owned(), json!(["encrypt"]));
-        } else {
-            definition.insert("encrypt".to_owned(), Value::from(false));
-        }
+        // The definition doubles as the response, and the reference's attribute model has no
+        // `filters` field: `encrypt` alone marks the attribute, as the importer stores it.
+        definition.insert("encrypt".to_owned(), Value::from(encrypt));
     }
     let mut validation = definition.clone();
     validation.insert("size".to_owned(), Value::from(size));

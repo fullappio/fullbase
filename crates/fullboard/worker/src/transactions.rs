@@ -230,7 +230,7 @@ impl<'a> Route<'a> {
             Some(value) => value.as_i64().and_then(|value| i32::try_from(value).ok()),
         };
         let Some(ttl) = ttl.filter(|ttl| (60..=3600).contains(ttl)) else {
-            return invalid_parameter("ttl", "Value must be a valid range between 60 and 3600");
+            return invalid_parameter("ttl", "Value must be a valid range between 60 and 3,600");
         };
         let id = identifiers::unique()?;
         let allowed = privileged("?2");

@@ -29,7 +29,7 @@ pub(crate) async fn stage_operation(
         return http::error(
             401,
             "general_unauthorized_scope",
-            "The current user is not authorized to perform the requested action.",
+            "The current user or API key does not have the required scopes to access the requested resource.",
         );
     }
     let grant_action = match action {
@@ -99,6 +99,7 @@ pub(crate) async fn stage_operation(
             if !scope.privileged && !target.collection_granted {
                 return Denial::Unauthorized.response();
             }
+            let omitted = permissions.is_none();
             let permissions = permissions.unwrap_or_default();
             super::nested::assign_ids(&schema, &mut data)?;
             let now = String::from(JsDate::from(Date::now()).to_iso_string());
@@ -106,6 +107,11 @@ pub(crate) async fn stage_operation(
             let mut pending = data.clone();
             schema::strip_generated_fields(&mut pending);
             target.stamp_create(&mut pending, id, permissions.clone());
+            if omitted {
+                // The reference stages the operation's data as sent (`Operations/Create.php`), so its
+                // pending view has no `$permissions` until the commit writes the record with none.
+                pending.remove("$permissions");
+            }
             // The plan replaces the nested objects with their ids before the parent is validated.
             let (nested, nested_error) =
                 match super::nested::plan(&target, &schema, &mut data, &now, &permissions).await {

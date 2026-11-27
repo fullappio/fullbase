@@ -282,12 +282,10 @@ impl Target<'_> {
                 }
                 return Ok(rejected);
             }
-            // Appwrite exposes the pending upsert over the document it is replacing.
-            let mut response = match previous.as_ref() {
-                Some(previous) => serde_json::from_str::<Map<String, Value>>(&previous.response)?,
-                None => Map::new(),
-            };
-            response.extend(view);
+            // The reference answers a staged upsert with the submitted data only, never the record
+            // it replaces (`Documents/Upsert.php`: `new Document(['$id', '$collectionId',
+            // '$databaseId', ...$data])`); the Document model fills the stored fields with ''.
+            let mut response = view;
             for key in ["$createdAt", "$updatedAt", "$sequence"] {
                 response.entry(key.to_owned()).or_insert_with(|| Value::from(""));
             }
