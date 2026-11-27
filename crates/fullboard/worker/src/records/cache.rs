@@ -2,20 +2,18 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use worker::{
-    Method, Request, Result,
+    Env, Request, Response, Result,
     d1::{D1Database, D1Type},
 };
 
-use crate::{
-    database_queries::{Catalog, QueryPlan},
-    databases::Family,
-};
+use crate::{databases::Family, http};
 
 const NOW_MS: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
 
 /// Everything the cache key depends on besides the query itself.
 pub(super) struct Context<'a> {
     pub db: &'a D1Database,
+    pub env: &'a Env,
     pub project: &'a str,
     pub database: &'a str,
     pub collection: &'a str,
@@ -25,6 +23,10 @@ pub(super) struct Context<'a> {
     pub revision: &'a str,
     pub permissions: Option<&'a str>,
     pub document_security: Option<u8>,
+    /// The page holds decrypted attributes or related rows (which may be decrypted): the
+    /// row stores it sealed with the instance key, so no plaintext reaches
+    /// `platform_list_cache` although the reference caches these lists like any other.
+    pub seal: bool,
 }
 
 pub(super) struct Keys {
@@ -45,18 +47,14 @@ struct Row {
     total: Option<u32>,
 }
 
-#[derive(Deserialize)]
-struct Total {
-    total: u32,
-}
-
 /// Builds one key for the documents and one for the total of a list response.
 ///
-/// The key covers the caller's roles and privilege, the exact query list, the
-/// collection schema revision, and the collection permissions/documentSecurity,
-/// so callers with different visibility and collections whose shape or grants
-/// changed never share a row.
-pub(super) fn keys(context: &Context<'_>, request: &Request, include_total: bool) -> Result<Keys> {
+/// As the reference's `getListCacheField()` (`Databases/Action.php`), the key covers the
+/// caller's roles (and privilege), the exact query list, the collection schema revision, and
+/// the collection permissions/documentSecurity, so callers with different visibility and
+/// collections whose shape or grants changed never share a row. The documents do not depend
+/// on `total`: a list asked with and without it shares the cached page.
+pub(super) fn keys(context: &Context<'_>, request: &Request) -> Result<Keys> {
     let queries: Vec<(String, String)> = request
         .url()?
         .query_pairs()
@@ -72,7 +70,6 @@ pub(super) fn keys(context: &Context<'_>, request: &Request, include_total: bool
         context.roles,
         context.privileged,
         queries,
-        include_total,
         context.revision,
         context.permissions,
         context.document_security,
@@ -83,6 +80,75 @@ pub(super) fn keys(context: &Context<'_>, request: &Request, include_total: bool
 
 fn digest(material: &str, kind: &str) -> String {
     format!("{:x}", Sha256::digest(format!("{material}\n{kind}").as_bytes()))
+}
+
+/// A hit: the cached page, with the cached total (0 when the caller asked for none).
+pub(super) fn hit(group: &str, total: u32, documents: Vec<Map<String, Value>>) -> Result<Response> {
+    let mut response = http::json_response(&json!({ "total": total, group: documents }))?;
+    response.headers_mut().set("X-Appwrite-Cache", "hit")?;
+    Ok(response)
+}
+
+/// Caches the page a list read answered and marks it `miss`, or answers the cached page
+/// (`hit`) with the total that read counted. The reference saves the documents only when
+/// the page is not empty and the total whenever it was counted (`XList.php`).
+pub(super) async fn finish(
+    context: &Context<'_>,
+    keys: &Keys,
+    cached: Option<Vec<Map<String, Value>>>,
+    mut response: Response,
+    group: &str,
+    ttl: u32,
+    include_total: bool,
+) -> Result<Response> {
+    if response.status_code() != 200 {
+        return Ok(response);
+    }
+    let headers = response.headers().clone();
+    let bytes = response.bytes().await?;
+    let Ok(Value::Object(mut body)) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(Response::from_bytes(bytes)?.with_status(200).with_headers(headers));
+    };
+    let total = body.get("total").and_then(Value::as_u64).map_or(0, |total| total as u32);
+    let hit = cached.is_some();
+    match cached {
+        Some(documents) => {
+            body.insert(group.to_owned(), Value::from(documents.into_iter().map(Value::Object).collect::<Vec<_>>()));
+        }
+        None => {
+            let page = body
+                .get(group)
+                .and_then(Value::as_array)
+                .and_then(|items| items.iter().map(|item| item.as_object().cloned()).collect::<Option<Vec<_>>>());
+            if let Some(page) = page.filter(|page| !page.is_empty()) {
+                store_documents(context, &keys.documents, &page, ttl).await;
+            }
+        }
+    }
+    if include_total {
+        store_total(context, &keys.total, total, ttl).await;
+    }
+    let mut response = http::json_response(&Value::Object(body))?;
+    response.headers_mut().set("X-Appwrite-Cache", if hit { "hit" } else { "miss" })?;
+    Ok(response)
+}
+
+/// Drops every cached list of a collection with document security, as the reference's
+/// `withPermissionPurge()` does around a write that sets document permissions: only such a
+/// collection reads through document permissions, so only its cached pages can keep serving
+/// a row whose read was revoked.
+pub(super) async fn purge(db: &D1Database, project: &str, database: &str, collection: &str) -> Result<()> {
+    db.prepare(
+        "DELETE FROM platform_list_cache
+         WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3
+           AND EXISTS (SELECT 1 FROM platform_collection_catalog c
+                       WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3
+                         AND json_extract(c.response, '$.documentSecurity'))",
+    )
+    .bind_refs([project, database, collection].map(D1Type::Text).iter())?
+    .run()
+    .await
+    .map(|_| ())
 }
 
 /// A read failure is a miss: the request still gets a response from the database.
@@ -111,7 +177,7 @@ async fn read(context: &Context<'_>, keys: &Keys) -> Result<Cached> {
     let mut cached = Cached::default();
     for row in rows {
         match row.kind.as_str() {
-            "documents" => cached.documents = row.documents.and_then(|documents| serde_json::from_str(&documents).ok()),
+            "documents" => cached.documents = row.documents.and_then(|documents| open(context, &documents)),
             "total" => cached.total = row.total,
             _ => {}
         }
@@ -119,16 +185,46 @@ async fn read(context: &Context<'_>, keys: &Keys) -> Result<Cached> {
     Ok(cached)
 }
 
+/// A sealed page is stored as a one-element array holding the envelope, so the column keeps
+/// its JSON-array CHECK; a plain page is an array of documents. An envelope that no longer
+/// opens (rotated key) is a miss.
+fn open(context: &Context<'_>, documents: &str) -> Option<Vec<Map<String, Value>>> {
+    let mut items: Vec<Value> = serde_json::from_str(documents).ok()?;
+    if let [Value::String(_)] = items.as_slice() {
+        let envelope = items.pop()?;
+        let Value::String(plain) = super::decrypt_value(context.env, &envelope).ok()? else { return None };
+        return serde_json::from_str(&plain).ok();
+    }
+    items
+        .into_iter()
+        .map(|item| match item {
+            Value::Object(document) => Some(document),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A write failure (including a row over the D1 size limit) leaves the response
 /// untouched; the next list request recomputes and tries again.
-pub(super) async fn store_documents(context: &Context<'_>, key: &str, documents: &[Map<String, Value>], ttl: u32) {
-    let Ok(documents) = serde_json::to_string(documents) else { return };
+async fn store_documents(context: &Context<'_>, key: &str, documents: &[Map<String, Value>], ttl: u32) {
+    let Ok(mut documents) = serde_json::to_string(documents) else { return };
+    if context.seal {
+        let sealed = match super::encrypt_value(context.env, &Value::String(documents)) {
+            Ok(sealed) => sealed,
+            Err(error) => {
+                worker::console_error!("Failed to seal a cached list response: {error}");
+                return;
+            }
+        };
+        let Ok(wrapped) = serde_json::to_string(&[sealed]) else { return };
+        documents = wrapped;
+    }
     if let Err(error) = store(context, key, "documents", Some(&documents), None, ttl).await {
         worker::console_error!("Failed to cache a list response: {error}");
     }
 }
 
-pub(super) async fn store_total(context: &Context<'_>, key: &str, total: u32, ttl: u32) {
+async fn store_total(context: &Context<'_>, key: &str, total: u32, ttl: u32) {
     if let Err(error) = store(context, key, "total", None, Some(total), ttl).await {
         worker::console_error!("Failed to cache a list total: {error}");
     }
@@ -175,50 +271,6 @@ async fn store(
         .run()
         .await
         .map(|_| ())
-}
-
-/// The documents half of a list without the matching total count.
-pub(super) fn documents_only(request: &Request) -> Result<Request> {
-    let mut url = request.url()?;
-    let pairs: Vec<(String, String)> =
-        url.query_pairs().map(|(name, value)| (name.into_owned(), value.into_owned())).collect();
-    url.set_query(None);
-    {
-        let mut params = url.query_pairs_mut();
-        for (name, value) in pairs {
-            if name != "total" {
-                params.append_pair(&name, &value);
-            }
-        }
-        params.append_pair("total", "false");
-    }
-    Request::new(url.as_str(), Method::Get)
-}
-
-/// Counts a list without fetching its page. `None` means the query cannot be
-/// parsed, in which case the regular read reports the error to the caller.
-pub(super) async fn count(
-    request: &Request,
-    db: &D1Database,
-    catalog: Catalog<'_>,
-    source: &str,
-    fixed: &[&str],
-) -> Result<Option<u32>> {
-    let Ok(plan) = QueryPlan::parse(request, catalog, fixed.len()) else { return Ok(None) };
-    let where_clause =
-        std::iter::once("eligible").chain(plan.predicates.iter().map(String::as_str)).collect::<Vec<_>>().join(" AND ");
-    let args: Vec<D1Type> =
-        fixed.iter().copied().chain(plan.values.iter().map(String::as_str)).map(D1Type::Text).collect();
-    let total = db
-        .prepare(format!(
-            "SELECT count(*) AS total FROM (
-               SELECT 1 FROM ({source}) WHERE {where_clause} LIMIT 5000
-             )"
-        ))
-        .bind_refs(args.iter())?
-        .first::<Total>(None)
-        .await?;
-    Ok(Some(total.map_or(0, |total| total.total)))
 }
 
 pub(super) async fn prune(db: &D1Database) -> Result<()> {

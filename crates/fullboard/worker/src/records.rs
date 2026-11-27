@@ -163,7 +163,61 @@ impl<'a> Route<'a> {
         }
     }
 
+    /// Serves a record route. A write that sets document permissions in a collection with
+    /// document security purges the collection's cached lists before and after it, as the
+    /// reference's `withPermissionPurge()` does for an update, an upsert and their bulk forms
+    /// (`Databases/Action.php`); a purge that fails before the write refuses it.
     pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
+        let purge = self.permission_purge(request).await?;
+        let db = env.d1("PLATFORM")?;
+        if let Some([project, database, collection]) = &purge {
+            cache::purge(&db, project, database, collection).await?;
+        }
+        let response = self.serve(request, env).await?;
+        if let Some([project, database, collection]) = &purge
+            && let Err(error) = cache::purge(&db, project, database, collection).await
+        {
+            worker::console_error!("Failed to purge cached lists after a permission change: {error}");
+        }
+        Ok(response)
+    }
+
+    /// The `[project, database, collection]` whose cached lists a write must purge: a PATCH or
+    /// PUT outside a transaction whose body sets permissions (`permissions` on one record,
+    /// `data.$permissions` on a bulk update, a `$permissions` member of a bulk upsert item).
+    /// The purge itself only touches a collection with document security.
+    async fn permission_purge(&self, request: &Request) -> Result<Option<[String; 3]>> {
+        if self.number.is_some() || !matches!(request.method(), Method::Patch | Method::Put) {
+            return Ok(None);
+        }
+        let (Some(database), Some(collection)) = (decode_id(self.database), decode_id(self.collection)) else {
+            return Ok(None);
+        };
+        let (database, collection) = (database.into_owned(), collection.into_owned());
+        let Ok(body) = request.clone()?.json::<Map<String, Value>>().await else { return Ok(None) };
+        if body.get("transactionId").is_some_and(|value| !value.is_null()) {
+            return Ok(None);
+        }
+        let group = if self.tables() { "rows" } else { "documents" };
+        let sets = match (self.record.is_some(), request.method()) {
+            (true, _) => body.get("permissions").is_some_and(|value| !value.is_null()),
+            (false, Method::Patch) => body
+                .get("data")
+                .and_then(Value::as_object)
+                .is_some_and(|data| data.get("$permissions").is_some_and(|value| !value.is_null())),
+            (false, _) => body
+                .get(group)
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.iter().any(|item| item.get("$permissions").is_some())),
+        };
+        if !sets {
+            return Ok(None);
+        }
+        let project = access::request_project(request)?;
+        Ok(Some([project, database, collection]))
+    }
+
+    async fn serve(self, request: &mut Request, env: &Env) -> Result<Response> {
         let query_post = request.method() == Method::Post && self.record == Some("query");
         let action = match request.method() {
             Method::Delete => "delete",
@@ -419,18 +473,37 @@ impl<'a> Route<'a> {
         } else {
             inbound_one_way(&db, &project, &database, &collection).await?
         };
-        // An expanded page depends on rows outside the cached collection, so it is
-        // never served from the list cache in this slice. A collection with an
-        // encrypted attribute is never cached, so neither plaintext nor envelopes
-        // reach `platform_list_cache`.
-        let cacheable = id.is_none()
-            && ttl > 0
-            && total_valid
-            && transaction.is_none()
-            && relations.is_empty()
-            && encrypted.is_empty()
-            && !plan.post_filtered()
-            && !plan.random;
+        // The reference caches every list read with `ttl > 0` outside a transaction except one
+        // with join queries (`XList.php`): relationship selects, encrypted attributes, random
+        // orders and aggregates included. A page holding decrypted or related values is sealed
+        // before it is stored (`cache::Context::seal`).
+        let cacheable = id.is_none() && ttl > 0 && total_valid && transaction.is_none() && plan.joins.is_empty();
+        let cache_context = cache::Context {
+            db: &db,
+            env,
+            project: &project,
+            database: &database,
+            collection: &collection,
+            family: self.family,
+            roles: &roles,
+            privileged,
+            revision: parent.revision.as_deref().unwrap_or_default(),
+            permissions: parent.collection_permissions.as_deref(),
+            document_security: parent.record_security,
+            seal: !encrypted.is_empty() || !relations.is_empty(),
+        };
+        let cache_keys = if cacheable { Some(cache::keys(&cache_context, request)?) } else { None };
+        let mut cached_page = None;
+        if let Some(keys) = &cache_keys {
+            let cached = cache::load(&cache_context, keys).await;
+            if let Some(documents) = cached.documents {
+                match cached.total {
+                    _ if !include_total => return cache::hit(group, 0, documents),
+                    Some(total) => return cache::hit(group, total, documents),
+                    None => cached_page = Some(documents),
+                }
+            }
+        }
         let expansion = RelationExpansion {
             db: &db,
             env,
@@ -485,7 +558,7 @@ impl<'a> Route<'a> {
                     "Aggregate and distinct reads over an encrypted attribute have not been ported to D1.",
                 );
             }
-            return shaped_read(
+            let response = shaped_read(
                 &db,
                 &mut plan,
                 &source,
@@ -501,7 +574,13 @@ impl<'a> Route<'a> {
                 staged,
                 env,
             )
-            .await;
+            .await?;
+            return match &cache_keys {
+                Some(keys) => {
+                    cache::finish(&cache_context, keys, cached_page, response, group, ttl, include_total).await
+                }
+                None => Ok(response),
+            };
         }
         if let Some(id) = id {
             return match catalog_page::first(request, &db, catalog, &source, &bindings, &id).await? {
@@ -528,64 +607,6 @@ impl<'a> Route<'a> {
             };
         }
 
-        if cacheable {
-            let context = cache::Context {
-                db: &db,
-                project: &project,
-                database: &database,
-                collection: &collection,
-                family: self.family,
-                roles: &roles,
-                privileged,
-                revision: parent.revision.as_deref().unwrap_or_default(),
-                permissions: parent.collection_permissions.as_deref(),
-                document_security: parent.record_security,
-            };
-            let keys = cache::keys(&context, request, include_total)?;
-            let cached = cache::load(&context, &keys).await;
-            let (documents, hit) = match cached.documents {
-                Some(documents) => (documents, true),
-                None => {
-                    let documents_request = cache::documents_only(request)?;
-                    match catalog_page::read(&documents_request, &db, catalog, &source, &bindings, entity).await? {
-                        Page::Rejected(response) => return Ok(response),
-                        Page::Rows { mut documents, .. } => {
-                            for record in &mut documents {
-                                record_model(record, &columns, self.tables(), staged);
-                                populate_relations(&db, &project, &database, &collection, &columns, record, staged)
-                                    .await?;
-                                unpopulated_relations(record, &columns, staged, projected, &inbound);
-                                default_relations(record, &columns, staged);
-                            }
-                            if !documents.is_empty() {
-                                cache::store_documents(&context, &keys.documents, &documents, ttl).await;
-                            }
-                            (documents, false)
-                        }
-                    }
-                }
-            };
-            let total = if !include_total {
-                Some(0)
-            } else {
-                match cached.total {
-                    Some(total) => Some(total),
-                    None => match cache::count(request, &db, catalog, &source, &bindings).await? {
-                        Some(total) => {
-                            cache::store_total(&context, &keys.total, total, ttl).await;
-                            Some(total)
-                        }
-                        None => None,
-                    },
-                }
-            };
-            if let Some(total) = total {
-                let mut response = http::json_response(&json!({ "total": total, group: documents }))?;
-                response.headers_mut().set("X-Appwrite-Cache", if hit { "hit" } else { "miss" })?;
-                return Ok(response);
-            }
-        }
-
         match catalog_page::read(request, &db, catalog, &source, &bindings, entity).await? {
             Page::Rejected(response) => Ok(response),
             Page::Rows { total, mut documents } => {
@@ -599,7 +620,13 @@ impl<'a> Route<'a> {
                     default_relations(record, &columns, staged);
                     decrypt_record(env, record, &encrypted)?;
                 }
-                http::json_response(&json!({ "total": total, group: documents }))
+                let response = http::json_response(&json!({ "total": total, group: documents }))?;
+                match &cache_keys {
+                    Some(keys) => {
+                        cache::finish(&cache_context, keys, cached_page, response, group, ttl, include_total).await
+                    }
+                    None => Ok(response),
+                }
             }
         }
     }
