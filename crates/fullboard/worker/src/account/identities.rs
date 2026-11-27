@@ -109,14 +109,22 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant) -> R
     if impersonated {
         bindings.truncate(2);
     }
-    let filter = match grant {
-        Grant::Owner(_) if impersonated => "i.user_id=?2 AND EXISTS (SELECT 1 FROM platform_users t
+    // The reference gives every identity `read(any)` (Account/Base.php), so
+    // `XList.php` resolves a cursor among all of the project's identities and
+    // only the listed page is the owner's: the owner restriction is the
+    // `eligible` column, which the page and the total apply and the cursor
+    // lookup does not.
+    let (filter, eligible) = match grant {
+        Grant::Owner(_) if impersonated => (
+            "EXISTS (SELECT 1 FROM platform_users t
                  JOIN platform_projects p ON p.id=t.project_id
                  WHERE t.project_id=?1 AND t.id=?2 AND t.enabled=1 AND t.password_reset_required=0
                    AND p.rest_enabled=1 AND p.account_enabled=1)"
-            .to_owned(),
-        Grant::Owner(_) => format!("i.user_id=?2 AND EXISTS ({ACTIVE_ACCOUNT})"),
-        Grant::Key { .. } => format!("EXISTS ({KEY_ACTIVE})"),
+                .to_owned(),
+            "i.user_id=?2",
+        ),
+        Grant::Owner(_) => (format!("EXISTS ({ACTIVE_ACCOUNT})"), "i.user_id=?2"),
+        Grant::Key { .. } => (format!("EXISTS ({KEY_ACTIVE})"), "1"),
     };
     // Privacy finding P-02: provider credentials are sealed per identity record.
     // Only the owning account session may decrypt them. An admin key gets the
@@ -138,7 +146,7 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant) -> R
     let source = format!(
         "SELECT i.id AS cursor_key,coalesce(i.source_sequence,i.rowid) AS sequence,
                 i.user_id AS identity_owner,i.provider AS identity_provider,i.provider_uid AS identity_uid,
-                i.provider_email AS identity_email,{response} AS response,1 AS eligible
+                i.provider_email AS identity_email,{response} AS response,({eligible}) AS eligible
          FROM platform_identities i WHERE i.project_id=?1 AND {filter}",
     );
     let entity = if matches!(grant, Grant::Owner(_)) { "Identity" } else { "User" };
@@ -186,6 +194,23 @@ async fn delete(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
         return Err(worker::Error::RustError("missing identity deletion result".into()));
     };
     if result.results::<Value>()?.is_empty() {
+        // Another user's identity is readable (`read(any)`) but not deletable:
+        // `Delete.php` finds it and `deleteDocument` fails its authorization,
+        // which the reference reports as `user_unauthorized`.
+        if let Grant::Owner(user) = grant {
+            let foreign = db
+                .prepare("SELECT 1 AS found FROM platform_identities WHERE project_id=?1 AND id=?2 AND user_id<>?3")
+                .bind_refs([&D1Type::Text(&user.project_id), &D1Type::Text(id), &D1Type::Text(&user.user_id)])?
+                .first::<u8>(Some("found"))
+                .await?;
+            if foreign.is_some() {
+                return http::error(
+                    401,
+                    "user_unauthorized",
+                    "The current user is not authorized to perform the requested action.",
+                );
+            }
+        }
         return http::error(
             404,
             "user_identity_not_found",

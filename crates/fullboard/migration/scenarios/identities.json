@@ -85,9 +85,9 @@
         "x-appwrite-project": "parity-identities-a",
         "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
       },
-      "expected_status": 404,
+      "expected_status": 200,
       "expect_json": {
-        "/type": "general_cursor_not_found"
+        "/identities": []
       }
     },
     {
@@ -256,9 +256,9 @@
         "x-appwrite-project": "parity-identities-a",
         "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
       },
-      "expected_status": 404,
+      "expected_status": 401,
       "expect_json": {
-        "/type": "user_identity_not_found"
+        "/type": "user_unauthorized"
       }
     },
     {
