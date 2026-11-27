@@ -505,7 +505,7 @@ impl<'a> Route<'a> {
         let Some(event) = event else {
             return parent.concurrent_change().await;
         };
-        Ok(http::json_response(&parent.relationship_payload(serde_json::from_str::<Value>(&event.payload)?))?
+        Ok(http::json_response(&parent.accepted_relationship(serde_json::from_str::<Value>(&event.payload)?))?
             .with_status(202))
     }
 
@@ -656,8 +656,19 @@ impl Mutation<'_> {
         let Some(event) = event else {
             return self.concurrent_change().await;
         };
-        Ok(http::json_response(&self.relationship_payload(serde_json::from_str::<Value>(&event.payload)?))?
+        Ok(http::json_response(&self.accepted_relationship(serde_json::from_str::<Value>(&event.payload)?))?
             .with_status(202))
+    }
+
+    /// The reference creates a relationship in its database worker and answers the request
+    /// with the attribute it queued, still `processing`. The relationship is complete here
+    /// already, so only the answer carries that status; a read returns `available`.
+    fn accepted_relationship(&self, payload: Value) -> Value {
+        let mut payload = self.relationship_payload(payload);
+        if let Value::Object(fields) = &mut payload {
+            fields.insert("status".to_owned(), Value::from("processing"));
+        }
+        payload
     }
 
     fn relationship_payload(&self, payload: Value) -> Value {
