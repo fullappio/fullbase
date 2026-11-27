@@ -357,6 +357,11 @@ impl RecordColumn {
         self.status.as_deref().is_none_or(|status| status == "available")
     }
 
+    /// An attribute still being added: the reference's collection already lists it.
+    pub fn provisioning(&self) -> bool {
+        self.status.as_deref() == Some("processing")
+    }
+
     /// Whether the relationship is readable from both collections.
     pub fn two_way(&self) -> bool {
         self.two_way
@@ -934,7 +939,23 @@ impl<'a> QueryPlan<'a> {
                                             }
                                             continue;
                                         }
+                                        if family != Family::Documents
+                                            && !columns.iter().any(|column| column.key == root)
+                                        {
+                                            return Err(QueryError::Reason(format!(
+                                                "Attribute not found in schema: {root}"
+                                            )));
+                                        }
                                         return Err(QueryError::Invalid);
+                                    }
+                                    if name != "*"
+                                        && family != Family::Documents
+                                        && !STORED_FIELDS.contains(&name)
+                                        && !columns.iter().any(|column| column.key == name)
+                                    {
+                                        return Err(QueryError::Reason(format!(
+                                            "Attribute not found in schema: {name}"
+                                        )));
                                     }
                                     if name != "*"
                                         && !STORED_FIELDS.contains(&name)

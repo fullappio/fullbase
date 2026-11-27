@@ -1485,6 +1485,19 @@ impl RelationExpansion<'_> {
             }
         }
         self.populate(std::slice::from_mut(&mut document), self.collection, self.columns, 0, None).await?;
+        if creating {
+            // A created row answers without the virtual key of a relationship to its own
+            // collection that it did not name (`children` of `cascade_setup_s1`); the virtual
+            // keys of relationships to other collections are populated as `[]`.
+            for column in self.columns.iter().filter(|column| column.kind == "relationship" && column.available()) {
+                if !column.stores_relation_key()
+                    && column.related_collection.as_deref() == Some(self.collection)
+                    && !supplied.contains(&column.key)
+                {
+                    document.remove(&column.key);
+                }
+            }
+        }
         let body = serde_json::to_vec(&document)?;
         Ok(Response::from_bytes(body)?.with_status(status).with_headers(headers))
     }
@@ -1552,7 +1565,8 @@ fn unpopulated_relations(
     if !projected {
         // `Database::decode()` sets every attribute of the schema, so a row stored
         // before an attribute existed reads it as `null` (`[]` for an array).
-        for column in columns.iter().filter(|column| column.kind != "relationship" && column.available()) {
+        let listed = |column: &&RecordColumn| column.available() || column.provisioning();
+        for column in columns.iter().filter(|column| column.kind != "relationship").filter(listed) {
             record
                 .entry(column.key.clone())
                 .or_insert_with(|| if column.array { Value::Array(Vec::new()) } else { Value::Null });
