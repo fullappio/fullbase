@@ -117,7 +117,7 @@
       "json_body": {
         "platformId": "platform-web-a",
         "name": "Primary Web",
-        "hostname": "\u200b"
+        "hostname": "​"
       }
     },
     {
@@ -592,8 +592,8 @@
       },
       "expected_status": 400,
       "expect_json": {
-        "/type": "general_query_invalid",
-        "/message": "Invalid query: Attribute not found in schema: bundleIdentifier"
+        "/type": "general_argument_invalid",
+        "/message": "Invalid `queries` param: Invalid query: Attribute not found in schema: bundleIdentifier"
       }
     },
     {

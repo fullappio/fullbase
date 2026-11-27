@@ -345,6 +345,12 @@ fn rejected(error: QueryError, request: &Request, catalog: Catalog<'_>) -> Resul
         QueryError::Invalid => {
             http::error(400, "general_query_invalid", &database_queries::invalid_message(request, catalog))
         }
+        // `Queries\Platforms` validates the `queries` param before the action runs, so
+        // the reference answers a schema miss as a param error
+        // ("Invalid `queries` param: Invalid query: ...", general_argument_invalid).
+        QueryError::Reason(reason) if matches!(catalog, Catalog::ProjectPlatforms) => {
+            http::error(400, "general_argument_invalid", &format!("Invalid `queries` param: Invalid query: {reason}"))
+        }
         QueryError::Reason(reason) => http::error(400, "general_query_invalid", &format!("Invalid query: {reason}")),
         QueryError::Unsupported => {
             http::error(501, "general_query_unsupported", "This catalog query method has not been ported to D1.")
