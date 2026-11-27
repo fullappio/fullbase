@@ -1,4 +1,5 @@
 mod delivery;
+pub(crate) mod error_view;
 mod preview;
 mod screenshots;
 
@@ -22,7 +23,6 @@ use crate::{
     site_paths,
 };
 
-const NOT_FOUND: &str = include_str!("../../../../app/views/general/404.phtml");
 const ALLOW: &str = "GET, HEAD, OPTIONS";
 
 #[derive(Clone, Deserialize)]
@@ -43,6 +43,8 @@ struct Served {
     asset: Asset,
     br: Option<Asset>,
     gzip: Option<Asset>,
+    /// The configured fallback document answering a path without a file.
+    fallback: bool,
 }
 
 impl Served {
@@ -61,22 +63,14 @@ impl Served {
 
 #[derive(Deserialize)]
 struct SiteConfig {
-    id: String,
-    name: String,
     source_sequence: String,
     blocks: String,
     platform_hosts: String,
 }
 
 impl SiteConfig {
-    fn empty(project: &str) -> Self {
-        Self {
-            id: project.to_owned(),
-            name: project.to_owned(),
-            source_sequence: String::new(),
-            blocks: "[]".to_owned(),
-            platform_hosts: "[]".to_owned(),
-        }
+    fn empty() -> Self {
+        Self { source_sequence: String::new(), blocks: "[]".to_owned(), platform_hosts: "[]".to_owned() }
     }
 }
 
@@ -84,6 +78,7 @@ impl SiteConfig {
 struct RuleOwner {
     project_id: String,
     resource_id: Option<String>,
+    resource_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -135,19 +130,9 @@ pub(crate) async fn respond(request: &Request, env: &Env, db: &D1Database, url: 
         let owner = rule_owner(db, host).await?;
         let config = match owner.as_ref() {
             Some(owner) => site_config(db, &owner.project_id).await?,
-            None => SiteConfig::empty(host),
+            None => SiteConfig::empty(),
         };
-        let resource = owner.as_ref().and_then(|owner| owner.resource_id.as_deref());
-        let mut response = error_page(
-            request,
-            env,
-            &config,
-            404,
-            "deployment_not_found",
-            "Deployment with the requested ID could not be found.",
-            resource,
-            None,
-        )?;
+        let mut response = missing_deployment_page(request, env, owner.as_ref()).await?;
         site_headers(request, env, host, &config, &mut response)?;
         return Ok(response);
     };
@@ -157,7 +142,7 @@ pub(crate) async fn respond(request: &Request, env: &Env, db: &D1Database, url: 
     let private = site.trigger != "manual";
     let authorize = private && request.method() == Method::Get && url.path() == "/_appwrite/authorize";
     let mut response = if authorize {
-        preview::exchange(env, db, url, &site.project_id).await?
+        preview::exchange(request, env, db, url, &site.project_id).await?
     } else if private && !key.as_ref().is_some_and(|key| key.preview_auth_disabled) {
         if preview::authorized(request, env, db, &site.project_id).await? {
             let branded = !key.as_ref().is_some_and(|key| key.banner_disabled);
@@ -190,40 +175,16 @@ async fn serve(
     ignore_status: bool,
 ) -> Result<Response> {
     if site.enabled == 0 {
-        return error_page(
-            request,
-            env,
-            config,
-            404,
-            "site_not_found",
-            "Site with the requested ID could not be found.",
-            Some(&site.resource_id),
-            Some(&site.deployment_id),
-        );
+        return error_page(request, env, 404, "site_not_found", "Site with the requested ID could not be found.", &[])
+            .await;
     }
     if resource_blocked(config, &site.resource_id) {
-        return error_page(
-            request,
-            env,
-            config,
-            403,
-            "general_resource_blocked",
-            "Access to this resource is blocked.",
-            Some(&site.resource_id),
-            Some(&site.deployment_id),
-        );
+        return error_page(request, env, 403, "general_resource_blocked", "Access to this resource is blocked.", &[])
+            .await;
     }
     if !ignore_status && let Some((kind, message)) = deployment_error(&site.status) {
-        return error_page(
-            request,
-            env,
-            config,
-            400,
-            kind,
-            message,
-            Some(&site.resource_id),
-            Some(&site.deployment_id),
-        );
+        let ctas = build_ctas(env, kind, &site.project_id, "sites", &site.resource_id, &site.deployment_id);
+        return error_page(request, env, 400, kind, message, &ctas).await;
     }
     let began_at = Date::now().as_millis();
     let mut response = if screenshots::matches(url.path()) {
@@ -233,13 +194,12 @@ async fn serve(
             return error_page(
                 request,
                 env,
-                config,
                 503,
                 "general_service_unavailable",
                 "The static deployment is awaiting its assets.",
-                Some(&site.resource_id),
-                Some(&site.deployment_id),
-            );
+                &[],
+            )
+            .await;
         };
         read_asset(request, env, db, url, site, asset_set, branded).await?
     } else {
@@ -298,6 +258,9 @@ async fn read_asset(
                     served.asset.path,
                     served.asset.content_type
                 );
+            }
+            if served.fallback {
+                return delivery::send_fallback(request, env, &served, site, namespace, branded).await;
             }
             // The preview banner is appended as plain bytes, so a branded HTML
             // response always uses the identity representation.
@@ -362,6 +325,7 @@ impl Mount<'_> {
         } else {
             file(path).or_else(|| file(&clean))
         };
+        let fallback_used = chosen.is_none();
         let chosen = chosen.or_else(|| fallback.and_then(file));
         let Some(asset) = chosen
             .and_then(|index| candidates.get(index))
@@ -381,7 +345,12 @@ impl Mount<'_> {
                 })
                 .cloned()
         };
-        Ok(Lookup::File(Some(Served { asset: asset.clone(), br: variant("br"), gzip: variant("gz") })))
+        Ok(Lookup::File(Some(Served {
+            asset: asset.clone(),
+            br: variant("br"),
+            gzip: variant("gz"),
+            fallback: fallback_used,
+        })))
     }
 }
 
@@ -442,10 +411,7 @@ fn accepts_encoding(header: &str, coding: &str) -> bool {
 /// request's `cf` object after replacing the header with `br, gzip`.
 fn client_accept_encoding(request: &Request) -> Option<String> {
     let cf = Reflect::get(request.inner().as_ref(), &JsValue::from_str("cf")).ok()?;
-    Reflect::get(&cf, &JsValue::from_str("clientAcceptEncoding"))
-        .ok()?
-        .as_string()
-        .filter(|value| !value.is_empty())
+    Reflect::get(&cf, &JsValue::from_str("clientAcceptEncoding")).ok()?.as_string().filter(|value| !value.is_empty())
 }
 
 /// Resolve a user-configured fallback file the way the reference joins it below
@@ -467,8 +433,7 @@ fn fallback_path(value: &str) -> Option<String> {
 async fn site_config(db: &D1Database, project: &str) -> Result<SiteConfig> {
     let config = db
         .prepare(
-            "SELECT id,coalesce(nullif(display_name,''),id) AS name,
-                    CAST(coalesce(json_extract(project_metadata,'$.sourceSequence'),'') AS TEXT) AS source_sequence,
+            "SELECT CAST(coalesce(json_extract(project_metadata,'$.sourceSequence'),'') AS TEXT) AS source_sequence,
                     CAST(coalesce(json_extract(project_metadata,'$.blocks'),'[]') AS TEXT) AS blocks,
                     platform_hosts
              FROM platform_projects WHERE id=?1",
@@ -476,12 +441,13 @@ async fn site_config(db: &D1Database, project: &str) -> Result<SiteConfig> {
         .bind_refs([&D1Type::Text(project)])?
         .first::<SiteConfig>(None)
         .await?;
-    Ok(config.unwrap_or_else(|| SiteConfig::empty(project)))
+    Ok(config.unwrap_or_else(SiteConfig::empty))
 }
 
 async fn rule_owner(db: &D1Database, host: &str) -> Result<Option<RuleOwner>> {
     db.prepare(
-        "SELECT project_id,json_extract(document,'$.deploymentResourceId') AS resource_id
+        "SELECT project_id,json_extract(document,'$.deploymentResourceId') AS resource_id,
+                json_extract(document,'$.deploymentResourceType') AS resource_type
          FROM platform_proxy_rules WHERE domain=?1 LIMIT 1",
     )
     .bind_refs([&D1Type::Text(host)])?
@@ -646,151 +612,86 @@ fn site_headers(request: &Request, env: &Env, host: &str, config: &SiteConfig, r
     Cors::site(reflect).apply(response, request, false)
 }
 
-fn error_page(
+/// The router's answer for a rule whose deployment does not exist; the rule's
+/// resource page is the call to action (general.php:222-229).
+pub(crate) async fn missing_deployment(request: &Request, env: &Env, db: &D1Database, host: &str) -> Result<Response> {
+    let owner = rule_owner(db, host).await?;
+    missing_deployment_page(request, env, owner.as_ref()).await
+}
+
+async fn missing_deployment_page(request: &Request, env: &Env, owner: Option<&RuleOwner>) -> Result<Response> {
+    let ctas = owner
+        .and_then(|owner| owner.resource_id.as_deref().map(|resource| (owner, resource)))
+        .map(|(owner, resource)| {
+            let kind = if owner.resource_type.as_deref() == Some("site") { "sites" } else { "functions" };
+            vec![error_view::Cta {
+                label: "View deployments".to_owned(),
+                url: format!("{}/projects/{}/{kind}/{resource}", console_url(env), owner.project_id),
+            }]
+        })
+        .unwrap_or_default();
+    error_page(request, env, 404, "deployment_not_found", "Deployment with the requested ID could not be found.", &ctas)
+        .await
+}
+
+/// A router error of a site domain (general.php `router()` exceptions carry
+/// `error.phtml` as their view): the HTML page, or the JSON model when the
+/// request path is an API route.
+async fn error_page(
     request: &Request,
     env: &Env,
-    config: &SiteConfig,
     status: u16,
     kind: &str,
     message: &str,
-    resource: Option<&str>,
-    deployment: Option<&str>,
+    ctas: &[error_view::Cta],
 ) -> Result<Response> {
-    let (label, message, label_class, simple) = error_copy(kind, status, message);
-    let mut buttons = Vec::new();
-    if let Some(resource) = resource.filter(|resource| !resource.is_empty()) {
-        let console = origin::variable(env, "_APP_CONSOLE_URL").unwrap_or_else(|| origin::default_console_url(env));
-        let base = console.trim_end_matches('/');
-        let site = format!("{base}/projects/{}/sites/{resource}", config.id);
-        let deployments = format!("{site}/deployments");
-        let logs = deployment
-            .filter(|deployment| !deployment.is_empty())
-            .map(|deployment| format!("{deployments}/{deployment}"));
-        match kind {
-            "deployment_not_found" => buttons.push(("View deployments".to_owned(), deployments, "bordered-button")),
-            "build_failed" => {
-                if let Some(logs) = logs {
-                    buttons.push(("View logs".to_owned(), logs, "bordered-button"));
-                }
-            }
-            "build_not_ready" => {
-                buttons.push(("Reload".to_owned(), "/".to_owned(), "bordered-button"));
-                if let Some(logs) = logs {
-                    buttons.push(("View logs".to_owned(), logs, "button"));
-                }
-            }
-            "build_canceled" => buttons.push(("View deployments".to_owned(), deployments, "bordered-button")),
-            _ => (),
-        }
-    }
-    let title = format!("{} - Error", config.name);
-    let class = if simple { "large-error" } else { "small-error" };
-    let mut body = String::with_capacity(4096);
-    body.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n");
-    body.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<title>");
-    body.push_str(&escape(&title));
-    body.push_str(
-        "</title>\n<style>\n\
-:root{--font-family-sansSerif:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;--font-family-monospace:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,\"Liberation Mono\",monospace}\n\
-*{margin:0;padding:0;box-sizing:border-box}body{background:#FFFFFF;color:#2D2D31;font-family:var(--font-family-sansSerif)}\n\
-.main{display:flex;min-height:100vh;width:100vw;align-items:center;justify-content:center}\n\
-.content{margin-left:auto;margin-right:auto;max-width:400px;padding:24px}\n\
-span{padding:2px 6px;border-radius:6px;background:rgba(0,0,0,.06);color:#56565C;text-align:center;font-size:14px;line-height:140%}\n\
-h1{color:#2D2D31;text-align:center;font-size:20px;font-weight:400;line-height:140%;margin:8px 0 20px}\n\
-.content.large-error h1{font-size:32px}.center{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}\n\
-button{border-radius:8px;font-family:inherit;font-size:14px;font-weight:500;line-height:140%;padding:6px 10px;cursor:pointer;border:1px solid #D8D8DB;background:#FFFFFF;color:#56565C}\n\
-.warning{background:rgba(254,124,67,.16);color:#61250A}.error{background:rgba(255,69,58,.16);color:#B31212}\n\
-.type{padding:2px 6px;border-radius:6px;border:1px solid #EDEDF0;background:#FAFAFB;color:#56565C;font-family:var(--font-family-monospace);font-size:12px}\n\
-a{text-decoration:none}@media (prefers-color-scheme:dark){body{background:#1D1D21;color:#EDEDF0}h1{color:#EDEDF0}button{background:#1D1D21;color:#C3C3C6;border-color:#414146}.type{background:#19191C;color:#C3C3C6;border-color:#414146}}\n\
-</style>\n</head>\n<body><div class=\"main\"><div id=\"views-error\" class=\"content ",
-    );
-    body.push_str(class);
-    body.push_str("\"><div class=\"center\"><span class=\"");
-    body.push_str(label_class);
-    body.push_str("\">");
-    body.push_str(&escape(&label));
-    body.push_str("</span></div><h1>");
-    body.push_str(&escape(&message));
-    body.push_str("</h1>");
-    if !kind.is_empty() {
-        body.push_str("<div class=\"center\"><span class='type'>");
-        body.push_str(&escape(kind));
-        body.push_str("</span></div>");
-    }
-    body.push_str("<div class=\"center\" style=\"margin-top: 20px;\">");
-    for (text, url, class) in buttons {
-        body.push_str("<a href=\"");
-        body.push_str(&escape(&url));
-        body.push_str("\"><button class=\"");
-        body.push_str(class);
-        body.push_str("\">");
-        body.push_str(&escape(&text));
-        body.push_str("</button></a>");
-    }
-    body.push_str("</div></div></div></body>\n</html>\n");
-    let mut response = if request.method() == Method::Head {
-        Response::empty()?
-    } else {
-        Response::from_bytes(body.clone().into_bytes())?
-    }
-    .with_status(status);
-    response.headers_mut().set("Content-Type", "text/html; charset=utf-8")?;
-    response.headers_mut().set("Content-Length", &body.len().to_string())?;
-    response.headers_mut().set("Cache-Control", "no-cache, no-store, must-revalidate")?;
-    response.headers_mut().set("Expires", "0")?;
-    response.headers_mut().set("Pragma", "no-cache")?;
-    Ok(response)
+    error_view::router_error(request, env, status, kind, message, ctas).await
 }
 
-fn error_copy(kind: &str, status: u16, message: &str) -> (String, String, &'static str, bool) {
+/// The console origin the router's calls to action start from
+/// (app/config/platform.php `consoleUrl`).
+pub(crate) fn console_url(env: &Env) -> String {
+    origin::variable(env, "_APP_CONSOLE_URL")
+        .unwrap_or_else(|| origin::default_console_url(env))
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// The calls to action of a deployment that is not ready (general.php:390-412).
+/// A function's deployments are listed on the function page itself.
+pub(crate) fn build_ctas(
+    env: &Env,
+    kind: &str,
+    project: &str,
+    collection: &str,
+    resource: &str,
+    deployment: &str,
+) -> Vec<error_view::Cta> {
+    let url = console_url(env);
+    let resource_url = format!("/projects/{project}/{collection}/{resource}");
+    let deployments_url =
+        if collection == "functions" { resource_url.clone() } else { format!("{resource_url}/deployments") };
+    let deployment_url = format!("{resource_url}/deployments/{deployment}");
+    let cta = |label: &str, url: String| error_view::Cta { label: label.to_owned(), url };
     match kind {
-        "function_execute_permission_missing" => {
-            ("Execution not permitted".to_owned(), message.to_owned(), "warning", true)
+        "build_failed" => vec![cta("View logs", format!("{url}{deployment_url}"))],
+        "build_canceled" => vec![cta("View deployments", format!("{url}{deployments_url}"))],
+        "build_not_ready" => {
+            vec![cta("Reload", "/".to_owned()), cta("View logs", format!("{url}{deployment_url}"))]
         }
-        "build_not_ready" => (
-            "Deployment is still building".to_owned(),
-            "The page will update after the build completes.".to_owned(),
-            "warning",
-            true,
-        ),
-        "build_failed" => (
-            "Deployment build failed".to_owned(),
-            "An error occurred during the build process.".to_owned(),
-            "error",
-            true,
-        ),
-        "rule_not_found" => {
-            ("Nothing is here yet".to_owned(), "This page is empty, but you can make it yours.".to_owned(), "", true)
-        }
-        "deployment_not_found" => (
-            "No active deployments".to_owned(),
-            "This page is empty, activate a deployment to make it live.".to_owned(),
-            "",
-            true,
-        ),
-        "build_canceled" => (
-            "Deployment build canceled".to_owned(),
-            "This build was canceled and won't be deployed.".to_owned(),
-            "",
-            true,
-        ),
-        "general_route_not_found" => {
-            ("Page not found".to_owned(), "The page you're looking for doesn't exist.".to_owned(), "", true)
-        }
-        _ => (format!("Error {status}"), message.to_owned(), "", false),
+        _ => Vec::new(),
     }
 }
 
-fn escape(value: &str) -> String {
-    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
-}
-
+/// The branded 404 that replaces a static deployment's own 404 (general.php:729-735).
 fn not_found(method: Method) -> Result<Response> {
+    let page = error_view::not_found_page();
+    let length = page.len();
     let mut response =
-        if method == Method::Head { Response::empty()? } else { Response::from_bytes(NOT_FOUND.as_bytes().to_vec())? }
+        if method == Method::Head { Response::empty()? } else { Response::from_bytes(page.into_bytes())? }
             .with_status(404);
     response.headers_mut().set("Content-Type", "text/html; charset=utf-8")?;
-    response.headers_mut().set("Content-Length", &NOT_FOUND.len().to_string())?;
+    response.headers_mut().set("Content-Length", &length.to_string())?;
     cache_headers(&mut response)?;
     Ok(response)
 }

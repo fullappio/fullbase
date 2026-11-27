@@ -25,6 +25,7 @@ use crate::{
     database_queries::Catalog,
     databases::valid_id,
     http, identifiers, origin,
+    static_sites::error_view,
 };
 
 const DOMAIN_ROOTS: &[(&str, &[&str])] = &[
@@ -467,6 +468,17 @@ struct HostRoute {
     disabled: u8,
 }
 
+/// The deployment base domains the router refuses to serve as a host
+/// (`_APP_DOMAIN_FUNCTIONS_FALLBACK`, `_APP_DOMAIN_FUNCTIONS`, `_APP_DOMAIN_SITES`).
+fn reserved_domains(env: &Env) -> Vec<String> {
+    ["_APP_DOMAIN_FUNCTIONS_FALLBACK", "_APP_DOMAIN_FUNCTIONS", "_APP_DOMAIN_SITES"]
+        .into_iter()
+        .filter_map(|name| origin::variable(env, name))
+        .flat_map(|value| value.split(',').map(|domain| domain.trim().to_ascii_lowercase()).collect::<Vec<_>>())
+        .filter(|domain| !domain.is_empty())
+        .collect()
+}
+
 pub(crate) async fn route_host(request: &Request, env: &Env) -> Result<Option<Response>> {
     let url = request.url()?;
     let Some(request_host) = url.host_str() else {
@@ -482,6 +494,21 @@ pub(crate) async fn route_host(request: &Request, env: &Env) -> Result<Option<Re
         || (preview_host.is_none() && origin::deployment_hosts(env, &url).iter().any(|name| name == host))
     {
         return Ok(None);
+    }
+    // general.php:111-128: the reserved deployment base domains are never
+    // served, even by a rule that claims one.
+    let reserved = reserved_domains(env);
+    if reserved.iter().any(|domain| domain == host) {
+        return error_view::router_error(
+            request,
+            env,
+            403,
+            "general_access_forbidden",
+            "This domain cannot be used for security reasons. Please use any subdomain instead.",
+            &[],
+        )
+        .await
+        .map(Some);
     }
     let route = db
         .prepare(
@@ -501,18 +528,47 @@ pub(crate) async fn route_host(request: &Request, env: &Env) -> Result<Option<Re
         .first::<HostRoute>(None)
         .await?;
     let Some(route) = route else {
+        // general.php:138-146: a host under a reserved domain that no rule
+        // claims is not connected to anything; any other host is the API.
+        if reserved.iter().any(|domain| host.ends_with(domain.as_str())) {
+            let start = error_view::Cta {
+                label: "Start with this domain".to_owned(),
+                url: crate::static_sites::console_url(env),
+            };
+            return error_view::router_error(
+                request,
+                env,
+                404,
+                "rule_not_found",
+                "This domain is not connected to any Appwrite resources. Visit domains tab under function/site settings to configure it.",
+                &[start],
+            )
+            .await
+            .map(Some);
+        }
         return Ok(None);
     };
+    // The router's own errors carry the HTML error view off the API paths
+    // (general.php `router()`, `view: $errorView`).
     if route.active == 0 {
-        return http::error(404, "rule_not_found", "This domain is not connected to any Appwrite resources.").map(Some);
+        return error_view::router_error(
+            request,
+            env,
+            404,
+            "rule_not_found",
+            "This domain is not connected to any Appwrite resources.",
+            &[],
+        )
+        .await
+        .map(Some);
     }
     if route.disabled != 0 {
-        return crate::access::Denial::ServiceDisabled.response().map(Some);
+        let denial = crate::access::Denial::ServiceDisabled.response()?;
+        return error_view::convert(request, env, denial).await.map(Some);
     }
     if route.kind.as_deref() == Some("deployment") {
         if route.deployment_id.as_deref().is_none_or(str::is_empty) {
-            return http::error(404, "deployment_not_found", "Deployment with the requested ID could not be found.")
-                .map(Some);
+            return crate::static_sites::missing_deployment(request, env, &db, host).await.map(Some);
         }
         if route.deployment_resource_type.as_deref() == Some("site") {
             return crate::static_sites::respond(request, env, &db, &url, host).await.map(Some);
@@ -520,11 +576,15 @@ pub(crate) async fn route_host(request: &Request, env: &Env) -> Result<Option<Re
         if route.deployment_resource_type.as_deref() == Some("function") {
             return crate::compute_runtime::function_domain(request, env, &db, &url, host).await.map(Some);
         }
-        return http::error(
+        return error_view::router_error(
+            request,
+            env,
             501,
             "general_service_unavailable",
             "Cloudflare deployment execution is not available for this rule.",
+            &[],
         )
+        .await
         .map(Some);
     }
     if route.kind.as_deref() != Some("redirect") {

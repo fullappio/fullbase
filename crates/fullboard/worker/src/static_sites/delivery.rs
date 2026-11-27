@@ -96,6 +96,50 @@ pub(super) async fn send(
     Ok(response)
 }
 
+/// The largest fallback document read into memory to be trimmed; a larger one
+/// is streamed as stored.
+const FALLBACK_LIMIT: u64 = 8 * 1024 * 1024;
+
+/// A path without a file answered with the configured fallback document. The
+/// reference static runtime (`openruntimes/static`, static-web-server
+/// `--page-fallback`, hooks/server.sh) loads that page once with its
+/// surrounding whitespace trimmed and answers it whole for every miss: a
+/// fallback `index.html` ending with a newline is served without it.
+pub(super) async fn send_fallback(
+    request: &Request,
+    env: &Env,
+    served: &Served,
+    site: &DomainDeployment,
+    set: &str,
+    branded: bool,
+) -> Result<Response> {
+    let asset = &served.asset;
+    if asset.size > FALLBACK_LIMIT {
+        return send(request, env, served, None, site, set, branded).await;
+    }
+    let key = site_paths::object_key(&site.project_id, &site.resource_id, &site.deployment_id, set, &asset.path);
+    let Some(found) = env.bucket("SITES")?.get(key).execute().await?.filter(|object| object.size() == asset.size)
+    else {
+        return unavailable();
+    };
+    let Some(body) = found.body() else {
+        return unavailable();
+    };
+    let mut page =
+        String::from_utf8(body.bytes().await?).map(|text| text.trim().as_bytes().to_vec()).unwrap_or_default();
+    if branded && asset.content_type.starts_with("text/html") {
+        page.extend_from_slice(PREVIEW_BANNER);
+    }
+    let length = page.len();
+    let mut response = if request.method() == Method::Head { Response::empty()? } else { Response::from_bytes(page)? };
+    let content_type = if asset.content_type.is_empty() { "application/octet-stream" } else { &asset.content_type };
+    response.headers_mut().set("Content-Type", content_type)?;
+    response.headers_mut().set("X-Content-Type-Options", "nosniff")?;
+    response.headers_mut().set("Content-Length", &length.to_string())?;
+    cache_headers_for(&mut response, &asset.path)?;
+    Ok(response)
+}
+
 fn branding(branded: bool, asset: &Asset, encoding: Option<&str>) -> bool {
     branded && encoding.is_none() && asset.content_type.starts_with("text/html")
 }

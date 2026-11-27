@@ -5,7 +5,7 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use crate::{access, http, origin, permissions};
+use crate::{access, origin, permissions};
 
 const COOKIE: &str = "a_jwt_console";
 
@@ -66,7 +66,13 @@ async fn has_project_access(env: &Env, db: &D1Database, project: &str, token: &s
         .any(|role| matches!(role, "owner" | "developer") || role == project_owner || role == project_developer))
 }
 
-pub(super) async fn exchange(env: &Env, db: &D1Database, url: &Url, project: &str) -> Result<Response> {
+pub(super) async fn exchange(
+    request: &Request,
+    env: &Env,
+    db: &D1Database,
+    url: &Url,
+    project: &str,
+) -> Result<Response> {
     let mut token = None;
     let mut target = None;
     for (name, value) in url.query_pairs() {
@@ -85,7 +91,16 @@ pub(super) async fn exchange(env: &Env, db: &D1Database, url: &Url, project: &st
         || path.chars().any(char::is_control)
         || destination.is_err()
     {
-        let mut response = http::error(400, "general_argument_invalid", "Path must be relative to the site root")?;
+        // `/_appwrite/authorize` is not a `/v1` route, so its error is the HTML view (general.php:1574-1577).
+        let mut response = super::error_view::page(
+            request,
+            env,
+            400,
+            "general_argument_invalid",
+            "Path must be relative to the site root",
+            &[],
+        )
+        .await?;
         private_cache_headers(&mut response)?;
         return Ok(response);
     }

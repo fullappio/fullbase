@@ -232,7 +232,6 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, project: &str, id: &str)
 struct Outcome {
     status: u16,
     headers: Vec<Value>,
-    body: String,
     deployment: String,
 }
 
@@ -291,7 +290,7 @@ async fn invoke(
     let mut response = compute_runtime::run(env, db, &target, bundle, &mut request, &input.body).await?;
     let body = create::response_text(&mut response).await?;
     let headers = create::recorded_headers(response.headers(), &body);
-    Ok(Outcome { status: response.status_code(), headers, body, deployment: deployment.clone() })
+    Ok(Outcome { status: response.status_code(), headers, deployment: deployment.clone() })
 }
 
 async fn load_input(env: &Env, project: &str, id: &str, digest: &str) -> Result<JobInput> {
@@ -309,13 +308,16 @@ async fn load_input(env: &Env, project: &str, id: &str, digest: &str) -> Result<
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+/// Records a queued execution's outcome. The reference functions worker
+/// writes the status, headers and errors but never the response body
+/// (src/Appwrite/Platform/Workers/Functions.php:497-503, 800-815), so an
+/// asynchronous, scheduled or event execution keeps `responseBody` empty.
 async fn finish(db: &D1Database, project: &str, id: &str, outcome: Option<&Outcome>, error: &str) -> Result<bool> {
     let status = outcome.map_or(500, |outcome| outcome.status);
     let stamp = create::timestamp(Date::now().as_millis())?;
     let data = json!({
         "status":if status>=500 {"failed"} else {"completed"},
         "responseStatusCode":status,"responseHeaders":outcome.map_or_else(Vec::new,|outcome| outcome.headers.clone()),
-        "responseBody":outcome.map_or("", |outcome| outcome.body.as_str()),
         "errors":error,"$updatedAt":stamp,"deploymentId":outcome.map(|outcome| &outcome.deployment),
     })
     .to_string();
@@ -325,8 +327,7 @@ async fn finish(db: &D1Database, project: &str, id: &str, outcome: Option<&Outco
          SELECT json_set(e.response,
              '$.status',json_extract(?3,'$.status'),'$.responseStatusCode',json_extract(?3,'$.responseStatusCode'),
              '$.responseHeaders',json_extract(?3,'$.responseHeaders'),
-             '$.responseBody',CASE WHEN json_extract(e.response,'$.trigger')='schedule'
-                 THEN json_extract(?3,'$.responseBody') ELSE '' END,
+             '$.responseBody','',
              '$.errors',json_extract(?3,'$.errors'),
              '$.deploymentId',coalesce(json_extract(?3,'$.deploymentId'),json_extract(e.response,'$.deploymentId')),
              '$.duration',max((unixepoch('subsec')*1000-j.started_at_ms)/1000,0),

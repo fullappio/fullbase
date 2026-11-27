@@ -123,6 +123,9 @@ async fn handle_request(mut request: Request, env: Env, context: Context) -> Res
             } else {
                 dispatch(&mut request, &env).await.or_else(|_| internal_error())?
             };
+            // Off the `/v1` routes the reference answers every error with its
+            // HTML error view (app/controllers/general.php:1574-1592).
+            let response = static_sites::error_view::convert(&request, &env, response).await?;
             let response = http::wire_response_datetimes(response)?;
             (response, cors, format)
         }

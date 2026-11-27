@@ -13,6 +13,7 @@ use crate::{
     compute_catalog::Kind,
     http, identifiers, origin,
     project::{compute_variables, function_executions, keys},
+    static_sites::{self, error_view},
     worker_bundle::{self, Bundle, Module},
 };
 
@@ -108,25 +109,65 @@ pub(crate) async fn function_domain(
     if let Some(response) = force_https(request, env, url)? {
         return Ok(response);
     }
+    // Router errors answer the reference's HTML error view off the API paths
+    // (general.php `router()` throws with `view: $errorView`).
     let Some(deployment) = resolve_domain(db, host, Kind::Function).await? else {
-        return deployment_missing();
+        return static_sites::missing_deployment(request, env, db, host).await;
     };
     if deployment.enabled == 0 {
-        return http::error(404, "function_not_found", "Function with the requested ID could not be found.");
+        return error_view::router_error(
+            request,
+            env,
+            404,
+            "function_not_found",
+            "Function with the requested ID could not be found.",
+            &[],
+        )
+        .await;
     }
     if blocked(&deployment) {
-        return http::error(403, "general_resource_blocked", "Access to this resource is blocked.");
+        return error_view::router_error(
+            request,
+            env,
+            403,
+            "general_resource_blocked",
+            "Access to this resource is blocked.",
+            &[],
+        )
+        .await;
     }
-    if let Some(response) = unavailable_status(&deployment.status)? {
-        return Ok(response);
+    if let Some((kind, message)) = unavailable_status(&deployment.status) {
+        let ctas = static_sites::build_ctas(
+            env,
+            kind,
+            &deployment.project_id,
+            "functions",
+            &deployment.resource_id,
+            &deployment.deployment_id,
+        );
+        return error_view::router_error(request, env, 400, kind, message, &ctas).await;
     }
     let roles: Vec<String> = serde_json::from_str(&deployment.execute_roles)?;
     if !roles.iter().any(|role| matches!(role.as_str(), "any" | "guests")) {
-        return http::error(
+        // general.php:416-421
+        let settings = error_view::Cta {
+            label: "View settings".to_owned(),
+            url: format!(
+                "{}/projects/{}/functions/{}/settings",
+                static_sites::console_url(env),
+                deployment.project_id,
+                deployment.resource_id
+            ),
+        };
+        return error_view::router_error(
+            request,
+            env,
             401,
             "function_execute_permission_missing",
             "To execute function using domain, execute permissions must include \"any\" or \"guests\".",
-        );
+            &[settings],
+        )
+        .await;
     }
     deployment.execution(Kind::Function).fetch(request, env, db).await
 }
@@ -175,20 +216,15 @@ fn blocked(deployment: &DomainDeployment) -> bool {
     })
 }
 
-pub(crate) fn unavailable_status(status: &str) -> Result<Option<Response>> {
+/// The error type and message of a deployment that cannot serve (errors.php).
+pub(crate) fn unavailable_status(status: &str) -> Option<(&'static str, &'static str)> {
     match status {
-        "ready" => Ok(None),
-        "failed" => http::error(
-            400,
-            "build_failed",
-            "Build with the requested ID failed. Please check the logs for more information.",
-        )
-        .map(Some),
-        "canceled" => http::error(400, "build_canceled", "Build with the requested ID has been canceled.").map(Some),
-        _ => {
-            http::error(400, "build_not_ready", "Build with the requested ID is building and not ready for execution.")
-                .map(Some)
+        "ready" => None,
+        "failed" => {
+            Some(("build_failed", "Build with the requested ID failed. Please check the logs for more information."))
         }
+        "canceled" => Some(("build_canceled", "Build with the requested ID has been canceled.")),
+        _ => Some(("build_not_ready", "Build with the requested ID is building and not ready for execution.")),
     }
 }
 
@@ -203,7 +239,7 @@ impl Deployment<'_> {
     pub async fn fetch(&self, request: &Request, env: &Env, db: &D1Database) -> Result<Response> {
         let bundle = match self.prepare(env, db).await? {
             Ok(bundle) => bundle,
-            Err(response) => return Ok(response),
+            Err(response) => return error_view::convert(request, env, response).await,
         };
         let id = identifiers::unique()?;
         // The router hands the executor the request body of a domain call
@@ -226,7 +262,37 @@ impl Deployment<'_> {
                 Err(error) => worker::console_error!("Unable to store the function execution: {error}"),
             }
         }
+        if response.status_code() >= 400 && request.method() != Method::Head {
+            response = self.branded_error(env, response).await?;
+        }
         Ok(response)
+    }
+
+    /// general.php:756-768: an error status the deployment answered with an
+    /// empty body is replaced by the branded error page, titled by the
+    /// deployment's project. Any other body is kept as answered.
+    async fn branded_error(&self, env: &Env, mut response: Response) -> Result<Response> {
+        let status = response.status_code();
+        let headers = response.headers().clone();
+        let body = response.bytes().await?;
+        if !body.is_empty() {
+            return Ok(Response::from_bytes(body)?.with_status(status).with_headers(headers));
+        }
+        let title = format!("{} - Error", error_view::project_name(env, self.project).await);
+        let view = error_view::ErrorView {
+            title: &title,
+            kind: "proxy_error_override",
+            code: status,
+            message: "",
+            ctas: &[],
+            development: false,
+        };
+        let page = error_view::render(&view, &error_view::Host::from_env(env))?;
+        let length = page.len();
+        let mut branded = Response::from_bytes(page.into_bytes())?.with_status(status).with_headers(headers);
+        branded.headers_mut().set("Content-Type", "text/html")?;
+        branded.headers_mut().set("Content-Length", &length.to_string())?;
+        Ok(branded)
     }
 
     pub async fn prepare(&self, env: &Env, db: &D1Database) -> Result<std::result::Result<Bundle, Response>> {
@@ -376,12 +442,7 @@ fn unavailable() -> Result<Response> {
     http::error(503, "general_service_unavailable", "The deployment Worker bundle is unavailable.")
 }
 
-pub(crate) fn forwarded_request(
-    forwarded: &mut Request,
-    execution: &str,
-    trigger: &str,
-    user: &str,
-) -> Result<()> {
+pub(crate) fn forwarded_request(forwarded: &mut Request, execution: &str, trigger: &str, user: &str) -> Result<()> {
     // The router reads the address before stripping the incoming Appwrite
     // headers; a client can never supply the value the guest receives.
     let client_ip = {
