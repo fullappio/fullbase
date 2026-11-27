@@ -122,6 +122,7 @@ warn() {
 AUTO_MJS=(
   abuse-proof
   abuse-writes-proof
+  account-access-proof
   account-auth-proof
   account-router-proof
   compute-execution-proof
@@ -276,6 +277,7 @@ WRANGLER_STATE_MJS=(
 SELF_MIGRATING_MJS=(
   abuse-proof
   abuse-writes-proof
+  account-access-proof
   account-auth-proof
   account-router-proof
   compute-execution-proof
@@ -400,7 +402,7 @@ inventory_mjs() {
       fi
       NEEDS_BINARY["$name"]=0
       case "$stem" in
-        account-auth-proof|account-flow-proof|auth-secrets-proof|database-import-merge-proof|importers-proof|media-objects-proof|session-refresh-proof|messaging-message-model-proof|messaging-target-sequence-proof|operations-proof|passkey-device-proof|project-transfers-proof|realtime-edges-proof|record-relations-proof|record-upsert-reference-proof|services-proof|session-lifecycle-proof|users-alerts-unsubscribed-proof)
+        account-auth-proof|account-flow-proof|auth-secrets-proof|database-import-merge-proof|importers-proof|media-objects-proof|session-refresh-proof|messaging-message-model-proof|messaging-target-sequence-proof|operations-proof|passkey-device-proof|project-transfers-proof|realtime-edges-proof|record-relations-proof|record-upsert-reference-proof|services-proof|session-lifecycle-proof|users-alerts-unsubscribed-proof|account-access-proof)
           NEEDS_BINARY["$name"]=1
           ;;
       esac
@@ -529,7 +531,7 @@ build_argv() {
     http-core-proof|health-proof|avatars-proof|object-keys-proof|embeddings-proof|graphql-proof|reviews-proof|runtimes-proof|s3-gateway-proof|static-sites-proof|teams-lifecycle-proof|videos-api-proof|webhooks-proof|notifications-usage-proof|database-query-operators-proof|database-transaction-lifecycle-proof|database-write-semantics-proof|messaging-dispatch-proof|storage-acl-proof|storage-compression-proof|storage-encryption-proof|storage-tokens-proof|storage-upload-policy-proof|database-aggregate-vector-proof|database-pagination-proof|database-relation-integrity-proof|database-relation-join-proof|database-relationship-shape-proof|storage-pagination-proof|storage-routes-proof|webhooks-delivery-proof|fuzz-http|new-services-smoke|notifications-producer-proof|reviews-engine-proof|compute-runtime-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_arg")
       ;;
-    account-auth-proof|account-flow-proof|passkey-device-proof|session-refresh-proof|messaging-message-model-proof)
+    account-auth-proof|account-flow-proof|passkey-device-proof|session-refresh-proof|messaging-message-model-proof|account-access-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_root" "$BINARY")
       ;;
     realtime-edges-proof|record-upsert-reference-proof|session-lifecycle-proof)
