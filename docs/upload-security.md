@@ -622,3 +622,20 @@ The following areas were reviewed and no exploitable defect was found within the
 - **Videos/captions ACLs.** `source_file()` applies bucket/file security and project scope (`videos/storage.rs:70-129`); caption MIME/code/name are allowlisted and artifact keys require `videos/{project}/` with no `..` (`videos/storage.rs:131-148`; `videos/api.rs:718-770`). No cross-tenant path found; the S3-forged MIME caveat is F-02.
 - **Compute manifest integrity.** Part count, contiguous numbering, per-part size/SHA-256 and total size are re-verified before assembly (`compute_builds.rs:144-185`); duplicate deployment copies re-verify the same fields (`project/compute/duplicates.rs:80-140`). No manifest bypass found.
 - **Filename header injection.** `Content-Disposition` replaces control characters, quotes and backslashes, and percent-encodes `filename*` (`storage/files/delivery.rs:183-198`; `s3.rs:1048-1065`). Bidi spoofing remains (F-14), but CRLF/quote injection was not found.
+
+## 8. Owner decision on upload policy (2026-11-27)
+
+`docs/product-decisions.md` #4 settles the two client-visible differences the A/B campaign
+found in `scenarios/storage-upload-policy.json`:
+
+- **Corrupted images are aligned with the reference.** When a bucket asks for metadata
+  removal and the JPEG/PNG/GIF/WebP container cannot be parsed, the upload is stored with
+  its original bytes and answered **201**, as `Buckets/Files/Create.php::stripMetadata()`
+  does when exiftool fails (it logs and returns `null`). Before this change the Worker
+  refused it with `400 storage_invalid_file`. The bytes are not decoded or served
+  differently because of this: delivery keeps `nosniff`, the CSP and the MIME rules of §7.
+- **SVG sanitizing is kept as a security divergence.** The reference stores SVG as
+  uploaded; the Worker keeps `sanitize_svg()` and its refusal of DTD/entity documents, so
+  stored-XSS protection is not traded for parity. The SVG scenarios (`svg_sanitized`,
+  `svg_safe`, `svg_doctype`) therefore stay A/B differences by decision; see LIM-89 in
+  `docs/known-limitations.md`. Findings F-02 (S3 bypass) and F-09 still apply.

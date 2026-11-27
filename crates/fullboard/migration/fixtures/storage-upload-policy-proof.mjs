@@ -424,11 +424,17 @@ try {
   assert.equal(await row("rejected-svg"), null, "rejected SVG leaves no D1 row");
   passed("unsafe_xml_rejected");
 
+  // The reference keeps an image its metadata stripper cannot parse
+  // (`Buckets/Files/Create.php` `stripMetadata()` catches and returns null, so
+  // the uploaded bytes are stored): owner decision 4 in docs/product-decisions.md.
   const invalidPng = readFileSync(resolve(fixtures, "storage-policy-invalid.png"));
-  const rejectedPng = await upload("invalid.png", invalidPng, { fileId: "invalid-png", status: 400 });
-  assert.equal(rejectedPng.model.type, "storage_invalid_file");
-  assert.equal(await row("invalid-png"), null, "invalid image leaves no D1 row");
-  passed("invalid_image_rejected");
+  const acceptedPng = await upload("invalid.png", invalidPng, { fileId: "invalid-png" });
+  assert.equal(acceptedPng.model.sizeOriginal, invalidPng.length);
+  assert.equal(acceptedPng.model.signature, md5(invalidPng));
+  const storedInvalid = await object("invalid-png");
+  consistent("invalid-png", storedInvalid, "image/png");
+  assert.ok(storedInvalid.bytes.equals(invalidPng), "an image the stripper cannot parse is stored unchanged");
+  passed("invalid_image_kept_unchanged");
 
   const note = Buffer.from("plain text upload policy\n");
   await upload("note.txt", note, { fileId: "plain-text" });
@@ -449,6 +455,7 @@ try {
     "unsafe-svg",
     "safe-svg",
     "long-prolog-svg",
+    "invalid-png",
     "plain-text",
   ];
   const expectedTotal = (

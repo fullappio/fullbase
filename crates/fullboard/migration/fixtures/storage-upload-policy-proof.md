@@ -82,7 +82,7 @@ La preuve crée le projet `storage-policy`, sa clé synthétique
 | `svg_full_document_scan` | SVG avec 4 Kio de prologue puis `<script>` | le script est retiré, `<rect>` survit, le commentaire disparaît |
 | `svg_attribute_bound` | SVG avec 10 000 attributs | `400 storage_invalid_file`, aucune ligne D1 |
 | `unsafe_xml_rejected` | `storage-policy-doctype.svg` | 400 `storage_invalid_file`, aucune ligne D1 |
-| `invalid_image_rejected` | `storage-policy-invalid.png` | CRC PNG invalide, 400 `storage_invalid_file`, aucune ligne D1 |
+| `invalid_image_kept_unchanged` | `storage-policy-invalid.png` | CRC PNG invalide : comme la référence (`stripMetadata()` attrape l’échec et renvoie `null`), 201 et octets stockés inchangés ; décision 4 de `docs/product-decisions.md` |
 | `plain_text_unchanged` | `storage-policy-note.txt` | MIME `text/plain`, octets identiques, taille 25 |
 | `d1_r2_size_and_signature_consistency` | tous les fichiers acceptés | D1 `sizeOriginal`/`sizeActual`/`signature` égaux aux octets R2, `totalSize` du bucket égal à la somme des `sizeActual` |
 

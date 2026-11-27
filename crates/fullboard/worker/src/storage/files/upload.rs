@@ -188,8 +188,11 @@ pub(super) async fn create(
                     bytes = stripped;
                     size = bytes.len() as u64;
                 }
-                Ok(None) => {}
-                Err(StripError::Invalid) => return invalid_file("The image file is not valid."),
+                // The reference keeps an image its stripper cannot parse:
+                // `Files/Create.php::stripMetadata()` catches the exiftool
+                // failure and returns null, so the uploaded bytes are stored
+                // as they came (owner decision 4, docs/product-decisions.md).
+                Ok(None) | Err(StripError::Invalid) => {}
                 Err(StripError::Unsupported) => {
                     return unsupported(
                         "Metadata removal for TIFF, HEIC and AVIF has not been ported; upload with stripMetadata disabled.",

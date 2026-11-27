@@ -261,7 +261,7 @@
       "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Create.php:90:POST",
       "method": "POST",
       "path": "/v1/storage/buckets/policy/files",
-      "expected_status": 400,
+      "expected_status": 201,
       "headers": {
         "x-appwrite-project": "storage-policy",
         "x-appwrite-key": "standard_synthetic_storage_policy_key"
@@ -277,8 +277,17 @@
         }
       },
       "expect_json": {
-        "/type": "storage_invalid_file"
-      }
+        "/mimeType": "image/png",
+        "/sizeOriginal": 117,
+        "/sizeActual": 117,
+        "/signature": "4a3f643aae586a732447d8c8421f1ab6",
+        "/compression": "none",
+        "/encryption": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
     }
   ]
 }
