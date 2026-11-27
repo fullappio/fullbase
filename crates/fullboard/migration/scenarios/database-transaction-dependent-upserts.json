@@ -932,7 +932,7 @@
       "json_body": {
         "transactionId": "",
         "data": {
-          "tag": "from-unit"
+          "tag": "from-unit-after-batch"
         }
       },
       "expect_json": {
@@ -983,7 +983,7 @@
       ],
       "expect_json": {
         "/phase": "from-batch",
-        "/tag": "from-unit"
+        "/tag": "from-unit-after-batch"
       }
     }
   ]

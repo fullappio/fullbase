@@ -84,11 +84,11 @@
               "read(\"any\")",
               "write(\"any\")"
             ],
-            "tag": "alpha"
+            "tag": "table-alpha"
           },
           {
             "$id": "bulk-table-b",
-            "tag": "beta"
+            "tag": "table-beta"
           }
         ]
       },
@@ -402,7 +402,7 @@
           },
           {
             "$id": "bulk-conflicting-value",
-            "tag": "alpha"
+            "tag": "table-alpha"
           }
         ]
       },

@@ -133,7 +133,7 @@
       "id": "txn_bulk_create_legacy_inside_list",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:54:GET",
       "method": "GET",
-      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents?transactionId={{legacy_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents?transactionId={{legacy_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D&queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22%24id%22%2C%22values%22%3A%5B%22bulk-create-a%22%2C%22bulk-create-b%22%2C%22bulk-create-c%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
@@ -674,7 +674,7 @@
               "read(\"any\")"
             ],
             "$id": "bulk-create-a",
-            "tag": "alpha"
+            "tag": "tables-alpha"
           },
           {
             "$permissions": [
@@ -747,7 +747,7 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/tag": "alpha",
+        "/tag": "tables-alpha",
         "/$permissions": [
           "read(\"any\")"
         ]
@@ -762,7 +762,7 @@
       "id": "txn_bulk_create_tables_inside_list",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/XList.php:36:GET",
       "method": "GET",
-      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows?transactionId={{tables_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows?transactionId={{tables_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D&queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22%24id%22%2C%22values%22%3A%5B%22bulk-create-a%22%2C%22bulk-create-b%22%2C%22bulk-create-c%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
@@ -1213,7 +1213,7 @@
       "id": "txn_bulk_create_documents_inside_list",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/XList.php:34:GET",
       "method": "GET",
-      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents?transactionId={{documents_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents?transactionId={{documents_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D&queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22%24id%22%2C%22values%22%3A%5B%22bulk-create-a%22%2C%22bulk-create-b%22%2C%22bulk-create-c%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
@@ -1630,7 +1630,7 @@
       "id": "txn_bulk_create_vectors_inside_list",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/XList.php:34:GET",
       "method": "GET",
-      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents?transactionId={{vectors_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents?transactionId={{vectors_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D&queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22%24id%22%2C%22values%22%3A%5B%22bulk-create-a%22%2C%22bulk-create-b%22%2C%22bulk-create-c%22%5D%7D",
       "headers": {
         "x-appwrite-project": "parity-bulk-red",
         "x-appwrite-key": "standard_synthetic_parity-bulk-red"
