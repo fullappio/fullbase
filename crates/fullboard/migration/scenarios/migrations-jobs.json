@@ -58,8 +58,8 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/status": "pending",
-        "/stage": "init"
+        "/status": "failed",
+        "/stage": "migrating"
       },
       "normalize_json_pointers": [
         "/$updatedAt"

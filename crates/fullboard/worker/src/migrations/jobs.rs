@@ -238,7 +238,7 @@ pub(super) async fn delete(db: &D1Database, grant: &Grant, id: &str) -> Result<R
 }
 
 pub(super) async fn retry(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
-    let Some(mut model) = load(db, &grant.project, id).await? else {
+    let Some(model) = load(db, &grant.project, id).await? else {
         return migration_missing();
     };
     let status = model.get("status").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -271,28 +271,18 @@ pub(super) async fn retry(db: &D1Database, grant: &Grant, id: &str) -> Result<Re
             &format!("API key missing scopes ({})", serde_json::to_string(missing)?),
         );
     }
-    set(&mut model, "status", json!("pending"));
-    set(&mut model, "stage", json!("init"));
-    set(&mut model, "statusCounters", json!({}));
-    set(&mut model, "resourceData", json!({}));
-    set(&mut model, "errors", json!([]));
-    set(&mut model, "$updatedAt", json!(now()?));
-    let payload = serde_json::to_string(&model)?;
+    // The reference only enqueues: `Update.php` sets `status` on the document
+    // it publishes and never writes it back, so a read keeps the failed state
+    // until the worker picks the job up. The queue marker is therefore not the
+    // visible status: `claim_until_ms = -1` asks `claim_next` to take the row,
+    // which resets the run the way the reference worker starts it. `updated_at`
+    // (the column, not the model's `$updatedAt`) keeps retention off the row.
     db.prepare(
         "UPDATE platform_migrations
-            SET status = 'pending', stage = 'init', updated_at = ?3, response = ?4,
-                processed = 0, total = 0, claim_token = NULL, claim_until_ms = 0
+            SET claim_token = NULL, claim_until_ms = -1, updated_at = ?3
           WHERE project_id = ?1 AND id = ?2",
     )
-    .bind_refs(
-        [
-            D1Type::Text(&grant.project),
-            D1Type::Text(id),
-            D1Type::Text(model.get("$updatedAt").and_then(Value::as_str).unwrap_or_default()),
-            D1Type::Text(&payload),
-        ]
-        .iter(),
-    )?
+    .bind_refs([D1Type::Text(&grant.project), D1Type::Text(id), D1Type::Text(&now()?)].iter())?
     .run()
     .await?;
     Ok(Response::empty()?.with_status(204))
@@ -340,17 +330,29 @@ pub(super) async fn claim_next(db: &D1Database) -> Result<Option<Claim>> {
     let timestamp = now()?;
     let row = db
         .prepare(
+            // A retried job (`claim_until_ms = -1`, see `retry`) starts over:
+            // counters, resource data and errors are cleared as it is claimed.
+            // SET expressions read the row before the update.
             "UPDATE platform_migrations
                 SET claim_token = ?1, claim_until_ms = ?2, attempts = attempts + 1,
                     status = 'processing',
-                    stage = CASE WHEN stage = 'init' THEN 'processing' ELSE stage END,
+                    stage = CASE WHEN stage = 'init' OR claim_until_ms < 0 THEN 'processing' ELSE stage END,
+                    processed = iif(claim_until_ms < 0, 0, processed),
+                    total = iif(claim_until_ms < 0, 0, total),
+                    response = iif(claim_until_ms < 0,
+                        json_set(response, '$.status', 'pending', '$.stage', 'init',
+                                 '$.statusCounters', json('{}'), '$.resourceData', json('{}'),
+                                 '$.errors', json('[]'), '$.\"$updatedAt\"', ?3),
+                        response),
                     updated_at = ?3
               WHERE rowid = (
                 SELECT rowid FROM platform_migrations
-                 WHERE status = 'pending' OR (status = 'processing' AND claim_until_ms <= ?4)
+                 WHERE status = 'pending' OR (status IN ('processing', 'failed') AND claim_until_ms < 0)
+                    OR (status = 'processing' AND claim_until_ms <= ?4)
                  ORDER BY sequence LIMIT 1
               )
-                AND (status = 'pending' OR (status = 'processing' AND claim_until_ms <= ?4))
+                AND (status = 'pending' OR (status IN ('processing', 'failed') AND claim_until_ms < 0)
+                     OR (status = 'processing' AND claim_until_ms <= ?4))
               RETURNING project_id, id, claim_token, response, processed, total, attempts",
         )
         .bind_refs(

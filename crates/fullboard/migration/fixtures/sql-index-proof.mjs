@@ -530,13 +530,22 @@ const sweeps = [
     sql: `UPDATE platform_migrations
       SET claim_token = 'claim', claim_until_ms = 2000, attempts = attempts + 1,
           status = 'processing',
-          stage = CASE WHEN stage = 'init' THEN 'processing' ELSE stage END,
+          stage = CASE WHEN stage = 'init' OR claim_until_ms < 0 THEN 'processing' ELSE stage END,
+          processed = iif(claim_until_ms < 0, 0, processed),
+          total = iif(claim_until_ms < 0, 0, total),
+          response = iif(claim_until_ms < 0,
+              json_set(response, '$.status', 'pending', '$.stage', 'init',
+                       '$.statusCounters', json('{}'), '$.resourceData', json('{}'),
+                       '$.errors', json('[]'), '$."$updatedAt"', '2026-01-01T00:00:00.000+00:00'),
+              response),
           updated_at = '2026-01-01T00:00:00.000+00:00'
       WHERE rowid = (
         SELECT rowid FROM platform_migrations
-        WHERE status = 'pending' OR (status = 'processing' AND claim_until_ms <= 1000)
+        WHERE status = 'pending' OR (status IN ('processing', 'failed') AND claim_until_ms < 0)
+           OR (status = 'processing' AND claim_until_ms <= 1000)
         ORDER BY sequence LIMIT 1)
-        AND (status = 'pending' OR (status = 'processing' AND claim_until_ms <= 1000))`,
+        AND (status = 'pending' OR (status IN ('processing', 'failed') AND claim_until_ms < 0)
+             OR (status = 'processing' AND claim_until_ms <= 1000))`,
     table: "platform_migrations",
     index: /platform_migrations_claim/,
   },
