@@ -14,7 +14,7 @@ First deployment of the frozen candidate to Cloudflare, approved by the owner.
 | Queues | `fullboard-events`, DLQ `fullboard-events-dlq` (created first) |
 | Durable Objects | `Realtime`, `MqttBroker` (SQLite-backed migrations `realtime-v1`, `mqtt-v1`) |
 | Other bindings | `COMPUTE_LOADER` (Worker Loader), `AUTH_EMAIL` (Send Email), cron `* * * * *` |
-| Secrets | `_APP_OPENSSL_KEY_V1` (fresh production key), `_APP_DOMAIN`, `_APP_CONSOLE_DOMAIN`, `_APP_CONSOLE_URL`; values kept in the operator's protected `~/.config/fullboard/production-secrets.json`, never printed or committed |
+| Secrets | `_APP_OPENSSL_KEY_V1` (fresh production key), `_APP_DOMAIN`, `_APP_CONSOLE_DOMAIN`, `_APP_CONSOLE_URL`; values kept in the operator's protected `~/.config/fullboard/production-secrets.json` (production config: `~/.config/fullboard/wrangler.production.toml`), never printed or committed |
 
 **Configuration.** The tracked `crates/fullboard/worker/wrangler.toml` stays the frozen local
 configuration. The deployment used a derived `wrangler.production.toml` in the candidate
