@@ -839,6 +839,27 @@ function with_owner_permissions(array $child, string $userId, ?string $teamId = 
     return $child;
 }
 
+/**
+ * The permissions the reference gives a linked identity (Account/Base.php, the
+ * identity link): readable by anyone, so the provider-email reservation reads in
+ * Account/Create, Email/Update and Teams/Memberships/Create see another user's
+ * identity, writable and deletable by its owner.
+ */
+function with_identity_permissions(array $child, string $userId): array
+{
+    if (\array_key_exists('$permissions', $child) && \is_array($child['$permissions'])) {
+        return $child;
+    }
+    $user = Role::user(Id::custom($userId));
+    $child['$permissions'] = [
+        DbPermission::read(Role::any()),
+        DbPermission::update($user),
+        DbPermission::delete($user),
+    ];
+
+    return $child;
+}
+
 function seed_user(
     Database $dbForPlatform,
     Provisioner $databaseFactory,
@@ -911,9 +932,11 @@ function seed_user(
         'hashOptions' => \is_array($user['hashOptions'] ?? null) && $user['hashOptions'] !== []
             ? $user['hashOptions']
             : new \stdClass(),
+        // An empty passwordUpdate marks an account that never set a password
+        // (Email/Update.php, Phone/Update.php); the candidate importer keeps it empty.
         'passwordUpdate' => \is_string($user['passwordUpdate'] ?? null) && $user['passwordUpdate'] !== ''
             ? $user['passwordUpdate']
-            : DateTime::now(),
+            : null,
     ];
     if (\array_key_exists('photoId', $user)) {
         $fields['photoId'] = $user['photoId'];
@@ -1007,7 +1030,7 @@ function seed_user(
         if (!\is_array($identity) || !\is_string($identity['$id'] ?? null)) {
             throw new SeedFailure("{$projectId}/{$id}: invalid identity");
         }
-        $child = with_owner_permissions(\array_merge($internal, decode_secrets($identity), ['$id' => $identity['$id']]), $id);
+        $child = with_identity_permissions(\array_merge($internal, decode_secrets($identity), ['$id' => $identity['$id']]), $id);
         $authorization->skip(fn () => $db->createDocument('identities', document_fields($db, $group, 'identities', $child)));
     }
 
