@@ -946,6 +946,11 @@ fn replay(
     mut deletes: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
     mut nested: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
 ) -> Result<()> {
+    // A DocumentsDB create is answered with a UUIDv7 `$sequence`, every other family with its integer.
+    let sequence_text = crate::databases::sequence_text_for_type(
+        "(SELECT d.type FROM platform_database_catalog d WHERE d.project_id=staged.project_id AND d.id=staged.database_id)",
+        "sequence",
+    );
     let write = db.prepare(format!(r#"
         WITH staged AS MATERIALIZED (
             SELECT o.*,CASE WHEN o.action='create' THEN coalesce(s.last_sequence,0)+
@@ -963,7 +968,7 @@ fn replay(
         INSERT INTO platform_data_records(project_id,database_id,collection_id,id,source_sequence,response,mutation_token)
         SELECT project_id,database_id,collection_id,record_id,sequence,
             CASE WHEN action='create' THEN json_set(payload,'$."$createdAt"',{TIMESTAMP},'$."$updatedAt"',{TIMESTAMP},
-                '$."$sequence"',CAST(sequence AS TEXT))
+                '$."$sequence"',{sequence_text})
             WHEN previous_response IS NOT NULL
               AND (SELECT count(*) FROM json_each(payload))=(SELECT count(*) FROM json_each(previous_response))
               AND NOT EXISTS(SELECT 1 FROM json_each(payload) changed

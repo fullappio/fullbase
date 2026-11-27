@@ -467,7 +467,8 @@ impl Target<'_> {
             .chain([D1Type::Integer(i32::from(upsert))]).collect::<Vec<_>>().iter())?);
 
         let scope = [project, database, collection, &token].map(D1Type::Text);
-        statements.push(self.db.prepare(r#"
+        let sequence_text = self.family.sequence_text("sequence");
+        statements.push(self.db.prepare(format!(r#"
             WITH prepared AS MATERIALIZED (
                 SELECT item.id,item.position,item.response,stored.id IS NULL AS inserting,
                        CASE WHEN stored.id IS NULL THEN decision.first_sequence-1
@@ -481,12 +482,12 @@ impl Target<'_> {
             )
             INSERT INTO platform_data_records (project_id,database_id,collection_id,id,source_sequence,response,mutation_token)
             SELECT ?1,?2,?3,id,sequence,
-                   CASE WHEN inserting THEN json_set(response,'$."$sequence"',CAST(sequence AS TEXT)) ELSE response END,?4
+                   CASE WHEN inserting THEN json_set(response,'$."$sequence"',{sequence_text}) ELSE response END,?4
             FROM prepared WHERE true ORDER BY position
             ON CONFLICT(project_id,database_id,collection_id,id) DO UPDATE
                SET response=excluded.response, mutation_token=excluded.mutation_token
                WHERE ?5=1
-        "#).bind_refs(scope.iter().chain([&D1Type::Integer(i32::from(upsert))]))?);
+        "#)).bind_refs(scope.iter().chain([&D1Type::Integer(i32::from(upsert))]))?);
         let written = r#"
             FROM platform_record_batch item
             JOIN platform_data_records stored

@@ -12,6 +12,19 @@ use crate::{
     http, project,
 };
 
+/// A UUIDv7 (RFC 9562) as lowercase text: the statement's Unix time in milliseconds, the
+/// version nibble, 12 random bits, the `10` variant, then 62 random bits. It is an expression,
+/// not a subquery, so SQLite draws new random bits for every row of a multi-row write.
+pub(crate) const UUID_V7_SQL: &str = "printf('%08x-%04x-7%03x-%04x-%012x', \
+     CAST(unixepoch('subsec') * 1000 AS INTEGER) >> 16, CAST(unixepoch('subsec') * 1000 AS INTEGER) & 65535, \
+     random() & 4095, 32768 | (random() & 16383), random() & 281474976710655)";
+
+/// [`Family::sequence_text`] when only the database type column is at hand (a commit replays
+/// the operations of every collection it touched).
+pub(crate) fn sequence_text_for_type(database_type: &str, integer: &str) -> String {
+    format!("CASE WHEN {database_type} = 'documentsdb' THEN {UUID_V7_SQL} ELSE CAST({integer} AS TEXT) END")
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Family {
     Legacy,
@@ -38,6 +51,14 @@ impl Family {
             Self::Documents => "documentsdb",
             Self::Vectors => "vectorsdb",
         }
+    }
+
+    /// SQL text of a new record's `$sequence`, from its integer sequence. The reference's
+    /// DocumentsDB adapter numbers documents with a UUIDv7 string (captured reference bodies:
+    /// `"$sequence":"01a21c46-6697-71a3-afc9-432e32cb43e2"`); Legacy, TablesDB and VectorsDB
+    /// answer the integer. The integer stays the internal order and cursor key of every family.
+    pub(crate) fn sequence_text(self, integer: &str) -> String {
+        if self == Self::Documents { UUID_V7_SQL.to_owned() } else { format!("CAST({integer} AS TEXT)") }
     }
 
     pub(crate) fn allowed_types(self) -> &'static str {

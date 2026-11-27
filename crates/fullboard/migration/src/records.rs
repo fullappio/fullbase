@@ -27,6 +27,10 @@ struct Prepared {
     collection_id: String,
     id: String,
     sequence: Option<i64>,
+    /// The `$sequence` a DocumentsDB document answers with: the source's UUID when it has one,
+    /// otherwise a UUIDv7 derived from `$createdAt` and the record identity (see
+    /// [`document_sequence`]). Other families keep the integer.
+    document_sequence: String,
     response: String,
     /// JSON paths of the document's top-level members, in document order.
     members: Vec<String>,
@@ -114,13 +118,22 @@ fn prepare(mut record: Record, number: usize) -> Result<Prepared> {
         return Err(invalid("invalid record permissions").into());
     }
 
+    let mut source_uuid = None;
     let sequence = match record.document.get("$sequence") {
         None | Some(Value::Null) => None,
         Some(Value::String(value)) if value.is_empty() => None,
+        // A DocumentsDB export carries the reference's UUIDv7 sequence.
+        Some(Value::String(value)) if uuid_text(value) => {
+            source_uuid = Some(value.clone());
+            None
+        }
         Some(Value::String(value)) => Some(value.parse::<i64>().map_err(|_| invalid("invalid sequence"))?),
         Some(Value::Number(value)) => Some(value.as_i64().ok_or_else(|| invalid("invalid sequence"))?),
         _ => return Err(invalid("invalid sequence").into()),
     };
+    let created = record.document.get("$createdAt").and_then(Value::as_str).unwrap_or_default();
+    let document_sequence = source_uuid
+        .unwrap_or_else(|| document_sequence(created, [&record.project_id, &database_id, &collection_id, &id]));
     record
         .document
         .insert("$sequence".to_owned(), Value::String(sequence.map_or_else(String::new, |value| value.to_string())));
@@ -136,7 +149,46 @@ fn prepare(mut record: Record, number: usize) -> Result<Prepared> {
     if row_bytes > D1_VALUE_BYTES {
         return Err(invalid("record exceeds D1's 2 MB row limit").into());
     }
-    Ok(Prepared { project_id: record.project_id, database_id, collection_id, id, sequence, response, members })
+    Ok(Prepared {
+        project_id: record.project_id,
+        database_id,
+        collection_id,
+        id,
+        sequence,
+        document_sequence,
+        response,
+        members,
+    })
+}
+
+fn uuid_text(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase(),
+        })
+}
+
+/// A UUIDv7 for an imported DocumentsDB document: the reference numbers DocumentsDB documents
+/// with UUIDv7 strings (`"$sequence":"01a21c46-6697-71a3-afc9-432e32cb43e2"` in captured
+/// reference bodies). The time is the document's `$createdAt` and the random bits come from a
+/// digest of its identity, so importing the same file twice yields the same value.
+fn document_sequence(created: &str, identity: [&str; 4]) -> String {
+    let millis = chrono::DateTime::parse_from_rfc3339(created)
+        .map(|time| time.timestamp_millis().clamp(0, (1 << 48) - 1) as u64)
+        .unwrap_or_default();
+    let digest = Sha256::digest(identity.join("\u{0}").as_bytes());
+    let random = u128::from_be_bytes(digest[..16].try_into().expect("a SHA-256 digest has 16 bytes"));
+    let rand_a = (random >> 116) as u64 & 0xfff;
+    let rand_b = random as u64 & 0x3fff_ffff_ffff_ffff;
+    format!(
+        "{:08x}-{:04x}-7{:03x}-{:04x}-{:012x}",
+        millis >> 16,
+        millis & 0xffff,
+        rand_a,
+        0x8000 | (rand_b >> 48),
+        rand_b & 0xffff_ffff_ffff
+    )
 }
 
 /// `$."key"` for a top-level member. SQLite has no escape inside a quoted label, so a key that
@@ -151,8 +203,23 @@ fn emit(prepared: &Prepared, output: &mut impl Write) -> Result<()> {
     let database = literal(&prepared.database_id);
     let collection = literal(&prepared.collection_id);
     let id = literal(&prepared.id);
-    let sequence = prepared.sequence.map_or_else(|| "NULL".to_owned(), |value| value.to_string());
+    let source = prepared.sequence.map_or_else(|| "NULL".to_owned(), |value| value.to_string());
     let identity = format!("{project}, {database}, {collection}, {id}");
+    // The reference's DocumentsDB adapter cannot keep a source sequence: it numbers documents in
+    // the order they are written. A DocumentsDB record therefore takes the next internal
+    // sequence of its collection (the one it already has when it is loaded again), so the
+    // default order is the import order, and answers a UUIDv7 `$sequence` (below).
+    let documents = format!(
+        "EXISTS (SELECT 1 FROM platform_database_catalog d WHERE d.project_id = {project} AND d.id = {database} AND d.type = 'documentsdb')"
+    );
+    let sequence = format!(
+        "CASE WHEN {documents} THEN coalesce(
+           (SELECT e.source_sequence FROM platform_data_records e
+            WHERE e.project_id = {project} AND e.database_id = {database} AND e.collection_id = {collection} AND e.id = {id}),
+           (SELECT coalesce(max(s.last_sequence), 0) + 1 FROM platform_record_sequences s
+            WHERE s.project_id = {project} AND s.database_id = {database} AND s.collection_id = {collection}))
+         ELSE {source} END"
+    );
     let scope = Scope { project: &project, database: &database, collection: &collection };
     // A record loaded again with the same sequence is updated in place, the way the reference's
     // `updateDocument` merges the stored document with the supplied one: the members this file
@@ -182,8 +249,15 @@ fn emit(prepared: &Prepared, output: &mut impl Write) -> Result<()> {
         "INSERT INTO platform_data_records (project_id, database_id, collection_id, id, source_sequence, response)";
     let direct =
         format!("{head} VALUES ({identity}, {sequence}, {}) {upsert};", complete(&scope, &literal(&prepared.response)));
+    let document_sequence = format!(
+        "UPDATE platform_data_records SET response = json_set(response, '$.\"$sequence\"', {})
+         WHERE project_id = {project} AND database_id = {database} AND collection_id = {collection} AND id = {id}
+           AND {documents};",
+        literal(&prepared.document_sequence)
+    );
     if direct.len() <= SQL_STATEMENT_BYTES {
         writeln!(output, "{direct}")?;
+        writeln!(output, "{document_sequence}")?;
         return Ok(());
     }
 
@@ -215,6 +289,7 @@ fn emit(prepared: &Prepared, output: &mut impl Write) -> Result<()> {
         complete(&scope, "imported"),
     )?;
     writeln!(output, "DELETE FROM platform_record_import_parts WHERE {filter};")?;
+    writeln!(output, "{document_sequence}")?;
     Ok(())
 }
 
@@ -404,6 +479,34 @@ mod tests {
         assert!(sql.contains("SELECT group_concat(fragment, '') AS imported, count(*) AS parts"), "{sql}");
         assert!(sql.contains("SELECT 0, imported"));
         assert!(sql.contains("WHERE parts = 4 ON CONFLICT"));
+    }
+
+    #[test]
+    fn a_documents_record_takes_the_next_sequence_and_a_stable_uuid_v7() {
+        let sql = sql(RECORD).unwrap();
+        // The internal sequence of a DocumentsDB record follows the import order.
+        assert!(sql.contains("d.type = 'documentsdb')"), "{sql}");
+        assert!(sql.contains("SELECT coalesce(max(s.last_sequence), 0) + 1 FROM platform_record_sequences s"), "{sql}");
+        assert!(sql.contains("ELSE 7 END"), "{sql}");
+        let uuid = document_sequence("2026-01-01T00:00:00.000+00:00", ["p", "d", "c", "r"]);
+        assert!(sql.contains(&format!(r#"json_set(response, '$."$sequence"', '{uuid}')"#)), "{sql}");
+        assert!(uuid_text(&uuid), "{uuid}");
+        // Version 7, RFC 9562 variant, and the creation time in the first 48 bits.
+        assert_eq!(&uuid[14..15], "7");
+        assert!(matches!(&uuid[19..20], "8" | "9" | "a" | "b"), "{uuid}");
+        let millis =
+            u64::from_str_radix(&uuid[..8], 16).unwrap() << 16 | u64::from_str_radix(&uuid[9..13], 16).unwrap();
+        assert_eq!(millis, 1_767_225_600_000);
+        assert_eq!(uuid, document_sequence("2026-01-01T00:00:00.000+00:00", ["p", "d", "c", "r"]));
+        assert_ne!(uuid, document_sequence("2026-01-01T00:00:00.000+00:00", ["p", "d", "c", "other"]));
+    }
+
+    #[test]
+    fn a_documents_export_keeps_its_uuid_sequence() {
+        let input = RECORD.replace(r#""$sequence":"7""#, r#""$sequence":"01a21c46-6697-71a3-afc9-432e32cb43e2""#);
+        let sql = sql(&input).unwrap();
+        assert!(sql.contains("ELSE NULL END"), "{sql}");
+        assert!(sql.contains("'01a21c46-6697-71a3-afc9-432e32cb43e2')"), "{sql}");
     }
 
     #[test]
