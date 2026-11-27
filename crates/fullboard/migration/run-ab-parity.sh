@@ -1761,6 +1761,8 @@ boot_candidate() {
     write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
     exit 1
   fi
+  # _APP_LIMIT_DATABASE_BATCH mirrors the reference checkout's `.env` (1000): the reference
+  # container reads that file, so both sides cap bulk answers and batches alike.
   (
     cd "$WORKER_DIR" || exit 1
     exec env \
@@ -1790,7 +1792,8 @@ boot_candidate() {
       --var _APP_CONSOLE_URL:"http://127.0.0.1:$CANDIDATE_PORT" \
       --var _APP_OPTIONS_FORCE_HTTPS:disabled \
       --var _APP_OPTIONS_ABUSE:disabled \
-      --var _APP_MAINTENANCE_RETENTION_EXECUTION:"$EXECUTION_RETENTION"
+      --var _APP_MAINTENANCE_RETENTION_EXECUTION:"$EXECUTION_RETENTION" \
+      --var _APP_LIMIT_DATABASE_BATCH:1000
   ) >>"$LOG_DIR/candidate.log" 2>&1 &
   CANDIDATE_PID=$!
   if ! wait_for_http "candidate" "$CANDIDATE_URL" "$LOG_DIR/candidate-health.log" "$CANDIDATE_PID"; then
@@ -2763,7 +2766,8 @@ print_plan() {
     printf '  --var _APP_ENV:development \\\n'
     printf '  --var _APP_DOMAIN:127.0.0.1 --var _APP_CONSOLE_DOMAIN:127.0.0.1 --var _APP_MIGRATION_HOST:localhost \\\n'
     printf '  --var _APP_DOMAIN_SITES:%s \\\n' "$SITES_DOMAIN"
-    printf '  --var _APP_CONSOLE_URL:%s --var _APP_OPTIONS_FORCE_HTTPS:disabled --var _APP_OPTIONS_ABUSE:disabled\n' "$candidate_display"
+    printf '  --var _APP_CONSOLE_URL:%s --var _APP_OPTIONS_FORCE_HTTPS:disabled --var _APP_OPTIONS_ABUSE:disabled \\\n' "$candidate_display"
+    printf '  --var _APP_LIMIT_DATABASE_BATCH:1000\n'
     printf 'curl -fsS %s/v1/health/version   # poll until 200\n' "$candidate_display"
   fi
   if [ -n "$PARTITIONS_FILE" ]; then
