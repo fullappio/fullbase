@@ -403,6 +403,8 @@ import. Supported importers:
 | `databases-sql`, `collections-sql`, `records-sql` | database, collection, attribute and index metadata with the fixture sequences, the physical collections, relationships and documents (`seed_database`, `seed_collection`, `seed_record`) |
 | `compute-sql` | functions and sites in the project database with the fixture sequence and dates, the reference response-model default for every absent field (the rule the candidate importer applies), the active and latest deployment links and screenshots exactly as the fixture states them (nothing is inferred from the deployment list), the function's platform `schedules` row, their deployments (`read("any")`, build metadata and status as exported) and their variables (`value` re-encrypted by the `encrypt` filter, the reference team/project permissions) |
 | `rules-sql` | platform `rules` documents with the fixture `$sequence`, ID, domain, type, trigger, redirect, owner and deployment link, their `certificates` row and `ruleRecords` DNS checks |
+| `vcs-sql` | VCS installations in the platform `installations` collection (services loader, project scope) |
+| `site-logs-sql`, `function-executions-sql` | historical site logs and function executions through `Appwrite\Execution\Store` (ClickHouse), with the stored resource and deployment sequences |
 
 `projects-sql` also writes a project's `variables` (`resourceType` `project`).
 `fixtures/merge-project-fixtures.mjs` unions them by `$id` into
@@ -414,7 +416,9 @@ whose `APPWRITE_FUNCTION_PROJECT_ID` shadow variable would change the list that
 or build archive is written to the reference device, so a scenario that
 executes a function, serves a site through its domain or downloads a
 deployment archive cannot pass on the reference from this seed; that is a
-reference-seeder limit, not a candidate result. Further rules:
+reference-seeder limit, not a candidate result. Since §18, `ab-programs.json` gives
+those deployments real artifacts per partition on both sides (reference builds through
+the jobs-service); see §18 for what remains a limit. Further rules:
 
 - A rule belongs to the reference project's own sequence: the fixture's
   `projectInternalId` is the source instance's value and the reference assigns
@@ -1252,3 +1256,122 @@ executions (sites, functions, deployments), in `project-controls.json` (pending 
 decision), in documented candidate privacy and hardening choices (P-01, P-02, P-21, SVG/PNG,
 SMTP private hosts) and in a long tail of single-digit manifests. Evidence:
 `/tmp/opencode/ab-final-2`, outside the repository.
+## 18. Servable seeded deployments — 2026-11-27
+
+§14 classified every scenario that executes a function, serves a site or downloads an
+archive as a reference-seeder limit. That is no longer true. The reference stack the
+runner boots (`docker-compose.yml`, profile `separate`) carries the jobs-service
+orchestrator (`ghcr.io/open-runtimes/orchestrator/orchestrator:5.0.0`), the executor
+(`openruntimes/executor:1.3.7`) and the runtime images `openruntimes/node:v5-22`,
+`v5-24` and `openruntimes/static:v5-1`, all present locally, and a build needs no
+network when the program has no dependencies.
+
+### Mechanism
+
+`crates/fullboard/migration/ab-programs.json` lists, per manifest, what its seeded
+deployments carry. `run-ab-parity.sh` (`install_programs`) applies the entries of a
+partition's manifests to that partition's fresh state, before its candidate boots:
+
+| Entry | Candidate | Reference (`install-reference.php`, inside `appwrite`) |
+|---|---|---|
+| `overlays: ["compute-sql:<fixture>"]` | importer on the partition's D1 state | `seed-reference.sh` with `PARITY_SEED_OVERLAY=1` |
+| `program: "<dir>/<name>"` | `worker-bundle` + `worker-bundle-local` of `<name>.worker.json` | `<name>.reference.cjs` as `index.js`, built through `Deployments::createFromDirectory()` (the path every reference build shares): orchestrator job, runtime `build.sh`, jobs-worker callbacks to `ready` |
+| `site: "<build dir>"` | `site-assets` + `site-assets-local` | real site build of the same directory |
+| `archive: {type, file}` | `compute-archive` + `compute-archive-local` | file at `Deployments::sourcePath()` or `<builds device>/<deployment>/<name>`, the paths `Deployments/Download/Get.php` reads |
+| `reference: "skip"` + `reason` | installed | not installed; the reason is logged |
+| `after: "<manifest>"` | — | — (`ab-partitions.mjs` keeps both in one partition, prerequisite first) |
+| `scheduled: true` | the runner fires `/__scheduled` once after boot and at every minute boundary, as Cloudflare's Cron Trigger would | the reference schedulers run on their own |
+
+After the builds reach `ready`, every document a build touched (the deployment, its
+sibling deployments, the resource and a function's schedule) is put back to its seeded
+value except `buildPath`, until it stays unchanged for three checks (site screenshots
+arrive late). The executor's warm runtimes of the installed deployments are then
+stopped (`Executor::deleteRuntime()`), because a screenshot leaves a site runtime warm
+with the build-time environment (`OPEN_RUNTIMES_STATIC_FALLBACK`). Before every
+reference boot the runner removes the jobs-service job containers
+(`label=managed-by=jobs-service`), their `job-*-workspace` volumes and the executor
+runtimes (`label=openruntimes-executor=exc1`): they survive `compose down`, and a job
+left from an earlier state makes the orchestrator refuse the next build of the same
+deployment with 409 (the cause of `native_archive_submitted_for_functions` 409 in §17).
+
+The reference seeder also loads `vcs-sql` installations (services loader) and
+`site-logs-sql` / `function-executions-sql` records through `Appwrite\Execution\Store`.
+Both sides run with `_APP_MAINTENANCE_RETENTION_EXECUTION=3155760000` so the
+2026-01-01 records stay visible. The plan gains `vcs-sql:vcs-seed.jsonl`,
+`site-logs-sql:site-logs.jsonl` and `function-executions-sql:function-executions.jsonl`.
+
+### Evidence that builds work offline
+
+`/tmp/opencode/cmp4-final2/partitions/p01/seed/install-reference.log`: five Node 22
+functions (`function-event-runtime/program`, 593–594-byte `code.tar.gz`) and the two
+static sites (`site-static-build/a`, 586 bytes; `b`, 359 bytes) built through the
+orchestrator and reached `ready`; `installed 7 item(s): 7 build(s), 0 failed`.
+
+What still cannot be built offline: a Next.js SSR site (`worker-ssr`). The reference
+runs an SSR site through its framework server (`app/config/frameworks.php`, `nextjs`
+`ssr` start command `bash helpers/next-js/server.sh`), which needs a Next.js build and
+`npm install next`; the fixture ships a function-style handler. Those entries are
+`reference: "skip"`, so the SSR scenarios of `worker-runtime`, `project-variables` and
+`compute-runtime-metadata` remain a seed limit.
+
+### Targeted run
+
+Snapshot: candidate `46df479cc4` (bundle SHA-256 `0f7f4aeb…`, newer than every source
+file), reference `f5ceb0b92ad128b13f81110b85f63d044d426654`, plan `ab-seed.plan`
+(143 entries), 14 partitions of `ab-partitions.json`. Every install across the 14
+partitions reached `ready` (`installed … 0 failed` in each
+`partitions/*/seed/install-reference.log`); the three SSR entries were skipped.
+
+```sh
+set -a; . /tmp/opencode/parity.env; set +a
+flock /tmp/opencode/ab-campaign.lock sg docker -c "env _APP_IMAGE=appwrite-parity _APP_VERSION=f5ceb0b9 \
+  FULLBOARD_PARITY_TRACE_DIR=/tmp/opencode/cmp4-trace2 crates/fullboard/migration/run-ab-parity.sh \
+  --out /tmp/opencode/cmp4-final2 --reference-dir /tmp/opencode/appwrite-reference \
+  --reference-port 18080 --candidate-port 18787 --seed-plan crates/fullboard/migration/ab-seed.plan \
+  --partitions crates/fullboard/migration/ab-partitions.json --reference-reset snapshot \
+  --skip-candidate-build --health-timeout 600 --only <the 25 manifests below>"
+```
+
+**Result: 192 passed, 35 failed, 3 blocked of 230 scenarios** in 25 manifests; the
+same manifests in §17 (`/tmp/opencode/ab-final-2`) gave 111 / 99 / 20. Eleven of them
+now pass completely: `deployment-duplicates`, `deployment-downloads`,
+`deployment-uploads`, `function-async`, `function-executions`, `function-sync`,
+`legacy-deployment-downloads`, `native-build-results`, `native-build-uploads`,
+`vcs-installations`, `compute-variables`. This is a candidate-versus-reference result,
+not a parity claim. Evidence: `/tmp/opencode/cmp4-final2` and the traced bodies in
+`/tmp/opencode/cmp4-trace2`, outside the repository.
+
+Remaining failures, by cause:
+
+- Seed limit (SSR, see above): `worker_ssr_domain`, `project_variables_site_*` (2),
+  `compute_runtime_metadata_site_uses_its_runtime_and_deployment`.
+- Environment: a runtime cannot reach the reference API at the endpoint it is given
+  (`APPWRITE_FUNCTION_API_ENDPOINT` is `http://127.0.0.1/v1`, the runtime container's own
+  loopback), so `compute-runtime-api` (2) fails on the reference with 500. The
+  `compute-runtime-metadata` and `compute-descriptors` manifests assert the recipe
+  environment (`_APP_DOMAIN=localhost`, region `migration-a` from the unmerged
+  `runtime-metadata-projects.jsonl`, `_APP_SITES_RUNTIMES` with `node-24`), and
+  `site-preview` (4) expects the recipe Console URL `http://console.proxy-sites.example.com`;
+  the campaign runs with other values, and both sides agree with each other.
+- Reference behaviour: the reference build rewrites the static HTML it serves (the
+  served `index.html` of `site-static-build/a` lacks the fixture's final newline), so
+  `site_static_spa_fallback` misses the fixture SHA-256; clearing the active deployment
+  stores the current time in `deploymentCreatedAt` instead of the requested `''`
+  (Functions/Sites `Deployments/Delete.php` write `''`; a reference bug, not copied);
+  the reference runtime key carries no `iat`, so the fixture program reports
+  `lifetime: null` where the manifest (and the candidate, whose token has `iat`)
+  says 61, which blocks the three follow-up `runtime-keys` scenarios.
+- Candidate gaps: the reference renders its HTML error view for router errors (branded
+  404, preview `general_argument_invalid`, `function_execute_permission_missing`); the
+  candidate's page is not byte-identical or is JSON (`site-static` 3, `site-preview` 1,
+  `worker-runtime` 1). Scheduled executions keep the response body on the candidate;
+  `Workers/Functions.php` never writes `responseBody`, so the reference stores `''`
+  (`function-recurring` 2; the candidate proof `compute-runtime-proof.mjs` asserts the
+  body, so the fix needs that assertion re-cited). Fulltext rule search matches one rule
+  on the candidate and every `imported-*` rule on the reference (`proxy-rules` 2).
+- Fixture: `site-logs.jsonl` names no `trigger`; the reference seeder records `http` (what
+  the router writes), the candidate importer `''` (`site-logs` 3).
+- Pending decision P-01 (hash masking): `function_event_create_user_with_dotted_id`.
+- Manifest versus state: `compute-catalog` totals (2) count fewer deployments than
+  `deployment-mutations-compute.jsonl` seeds (§14); `proxy_graphql_delete` expects 200
+  where both sides answer 204.
