@@ -1527,6 +1527,6 @@ The 27 remaining differences are all classified; none is an open candidate defec
 Candidate-only evidence on the frozen bundle family: local proof campaign 96 passed and the 3
 remaining failures were stale proof expectations, fixed and re-run green
 (`database-relation-join-proof`, `fuzz-http`, `http-core-proof`); Worker unit tests 285/285;
-migration unit tests 113/113; Console screenshot lane 33/33 (`/tmp/opencode/console-shots-8`).
+migration unit tests 113/113; Console screenshot lane 33/33 on the frozen bundle `60fbacaf…` (`/tmp/opencode/console-shots-final`).
 This is the local campaign of RFC §3. It is not a deployment, and it does not prove network-
 only behaviour (TLS edge, Spectrum, global propagation, real third-party delivery).
