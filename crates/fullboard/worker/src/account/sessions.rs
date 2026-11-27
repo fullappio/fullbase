@@ -55,6 +55,10 @@ pub(super) struct StoredSession {
     provider_credentials: Option<String>,
     user_name: String,
     device_id: Option<String>,
+    /// The stored session secret digest, selected only where the reference's
+    /// `sensitive` `secret` rule is visible (an API key, `Response.php:669-677`).
+    #[serde(default)]
+    pub(super) secret_digest: Option<String>,
 }
 
 pub(super) fn matches(method: &Method, path: &str) -> bool {

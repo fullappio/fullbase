@@ -57,7 +57,7 @@
         "/sessions/0/providerUid": "local-provider-subject-a",
         "/sessions/0/providerAccessToken": "synthetic-session-provider-access-a",
         "/sessions/0/providerRefreshToken": "synthetic-session-provider-refresh-a",
-        "/sessions/0/secret": ""
+        "/sessions/0/secret": "6d8299ac4139852c64759e11411c6cae847d2497d240f0f4c65b36720c3dcb12"
       }
     },
     {

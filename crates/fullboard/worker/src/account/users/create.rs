@@ -265,15 +265,15 @@ fn hash_options(format: Format, body: &Input, hash: &str) -> std::result::Result
             }
             let parsed = PasswordHash::new(hash).map_err(|_| invalid_hash)?;
             Params::try_from(&parsed).map_err(|_| invalid_hash)?;
-            json!({"memory_cost":65536,"time_cost":4,"threads":3})
+            json!({"type":"argon2","memory_cost":65536,"time_cost":4,"threads":3})
         }
         Format::Bcrypt => {
             if !valid_bcrypt(hash) {
                 return Err(invalid_hash);
             }
-            json!({"cost":8})
+            json!({"type":"bcrypt","cost":8})
         }
-        Format::Md5 => json!({}),
+        Format::Md5 => json!({"type":"md5"}),
         Format::Sha => {
             let version = body.password_version.as_deref().filter(|value| !value.is_empty()).unwrap_or("sha256");
             if !matches!(
@@ -305,7 +305,7 @@ fn hash_options(format: Format, body: &Input, hash: &str) -> std::result::Result
             {
                 return Err(invalid_hash);
             }
-            json!({"iteration_count_log2":8,"portable_hashes":false})
+            json!({"type":"phpass","iteration_count_log2":8,"portable_hashes":false})
         }
         Format::Scrypt => {
             let salt = body.password_salt.as_deref().unwrap_or_default();
@@ -328,7 +328,7 @@ fn hash_options(format: Format, body: &Input, hash: &str) -> std::result::Result
             if !(16..=128).contains(&length) {
                 return Err(("passwordLength", "Value must be between 16 and 128"));
             }
-            json!({"salt":salt,"costCpu":cpu,"costMemory":memory,"costParallel":parallel,"length":length})
+            json!({"type":"scrypt","costCpu":cpu,"costMemory":memory,"costParallel":parallel,"length":length,"salt":salt})
         }
         Format::ScryptModified => {
             let decode = |value: &str, required, field| {
@@ -348,7 +348,7 @@ fn hash_options(format: Format, body: &Input, hash: &str) -> std::result::Result
             decode(salt, true, "passwordSalt")?;
             decode(separator, false, "passwordSaltSeparator")?;
             decode(signer, true, "passwordSignerKey")?;
-            json!({"salt":salt,"saltSeparator":separator,"signerKey":signer})
+            json!({"type":"scryptMod","salt":salt,"saltSeparator":separator,"signerKey":signer})
         }
     };
     Ok(options.to_string())

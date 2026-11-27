@@ -9,10 +9,14 @@
 //   - passkey administration (list/get/update/delete), with no fabricated admin create route
 //   - impersonation capability, credential redaction and project isolation
 //   - sessions, memberships, targets, JWTs, tokens, identities, audit rows and delete cascades
-//   - privacy findings P-01/P-02/P-05/P-14: no verifier or hash options in any admin
-//     response, no third-party OAuth tokens on admin reads, no targets in event
-//     payloads, push identifiers masked, old e-mail ownership released on change,
-//     and Cache-Control: private, no-store on every sensitive response
+//   - owner decisions 2 and 3 (P-01/P-02, docs/product-decisions.md): a project
+//     key reads the stored verifier, algorithm and hash options and the sealed
+//     third-party OAuth tokens, as the reference's credential rules send them
+//     (src/Appwrite/Utopia/Response.php:680-682, app/controllers/shared/api.php:366-394);
+//     an impersonating actor gets the redacted defaults
+//   - privacy findings P-05/P-14: no targets in event payloads, push identifiers
+//     masked, old e-mail ownership released on change, and Cache-Control:
+//     private, no-store on every sensitive response
 //
 // Run after building the Worker and applying the migrations in a fresh local state:
 //
@@ -27,7 +31,7 @@
 // The proof owns its D1 directory and removes it before every run.
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
@@ -58,6 +62,20 @@ const passed = (scenario) => scenarios.push({ id: "users-admin-proof:" + scenari
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const query = (value) => "queries%5B%5D=" + encodeURIComponent(JSON.stringify(value));
 const iso = (ms) => new Date(ms).toISOString();
+
+// The auth-secrets envelope, implemented independently as in auth-secrets-proof.mjs:
+// AES-256-GCM under sha256("appwrite cloudflare auth storage v1\0" + key), bound to
+// [project, user, purpose, record].
+function seal({ project: owner, user, purpose, record, value }) {
+  const key = createHash("sha256")
+    .update(Buffer.concat([Buffer.from("appwrite cloudflare auth storage v1\0"), Buffer.from(secret)]))
+    .digest();
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  cipher.setAAD(Buffer.from(JSON.stringify([owner, user, purpose, record])));
+  const data = Buffer.concat([cipher.update(value, "utf8"), cipher.final(), cipher.getAuthTag()]);
+  return JSON.stringify({ version: 1, nonce: nonce.toString("base64"), data: data.toString("base64") });
+}
 
 // Reference: Users/Http/Users/Sessions/Create.php returns `Store::encode()` of
 // `{id: userId, secret}`, which the client presents unchanged as its session.
@@ -158,8 +176,32 @@ try {
 
   const sensitive = (result, label) =>
     assert.equal(result.cacheControl, "private, no-store", "Cache-Control for " + label);
-  const redactedUser = (user, label) => {
-    assert.equal(user.password, "", label + " password");
+  const storedCredentials = async (user, label, scope) => {
+    const row = await scalar(
+      "SELECT password_hash AS hash, password_algorithm AS algorithm, password_options AS options, password_changed_at_ms AS changed FROM platform_users WHERE project_id=? AND id=?",
+      scope,
+      user.$id,
+    );
+    assert.ok(row, label + " stored user");
+    // `password => null` for an account that never had one is sent as `null`
+    // before any credential rule (`isset()`, Response.php:620-623).
+    return { ...row, never: row.hash === null && row.changed === null };
+  };
+  // Owner decision 2 (P-01): a project key reads the stored credential fields
+  // (Response.php:680-682; shared/api.php:388-394 exempts every non-OAuth2 key).
+  const credentialUser = async (user, label, scope = project) => {
+    const row = await storedCredentials(user, label, scope);
+    assert.equal(user.password, row.never ? null : (row.hash ?? ""), label + " password");
+    assert.equal(user.hash, row.algorithm, label + " hash");
+    assert.deepEqual(user.hashOptions, row.options === "{}" ? [] : JSON.parse(row.options), label + " hashOptions");
+    if (row.algorithm !== "sha" && row.options !== "{}") {
+      assert.equal(user.hashOptions.type, row.algorithm, label + " hashOptions type");
+    }
+  };
+  // Impersonation sends the credential rule defaults (Response.php:680-682).
+  const redactedUser = async (user, label, scope = project) => {
+    const row = await storedCredentials(user, label, scope);
+    assert.equal(user.password, row.never ? null : "", label + " password");
     assert.equal(user.hash, "", label + " hash");
     assert.deepEqual(user.hashOptions, [], label + " hashOptions");
   };
@@ -225,8 +267,7 @@ try {
   assert.equal(created.body.name, "Proof User");
   assert.equal(created.body.status, true);
   assert.deepEqual(created.body.labels, []);
-  redactedUser(created.body, "create");
-  noVerifierMaterial(created, "create");
+  await credentialUser(created.body, "create");
   sensitive(created, "create");
   assert.equal(created.body.targets.length, 2);
   assert.equal(created.body.emailVerification, false);
@@ -240,16 +281,14 @@ try {
 
   let response = await request(project, writeKey, "/v1/users/proof-user");
   assert.equal(response.status, 200);
-  redactedUser(response.body, "get");
-  noVerifierMaterial(response, "get");
+  await credentialUser(response.body, "get");
   sensitive(response, "get");
 
   response = await request(project, writeKey, "/v1/users?search=Proof%20User");
   assert.equal(response.status, 200);
   assert.equal(response.body.total, 1);
   assert.equal(response.body.users[0].$id, "proof-user");
-  redactedUser(response.body.users[0], "list");
-  noVerifierMaterial(response, "list");
+  await credentialUser(response.body.users[0], "list");
   sensitive(response, "list");
 
   response = await request(
@@ -271,7 +310,7 @@ try {
   });
   assert.equal(response.status, 200);
   assert.equal(response.body.name, "Renamed Proof");
-  redactedUser(response.body, "name");
+  await credentialUser(response.body, "name");
   sensitive(response, "name");
 
   response = await request(project, writeKey, "/v1/users/proof-user/labels", {
@@ -280,7 +319,7 @@ try {
   });
   assert.equal(response.status, 200);
   assert.deepEqual(response.body.labels, ["vip", "pro"]);
-  redactedUser(response.body, "labels");
+  await credentialUser(response.body, "labels");
   sensitive(response, "labels");
 
   response = await request(project, writeKey, "/v1/users/proof-user/prefs", {
@@ -303,7 +342,7 @@ try {
     response = await request(project, writeKey, `/v1/users/proof-user/${path}`, { method: "PATCH", body });
     assert.equal(response.status, 200, path + ": " + JSON.stringify(response.body));
     assert.equal(response.body[field], true, path);
-    redactedUser(response.body, path);
+    await credentialUser(response.body, path);
     sensitive(response, path);
   }
   passed("create_list_get_update");
@@ -315,21 +354,21 @@ try {
       path: "md5",
       password: "144fa7eaa4904e8ee120651997f70dcc",
       hash: "md5",
-      options: {},
+      options: { type: "md5" },
     },
     {
       id: "hash-bcrypt",
       path: "bcrypt",
       password: "$2a$15$xX/myGbFU.ZSKHSi6EHdBOySTdYm8QxBLXmOPHrYMwV0mHRBBSBOq",
       hash: "bcrypt",
-      options: { cost: 8 },
+      options: { type: "bcrypt", cost: 8 },
     },
     {
       id: "hash-argon2",
       path: "argon2",
       password: "$argon2i$v=19$m=20,t=3,p=2$YXBwd3JpdGU$A/54i238ed09ZR4NwlACU5XnkjNBZU9QeOEuhjLiexI",
       hash: "argon2",
-      options: { memory_cost: 65536, time_cost: 4, threads: 3 },
+      options: { type: "argon2", memory_cost: 65536, time_cost: 4, threads: 3 },
     },
     {
       id: "hash-argon2id",
@@ -337,7 +376,7 @@ try {
       password:
         "$argon2id$v=19$m=65536,t=4,p=3$azFVSGhPaXVBYnZMblNRaw$Pzm3TowCIbab0S5GL2id3OhZMexfFvutVSDoZ8D/Z8o",
       hash: "argon2",
-      options: { memory_cost: 65536, time_cost: 4, threads: 3 },
+      options: { type: "argon2", memory_cost: 65536, time_cost: 4, threads: 3 },
     },
     {
       id: "hash-sha",
@@ -354,7 +393,7 @@ try {
       password:
         "3fdef49701bc4cfaacd551fe017283513284b4731e6945c263246ef948d3cf63b5d269c31fd697246085111a428245e24a4ddc6b64c687bc60a8910dbafc1d5b",
       hash: "scrypt",
-      options: { salt: "appwrite", costCpu: 16384, costMemory: 13, costParallel: 2, length: 64 },
+      options: { type: "scrypt", costCpu: 16384, costMemory: 13, costParallel: 2, length: 64, salt: "appwrite" },
       extra: { passwordSalt: "appwrite", passwordCpu: 16384, passwordMemory: 13, passwordParallel: 2, passwordLength: 64 },
     },
     {
@@ -362,7 +401,7 @@ try {
       path: "phpass",
       password: "$P$Br387rwferoKN7uwHZqNMu98q3U8RO.",
       hash: "phpass",
-      options: { iteration_count_log2: 8, portable_hashes: false },
+      options: { type: "phpass", iteration_count_log2: 8, portable_hashes: false },
     },
     {
       id: "hash-scrypt-modified",
@@ -370,6 +409,7 @@ try {
       password: "UlM7JiXRcQhzAGlaonpSqNSLIz475WMddOgLjej5De9vxTy48K6WtqlEzrRFeK4t0COfMhWCb8wuMHgxOFCHFQ==",
       hash: "scryptMod",
       options: {
+        type: "scryptMod",
         salt: "UxLMreBr6tYyjQ==",
         saltSeparator: "Bw==",
         signerKey: "XyEKE9RcTDeLEsL/RjwPDBv/RqDl8fb3gpYEOQaPihbxf1ZAtSOHCjuAAa7Q3oHpCYhXSN9tizHgVOwn6krflQ==",
@@ -381,6 +421,9 @@ try {
       },
     },
   ];
+  // Each hash constructor stores `type` first, except Sha's
+  // (crates/extension/src/auth/hashes.rs:200-203, 288, 354-357, 430-433, 535-540, 725-728, 960-963);
+  // PHPass's `random_state` is a process seed the Worker never stores.
   for (const fixture of hashes) {
     response = await request(project, writeKey, `/v1/users/${fixture.path}`, {
       method: "POST",
@@ -393,8 +436,7 @@ try {
       },
     });
     assert.equal(response.status, 201, fixture.path + ": " + JSON.stringify(response.body));
-    redactedUser(response.body, fixture.path);
-    noVerifierMaterial(response, fixture.path);
+    await credentialUser(response.body, fixture.path);
     sensitive(response, fixture.path);
     const stored = await scalar(
       "SELECT password_hash AS hash, password_algorithm AS algorithm, password_options AS options FROM platform_users WHERE project_id=? AND id=?",
@@ -406,13 +448,13 @@ try {
     assert.deepEqual(JSON.parse(stored.options), fixture.options, fixture.path + " options");
     response = await request(project, writeKey, `/v1/users/${fixture.id}`);
     assert.equal(response.status, 200);
-    redactedUser(response.body, fixture.id);
+    await credentialUser(response.body, fixture.id);
     const session = await login(project, `${fixture.id}@example.com`, "appwrite");
     assert.equal(session.status, 201, fixture.id + " login: " + JSON.stringify(session.body));
     assert.equal(session.body.userId, fixture.id);
   }
   response = await request(project, writeKey, "/v1/users/hash-scrypt-modified");
-  redactedUser(response.body, "scrypt-modified upgrade");
+  await credentialUser(response.body, "scrypt-modified upgrade");
   const upgraded = await scalar(
     "SELECT password_hash AS hash, password_algorithm AS algorithm FROM platform_users WHERE project_id=? AND id=?",
     project,
@@ -453,8 +495,7 @@ try {
     body: { password: "Second-pass-5678" },
   });
   assert.equal(response.status, 200, JSON.stringify(response.body));
-  redactedUser(response.body, "password rotation");
-  noVerifierMaterial(response, "password rotation");
+  await credentialUser(response.body, "password rotation");
   sensitive(response, "password rotation");
   const rotated = await scalar(
     "SELECT password_hash AS hash, password_algorithm AS algorithm FROM platform_users WHERE project_id=? AND id=?",
@@ -476,7 +517,7 @@ try {
     body: { password: "" },
   });
   assert.equal(response.status, 200);
-  redactedUser(response.body, "password cleared");
+  await credentialUser(response.body, "password cleared");
   sensitive(response, "password cleared");
   const cleared = await scalar(
     "SELECT password_hash AS hash FROM platform_users WHERE project_id=? AND id=?",
@@ -516,7 +557,7 @@ try {
     },
   });
   assert.equal(response.status, 201, JSON.stringify(response.body));
-  redactedUser(response.body, "policy create");
+  await credentialUser(response.body, "policy create", policyProject);
   sensitive(response, "policy create");
   response = await request(policyProject, policyWriteKey, "/v1/users/policy-user/password", {
     method: "PATCH",
@@ -530,7 +571,7 @@ try {
       body: { password },
     });
     assert.equal(response.status, 200, JSON.stringify(response.body));
-    redactedUser(response.body, "policy password");
+    await credentialUser(response.body, "policy password", policyProject);
     sensitive(response, "policy password");
   }
   response = await request(policyProject, policyWriteKey, "/v1/users/policy-user/password", {
@@ -624,7 +665,7 @@ try {
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.equal(response.body.email, "proof-contact-new@example.com");
   assert.equal(response.body.emailVerification, false);
-  redactedUser(response.body, "email update");
+  await credentialUser(response.body, "email update");
   sensitive(response, "email update");
   const updatedEmailTarget = response.body.targets.find((target) => target.$id === contactEmailTarget.$id);
   assert.equal(updatedEmailTarget.identifier, "proof-contact-new@example.com");
@@ -667,7 +708,7 @@ try {
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.equal(response.body.phone, "+16175551215");
   assert.equal(response.body.phoneVerification, false);
-  redactedUser(response.body, "phone update");
+  await credentialUser(response.body, "phone update");
   sensitive(response, "phone update");
   const updatedPhoneTarget = response.body.targets.find((target) => target.$id === contactPhoneTarget.$id);
   assert.equal(updatedPhoneTarget.identifier, "+16175551215");
@@ -794,19 +835,22 @@ try {
   response = await request(project, undefined, "/v1/users", { headers: actorHeaders });
   assert.equal(response.status, 200);
   assert.ok(response.body.users.some((user) => user.$id === "proof-target"));
-  assert.ok(response.body.users.every((user) => user.password === "" && user.hash === ""));
-  assert.ok(response.body.users.every((user) => Array.isArray(user.hashOptions) && user.hashOptions.length === 0));
+  // The impersonator's discovery read hides every credential field
+  // (app/controllers/shared/api.php:373-386).
+  for (const user of response.body.users) {
+    await redactedUser(user, "impersonator list " + user.$id);
+  }
+  noVerifierMaterial(response, "impersonator list");
 
   response = await request(project, undefined, "/v1/users/proof-target", { headers: actorHeaders });
   assert.equal(response.status, 200);
+  await redactedUser(response.body, "impersonator get");
   assert.equal(response.body.password, "");
-  assert.equal(response.body.hash, "");
-  assert.deepEqual(response.body.hashOptions, []);
+  noVerifierMaterial(response, "impersonator get");
 
   response = await request(project, writeKey, "/v1/users/proof-target");
   assert.equal(response.status, 200);
-  redactedUser(response.body, "write key get");
-  noVerifierMaterial(response, "write key get");
+  await credentialUser(response.body, "write key get");
 
   response = await request(project, undefined, "/v1/users/proof-target/name", {
     method: "PATCH",
@@ -962,7 +1006,7 @@ try {
     },
   });
   assert.equal(response.status, 201);
-  redactedUser(response.body, "mfa user create");
+  await credentialUser(response.body, "mfa user create");
   sensitive(response, "mfa user create");
   await request(project, writeKey, "/v1/users/proof-mfa/verification", {
     method: "PATCH",
@@ -975,7 +1019,7 @@ try {
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa", { method: "PATCH", body: { mfa: true } });
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.equal(response.body.mfa, true);
-  redactedUser(response.body, "mfa update");
+  await credentialUser(response.body, "mfa update");
   sensitive(response, "mfa update");
   const mfaSession = await request(project, writeKey, "/v1/users/proof-mfa/sessions", { method: "POST" });
   assert.equal(mfaSession.status, 201);
@@ -1357,8 +1401,9 @@ try {
   assert.equal((await request(project, writeKey, "/v1/users/proof-mfa/logs")).status, 404);
   passed("audit_rows");
 
-  // 13. P-01/P-05: no verifier material and no push device credentials in any
-  // admin read, and no targets in any user event payload.
+  // 13. P-01/P-05: the key reads the stored credential fields (owner decision 2),
+  // no push device credentials in any admin read, and no targets in any user
+  // event payload.
   response = await request(project, writeKey, "/v1/users", {
     method: "POST",
     body: {
@@ -1370,8 +1415,7 @@ try {
     },
   });
   assert.equal(response.status, 201, JSON.stringify(response.body));
-  redactedUser(response.body, "privacy create");
-  noVerifierMaterial(response, "privacy create");
+  await credentialUser(response.body, "privacy create");
   sensitive(response, "privacy create");
   const privacyPush = "privacy-device-token-qrst";
   await stmt(
@@ -1393,8 +1437,7 @@ try {
   const maskedPush = (body) => body.targets.find((target) => target.providerType === "push");
   response = await request(project, writeKey, "/v1/users/proof-privacy");
   assert.equal(response.status, 200);
-  redactedUser(response.body, "privacy get");
-  noVerifierMaterial(response, "privacy get");
+  await credentialUser(response.body, "privacy get");
   sensitive(response, "privacy get");
   assert.equal(maskedPush(response.body).identifier, "push:qrst");
   assert.equal(response.body.targets.find((target) => target.providerType === "email").identifier, "proof-privacy@example.com");
@@ -1402,8 +1445,7 @@ try {
   response = await request(project, writeKey, "/v1/users?search=proof-privacy@example.com");
   assert.equal(response.status, 200);
   assert.equal(response.body.total, 1);
-  redactedUser(response.body.users[0], "privacy list");
-  noVerifierMaterial(response, "privacy list");
+  await credentialUser(response.body.users[0], "privacy list");
   sensitive(response, "privacy list");
   assert.equal(maskedPush(response.body.users[0]).identifier, "push:qrst");
   assert.ok(!response.text.includes(privacyPush), "list response has no push token");
@@ -1413,7 +1455,7 @@ try {
     body: { labels: ["privacy"] },
   });
   assert.equal(response.status, 200, JSON.stringify(response.body));
-  redactedUser(response.body, "privacy labels");
+  await credentialUser(response.body, "privacy labels");
   sensitive(response, "privacy labels");
   const updateEvent = await scalar(
     "SELECT payload FROM platform_outbox WHERE project_id=? AND event='users.proof-privacy.update.labels' ORDER BY id DESC LIMIT 1",
@@ -1432,9 +1474,11 @@ try {
   assert.equal("targets" in JSON.parse(createEvent.payload), false, "create event has no targets");
   passed("privacy_redaction");
 
-  // 14. P-02: admin session and identity reads never decrypt third-party OAuth
-  // tokens. The rows deliberately hold unsealed values, so a decrypt attempt
-  // would fail the request instead of returning a 200.
+  // 14. P-02 (owner decision 3): a project key, read-only included, reads the
+  // sealed third-party OAuth tokens of a user's sessions and identities, as the
+  // reference's credential rules send them (Model/Session.php:61-81,
+  // Model/Identity.php:55-83, Response.php:680-682; shared/api.php:388-394 exempts
+  // keys from `setHideCredentials`). An impersonating actor gets empty fields.
   response = await request(project, writeKey, "/v1/users", {
     method: "POST",
     body: {
@@ -1455,7 +1499,13 @@ try {
   await db.batch([
     stmt(
       "UPDATE platform_sessions SET provider_credentials=? WHERE project_id=? AND user_id=? AND id=?",
-      JSON.stringify(oauthTokens),
+      seal({
+        project,
+        user: "proof-oauth",
+        purpose: "session-provider",
+        record: oauthSession.body.$id,
+        value: JSON.stringify(oauthTokens),
+      }),
       project,
       "proof-oauth",
       oauthSession.body.$id,
@@ -1469,20 +1519,33 @@ try {
       "proof-oauth-uid",
       "proof-oauth@example.com",
       "{}",
-      JSON.stringify(oauthTokens),
+      seal({
+        project,
+        user: "proof-oauth",
+        purpose: "identity",
+        record: "proof-oauth-identity",
+        value: JSON.stringify(oauthTokens),
+      }),
     ),
   ]);
+  const storedDigest = (
+    await scalar(
+      "SELECT secret_digest AS digest FROM platform_sessions WHERE project_id=? AND id=?",
+      project,
+      oauthSession.body.$id,
+    )
+  ).digest;
   for (const key of [writeKey, readKey]) {
     response = await request(project, key, "/v1/users/proof-oauth/sessions");
     assert.equal(response.status, 200, JSON.stringify(response.body));
-    assert.ok(response.body.sessions.length >= 1);
-    for (const item of response.body.sessions) {
-      assert.equal(item.providerAccessToken, "");
-      assert.equal(item.providerRefreshToken, "");
-    }
-    for (const token of Object.values(oauthTokens)) {
-      assert.ok(!response.text.includes(token), "admin session list leaks " + token);
-    }
+    const listed = response.body.sessions.find((item) => item.$id === oauthSession.body.$id);
+    assert.ok(listed, "oauth session listed");
+    assert.equal(listed.providerAccessToken, oauthTokens.providerAccessToken);
+    assert.equal(listed.providerRefreshToken, oauthTokens.providerRefreshToken);
+    // `secret` is `sensitive`, shown to a key (Model/Session.php:186-193,
+    // Response.php:669-677): the stored hash, never the raw session secret.
+    assert.equal(listed.secret, storedDigest);
+    assert.match(listed.secret, /^[0-9a-f]{64}$/);
     sensitive(response, "oauth session list");
   }
   for (const key of [writeKey, readKey]) {
@@ -1493,15 +1556,24 @@ try {
     );
     assert.equal(response.status, 200, JSON.stringify(response.body));
     assert.equal(response.body.total, 1);
-    assert.equal(response.body.identities[0].providerAccessToken, "");
-    assert.equal(response.body.identities[0].providerRefreshToken, "");
-    assert.equal(response.body.identities[0].providerIdToken, "");
-    for (const token of Object.values(oauthTokens)) {
-      assert.ok(!response.text.includes(token), "admin identity list leaks " + token);
-    }
+    assert.equal(response.body.identities[0].providerAccessToken, oauthTokens.providerAccessToken);
+    assert.equal(response.body.identities[0].providerRefreshToken, oauthTokens.providerRefreshToken);
+    assert.equal(response.body.identities[0].providerIdToken, oauthTokens.providerIdToken);
     sensitive(response, "oauth identity list");
   }
-  passed("oauth_token_redaction");
+  // Impersonation sends the credential rule defaults (Response.php:680-682).
+  response = await request(project, undefined, "/v1/account/identities", {
+    headers: { ...actorHeaders, "x-appwrite-impersonate-user-id": "proof-oauth" },
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.equal(response.body.total, 1);
+  assert.equal(response.body.identities[0].providerAccessToken, "");
+  assert.equal(response.body.identities[0].providerRefreshToken, "");
+  assert.equal(response.body.identities[0].providerIdToken, "");
+  for (const token of Object.values(oauthTokens)) {
+    assert.ok(!response.text.includes(token), "impersonated identity list leaks " + token);
+  }
+  passed("oauth_tokens_for_keys");
 
   // 15. P-14: a corrected e-mail releases the old address and its ownership row,
   // unless an OAuth identity still claims it.

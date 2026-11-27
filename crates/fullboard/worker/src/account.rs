@@ -28,7 +28,7 @@ mod lifecycle;
 pub(crate) mod mfa;
 pub(crate) mod oauth2;
 mod passkeys;
-mod password;
+pub(crate) mod password;
 mod password_change;
 mod phone;
 pub(crate) mod policy;

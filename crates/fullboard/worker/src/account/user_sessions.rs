@@ -170,7 +170,7 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant<'_>) 
     };
     let rows = db
         .prepare(format!(
-            "SELECT s.id, s.created_at_ms, s.expires_at_ms, s.response, s.provider_credentials,
+            "SELECT s.id, s.created_at_ms, s.expires_at_ms, s.response, s.provider_credentials, s.secret_digest,
                 coalesce(json_extract(u.account_profile, '$.name'), '') AS user_name
          FROM platform_sessions s JOIN platform_users u ON (u.project_id, u.id) = (s.project_id, s.user_id)
          WHERE s.project_id = ?1 AND s.user_id = ?2 AND {KEY}
@@ -184,10 +184,28 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant<'_>) 
     let count = if total { rows.len() } else { 0 };
     let sessions = rows
         .into_iter()
-        // Privacy finding P-02: an admin key never receives third-party OAuth
-        // tokens for another user. The owner reads them on /v1/account/sessions;
-        // this route keeps the empty token fields the session model requires.
-        .map(|row| sessions::render_record(request, &locale, grant.user, None, row))
+        // A key reads the provider tokens, as the reference's `credential`
+        // rules send them outside impersonation (`Response.php:680-682`,
+        // `app/controllers/shared/api.php:388-394`; owner decision 3, P-02), and
+        // the stored secret, which the `sensitive` rule shows to a key
+        // (`Model/Session.php:186-193`, `Response.php:669-677`): `XList.php:62`
+        // lists the user's stored session documents, whose `secret` is the hash.
+        .map(|mut row| {
+            let digest = row.secret_digest.take();
+            let mut model = sessions::render_with_provider_credentials(
+                request,
+                env,
+                &locale,
+                grant.project,
+                grant.user,
+                None,
+                row,
+            )?;
+            if let Some(digest) = digest {
+                model["secret"] = json!(digest);
+            }
+            Ok(model)
+        })
         .collect::<Result<Vec<_>>>()?;
     sessions::private_json(&json!({"total": count, "sessions": sessions}), 200)
 }

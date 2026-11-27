@@ -126,16 +126,15 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant) -> R
         Grant::Owner(_) => (format!("EXISTS ({ACTIVE_ACCOUNT})"), "i.user_id=?2"),
         Grant::Key { .. } => (format!("EXISTS ({KEY_ACTIVE})"), "1"),
     };
-    // Privacy finding P-02: provider credentials are sealed per identity record.
-    // Only the owning account session may decrypt them. An admin key gets the
-    // identity shape with empty token fields; the reference scope for third-party
-    // tokens is account ownership, never a project key such as users.read.
-    // The reference hides the same fields from an impersonating actor.
-    let response = match (grant, impersonated) {
-        (Grant::Owner(_), false) => "json_set(i.response,'$._sealed',i.credentials)",
-        (Grant::Owner(_), true) | (Grant::Key { .. }, _) => {
-            "json_set(i.response,'$.providerAccessToken','','$.providerRefreshToken','','$.providerIdToken','')"
-        }
+    // Provider credentials are sealed per identity record. The owner and a
+    // project key read them, as the reference's `credential` rules send them
+    // (`Model/Identity.php:61-83`, `Response.php:680-682`): `users.read` hides
+    // credentials except for a key (`app/controllers/shared/api.php:388-394`).
+    // An impersonating actor gets the rule defaults. Owner decision 3 (P-02).
+    let response = if impersonated {
+        "json_set(i.response,'$.providerAccessToken','','$.providerRefreshToken','','$.providerIdToken','')"
+    } else {
+        "json_set(i.response,'$._sealed',i.credentials)"
     };
     // The row columns are authoritative for the identity contract; a stored
     // response imported before those fields existed must not hide them.

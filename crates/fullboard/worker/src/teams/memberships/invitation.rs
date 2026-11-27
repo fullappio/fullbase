@@ -426,7 +426,9 @@ pub(super) async fn accept(
             .bind_refs(identity.iter().chain([
                 &D1Type::Text(&profile),
                 &D1Type::Integer(i32::from(reset_credentials)),
-                &D1Type::Text(r#"{"memory_cost":65536,"time_cost":4,"threads":3}"#),
+                // `User::revokeCredentials`: `new Argon2()`'s options, `type` included
+                // (src/Appwrite/Utopia/Database/Documents/User.php:528-532).
+                &D1Type::Text(r#"{"type":"argon2","memory_cost":65536,"time_cost":4,"threads":3}"#),
                 &D1Type::Text(*kind),
             ]))?,
         );

@@ -82,8 +82,12 @@ impl State {
     }
 }
 
-pub(super) fn current_options() -> &'static str {
-    r#"{"memory_cost":7168,"time_cost":5,"threads":1}"#
+/// `$proofForPassword->getHash()->getOptions()` of the reference
+/// (`app/init/resources/request.php:108-113`): the `Argon2` constructor stores
+/// `type` first, then the three setters overwrite the costs
+/// (`crates/extension/src/auth/hashes.rs:200-203`).
+pub(crate) fn current_options() -> &'static str {
+    r#"{"type":"argon2","memory_cost":7168,"time_cost":5,"threads":1}"#
 }
 
 fn current_hasher() -> Argon2<'static> {

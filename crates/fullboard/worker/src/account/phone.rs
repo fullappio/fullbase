@@ -198,8 +198,8 @@ async fn issue_token(request: &mut Request, env: &Env) -> Result<Response> {
             let created = db
                 .prepare(
                     "INSERT INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,
-                        prefs,account_profile,membership_roles,email)
-                     SELECT p.id,?2,1,0,1,'{}',?3,'[]',NULL
+                        prefs,account_profile,membership_roles,email,password_options)
+                     SELECT p.id,?2,1,0,1,'{}',?3,'[]',NULL,?5
                      FROM platform_projects p
                      WHERE p.id=?1 AND p.rest_enabled=1 AND p.account_enabled=1
                        AND NOT EXISTS (SELECT 1 FROM platform_users
@@ -211,6 +211,8 @@ async fn issue_token(request: &mut Request, env: &Env) -> Result<Response> {
                     &D1Type::Text(&id),
                     &D1Type::Text(&profile.to_string()),
                     &D1Type::Text(&input.phone),
+                    // `hashOptions` of the reference account (`Modules/Account/Base.php:432-433`).
+                    &D1Type::Text(super::password::current_options()),
                 ])?
                 .first::<String>(Some("id"))
                 .await?;

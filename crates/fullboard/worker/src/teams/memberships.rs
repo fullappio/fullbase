@@ -403,14 +403,16 @@ impl Invitee {
         };
         writes.push(db.prepare(format!(
             "INSERT INTO platform_users (project_id,id,enabled,password_reset_required,minimum_factors,prefs,
-                                         account_profile,email,registration_nonce)
-             SELECT ?1,?9,1,0,1,'{{}}',?10,nullif(?11,''),?12
+                                         account_profile,email,registration_nonce,password_options)
+             SELECT ?1,?9,1,0,1,'{{}}',?10,nullif(?11,''),?12,'{options}'
              FROM platform_teams t JOIN platform_projects p ON p.id = t.project_id
              WHERE t.project_id = ?1 AND t.id = ?8 AND {AUTHORIZED} AND {OWNER} AND p.auth_policy = ?13
                AND NOT EXISTS (SELECT 1 FROM platform_identity_emails e WHERE e.project_id = ?1 AND e.email = nullif(?11,''))
                AND (?2 = '' OR ?1 = 'console' OR coalesce(json_extract(p.auth_policy,'$.limit'),0) = 0
                     OR (SELECT count(*) FROM platform_users WHERE project_id = ?1) < json_extract(p.auth_policy,'$.limit'))
              ON CONFLICT DO NOTHING",
+            // `hashOptions` of the reference invitee (`Memberships/Create.php:264-265`).
+            options = crate::account::password::current_options(),
         )).bind_refs(grant.bindings().iter().chain([
             &D1Type::Text(team), &D1Type::Text(&self.id), &D1Type::Text(&account.profile), &D1Type::Text(&self.email),
             &D1Type::Text(nonce), &D1Type::Text(&account.policy),

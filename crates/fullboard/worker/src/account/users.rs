@@ -26,22 +26,50 @@ use crate::{
 /// session proof for admin mode), `?3` the route scope and `?4` the request time.
 const KEY_ACTIVE: project::GrantedAt = project::GrantedAt { proof: "?2", scopes: "json_array(?3)", now: "?4" };
 
-/// Admin user projection. The verifier never leaves D1 (privacy finding P-01):
-/// `password`, `hash` and `hashOptions` stay in the model for SDK shape
-/// compatibility but are always empty. Push targets are device credentials, so
-/// their identifier is reduced to `push:last4` (privacy finding P-05).
-const USER_MODEL: &str = r#"json_set(
+/// Push targets are device credentials in every admin projection, so their
+/// identifier is reduced to `push:last4` (privacy finding P-05).
+macro_rules! user_model {
+    ($credentials:literal) => {
+        concat!(
+            r#"json_set(
     json_set(account_profile, '$.targets', (
         SELECT coalesce(json_group_array(
             CASE WHEN json_extract(value, '$.providerType') = 'push'
                  THEN json_set(value, '$.identifier',
                       'push:' || substr(json_extract(value, '$.identifier'), -4))
                  ELSE json(value) END), json('[]'))
-        FROM json_each(account_profile, '$.targets'))),
-    '$.password', '',
+        FROM json_each(account_profile, '$.targets'))),"#,
+            $credentials,
+            r#"
+    '$.impersonatorUserId', json_extract(account_profile, '$.impersonatorUserId'))"#
+        )
+    };
+}
+
+/// Admin user projection with the credential fields, as the reference's
+/// `User` model sends them (`credential` rules, `Response.php:680-682`): the
+/// stored verifier, its algorithm and the options the hash constructor stored.
+/// An empty option object is PHP's `[]`. An account that never had a password
+/// stores `password => null`, which `Response::output` sends as `null` before
+/// any credential rule (`isset()`, `Response.php:620-623`); a cleared password
+/// is the reference's `''` (`Users/Password/Update.php:101-104`), kept here as
+/// `NULL` with a change time. Owner decision 2 (P-01) in
+/// `docs/product-decisions.md`.
+const USER_MODEL: &str = user_model!(
+    r#"
+    '$.password', CASE WHEN password_hash IS NULL AND password_changed_at_ms IS NULL THEN NULL
+                       ELSE coalesce(password_hash, '') END,
+    '$.hash', password_algorithm,
+    '$.hashOptions', CASE WHEN password_options = '{}' THEN json('[]') ELSE json(password_options) END,"#
+);
+/// The same projection with the credential rules at their defaults, which the
+/// reference sends under `setHideCredentials(true)` or impersonation.
+const REDACTED_MODEL: &str = user_model!(
+    r#"
+    '$.password', CASE WHEN password_hash IS NULL AND password_changed_at_ms IS NULL THEN NULL ELSE '' END,
     '$.hash', '',
-    '$.hashOptions', json('[]'),
-    '$.impersonatorUserId', json_extract(account_profile, '$.impersonatorUserId'))"#;
+    '$.hashOptions', json('[]'),"#
+);
 /// Event projection for every admin user event. Targets carry e-mail, phone and
 /// push device credentials, none of which belong in webhook or function
 /// payloads (privacy findings P-04/P-05).
@@ -80,7 +108,7 @@ impl Grant {
     }
 
     fn read_model(&self) -> &'static str {
-        USER_MODEL
+        if self.show_credentials { USER_MODEL } else { REDACTED_MODEL }
     }
 }
 
@@ -147,6 +175,12 @@ impl<'a> Route<'a> {
                 impersonating = true;
             }
         }
+        // `app/controllers/shared/api.php:366-394`: credentials are hidden under
+        // impersonation and for a `users.read` grant without `users.write`,
+        // except a key (every key type but OAuth2, which this Worker does not
+        // issue). The privileged grants here are keys and console members whose
+        // admin roles all hold `users.write` (`app/config/roles.php:186-196`);
+        // a project session reaching `UserDiscovery` has no privileged proof.
         let show_credentials = !credential.is_empty() && !impersonating;
         let grant = Grant {
             project,
