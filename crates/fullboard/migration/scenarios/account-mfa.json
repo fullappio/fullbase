@@ -321,7 +321,8 @@
         "/mfa": true
       },
       "normalize_json_pointers": [
-        "/$updatedAt"
+        "/$updatedAt",
+        "/accessedAt"
       ]
     },
     {
@@ -342,7 +343,8 @@
         "/mfa": false
       },
       "normalize_json_pointers": [
-        "/$updatedAt"
+        "/$updatedAt",
+        "/accessedAt"
       ]
     },
     {

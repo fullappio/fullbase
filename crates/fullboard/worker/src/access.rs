@@ -396,9 +396,11 @@ async fn admin_access(request: &Request, db: &D1Database, scope: Scope, project:
     if granted.is_none() {
         return Ok(Access::Denied(Denial::Unauthorized));
     }
-    let Some(user) = session::resolve(request, db, "console").await? else {
+    let Some(mut user) = session::resolve(request, db, "console").await? else {
         return Ok(Access::Denied(Denial::Unauthorized));
     };
+    // Admin mode records the console user's activity on the platform users.
+    user.record_access(db).await?;
     Ok(Access::Granted { project: project.to_owned(), session: Some(user), key_digest: None })
 }
 
@@ -773,17 +775,22 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         });
     }
 
-    if let Some(denial) = project_enabled(&settings, scope, service)? {
-        return Ok(Access::Denied(denial));
-    }
     let session = match jwt_user {
         Some(user) => user,
         None => session::resolve(request, &db, project).await?,
     };
-    let session = match session {
+    let mut session = match session {
         Some(user) => impersonate_target(request, &db, project, user, scope).await?,
         None => None,
     };
+    // The reference records the user's activity (step 6) before the service,
+    // protocol, scope, status and factor checks (steps 7-13).
+    if let Some(user) = session.as_mut() {
+        user.record_access(&db).await?;
+    }
+    if let Some(denial) = project_enabled(&settings, scope, service)? {
+        return Ok(Access::Denied(denial));
+    }
     let role = if session.is_some() { "users" } else { "guests" };
     let permitted = match scope {
         Scope::Public

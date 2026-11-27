@@ -97,7 +97,7 @@
       "headers": { "X-Appwrite-Project": "parity-jwt-a" },
       "headers_from_capture": { "X-Appwrite-JWT": "project_jwt" },
       "expected_status": 200,
-      "normalize_json_pointers": ["/accessedAt"]
+      "normalize_json_pointers": ["/accessedAt", "/$updatedAt"]
     },
     {
       "id": "jwt-sessionless-foreign-project",

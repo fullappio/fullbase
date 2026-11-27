@@ -451,7 +451,8 @@
       },
       "normalize_json_pointers": [
         "/$updatedAt",
-        "/passwordUpdate"
+        "/passwordUpdate",
+        "/accessedAt"
       ]
     },
     {
@@ -469,7 +470,8 @@
       },
       "normalize_json_pointers": [
         "/$updatedAt",
-        "/passwordUpdate"
+        "/passwordUpdate",
+        "/accessedAt"
       ]
     },
     {

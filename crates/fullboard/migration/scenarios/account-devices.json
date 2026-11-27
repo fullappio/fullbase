@@ -347,7 +347,11 @@
       },
       "expect_json": {
         "/$id": "device-two"
-      }
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/accessedAt"
+      ]
     },
     {
       "id": "device_get_by_exact_id",
@@ -504,7 +508,11 @@
       },
       "expect_json": {
         "/$id": "device-one"
-      }
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/accessedAt"
+      ]
     },
     {
       "id": "device_renew_reissues_device",

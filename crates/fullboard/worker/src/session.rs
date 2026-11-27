@@ -69,7 +69,56 @@ impl SessionUser {
     pub fn credential_expired(&self, now: u64) -> bool {
         self.jwt_expires_at_ms.is_some_and(|expiry| now >= expiry)
     }
+
+    /// Records the user's activity like `app/controllers/shared/api.php` (step 6):
+    /// at most once per `APP_USER_ACCESS` (24 h), never for an impersonated
+    /// request, before any scope, status or factor check. The stored document
+    /// gets `accessedAt` and, through the reference's `updateDocument`, a new
+    /// `$updatedAt`; the request's own copy only gets `accessedAt`, which is what
+    /// the reference's in-memory user carries for the rest of the request. The
+    /// `WHERE` repeats the 24 h bound, so concurrent requests write once, which
+    /// is what the reference's `tryWithKey` lock achieves.
+    pub async fn record_access(&mut self, db: &D1Database) -> Result<()> {
+        if self.impersonated_by.is_some() {
+            return Ok(());
+        }
+        let Ok(serde_json::Value::Object(mut profile)) =
+            serde_json::from_str::<serde_json::Value>(&self.account_profile)
+        else {
+            return Ok(());
+        };
+        let now = Date::now().as_millis() as i64;
+        let accessed = profile
+            .get("accessedAt")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map_or(0, |date| date.timestamp_millis());
+        if accessed >= now - USER_ACCESS_MS {
+            return Ok(());
+        }
+        let timestamp = crate::account::iso(now)?;
+        db.prepare(
+            "UPDATE platform_users
+                SET account_profile = json_set(account_profile, '$.accessedAt', ?3, '$.\"$updatedAt\"', ?3)
+              WHERE project_id = ?1 AND id = ?2
+                AND coalesce(unixepoch(json_extract(account_profile, '$.accessedAt')), 0) < ?4",
+        )
+        .bind_refs([
+            &D1Type::Text(&self.project_id),
+            &D1Type::Text(&self.user_id),
+            &D1Type::Text(&timestamp),
+            &D1Type::Real(((now - USER_ACCESS_MS) / 1000) as f64),
+        ])?
+        .run()
+        .await?;
+        profile.insert("accessedAt".to_owned(), serde_json::Value::String(timestamp));
+        self.account_profile = serde_json::Value::Object(profile).to_string();
+        Ok(())
+    }
 }
+
+/// `APP_USER_ACCESS` in `app/init/constants.php`: 24 hours.
+const USER_ACCESS_MS: i64 = 24 * 60 * 60 * 1000;
 
 pub async fn resolve(request: &Request, db: &D1Database, project: &str) -> Result<Option<SessionUser>> {
     let Some(credential) = credential(request, project)? else {
