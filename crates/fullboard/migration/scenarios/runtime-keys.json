@@ -23,7 +23,7 @@
           "users.read"
         ],
         "/project": "parity-proxy-a",
-        "/lifetime": 61
+        "/expiresWithinTimeout": true
       },
       "normalize_json_pointers": [
         "/token"

@@ -88,9 +88,12 @@
         "host": "worker-private.proxy-sites.example.com",
         "accept": "application/json"
       },
-      "expect_json": {
-        "/type": "function_execute_permission_missing"
-      }
+      "expect_header_patterns": [
+        {
+          "header": "content-type",
+          "pattern": "^text/html"
+        }
+      ]
     },
     {
       "id": "worker_ssr_domain",

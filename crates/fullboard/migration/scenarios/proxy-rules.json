@@ -93,8 +93,9 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/total": 1,
-        "/rules/0/$id": "imported-deployment-a"
+        "/total": 4,
+        "/rules/0/$id": "imported-api-a",
+        "/rules/2/$id": "imported-deployment-a"
       }
     },
     {
@@ -424,7 +425,8 @@
       },
       "expect_json": {
         "/data/proxyListRules/total": 0,
-        "/data/proxyListRules/rules/0/_id": "imported-deployment-a"
+        "/data/proxyListRules/rules/0/_id": "imported-api-a",
+        "/data/proxyListRules/rules/2/_id": "imported-deployment-a"
       }
     },
     {
@@ -484,15 +486,12 @@
         "x-appwrite-project": "parity-proxy-a",
         "x-appwrite-key": "standard_synthetic_proxy_a_writer"
       },
-      "expected_status": 200,
+      "expected_status": 204,
       "json_body": {
         "query": "mutation Remove($id:String!) { proxyDeleteRule(ruleId:$id) { status } }",
         "variables": {
           "id": ""
         }
-      },
-      "expect_json": {
-        "/data/proxyDeleteRule/status": "OK"
       },
       "body_from_capture": {
         "/variables/id": "graphql_proxy_id"

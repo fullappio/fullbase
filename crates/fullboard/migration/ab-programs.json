@@ -117,6 +117,9 @@
     "native-build-results.json": {
       "after": "native-build-uploads.json"
     },
+    "native-build-cleanup.json": {
+      "after": "native-build-results.json"
+    },
     "deployment-downloads.json": {
       "after": "deployment-uploads.json"
     }

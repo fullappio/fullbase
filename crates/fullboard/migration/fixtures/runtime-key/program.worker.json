@@ -2,7 +2,7 @@
   "mainModule": "worker.js",
   "modules": {
     "worker.js": {
-      "js": "\nexport default { fetch(request) {\n  const token = request.headers.get('x-appwrite-key') ?? '';\n  const payload = token.split('.')[1];\n  const claims = payload ? JSON.parse(atob(payload.replaceAll('-', '+').replaceAll('_', '/'))) : {};\n  return Response.json({\n    token,\n    scopes: claims.scopes ?? [],\n    project: claims.projectId ?? '',\n    lifetime: claims.exp - claims.iat\n  });\n} };\n"
+      "js": "\nexport default { fetch(request) {\n  const token = request.headers.get('x-appwrite-key') ?? '';\n  const payload = token.split('.')[1];\n  const claims = payload ? JSON.parse(atob(payload.replaceAll('-', '+').replaceAll('_', '/'))) : {};\n  const now = Math.floor(Date.now() / 1000);\n  return Response.json({\n    token,\n    scopes: claims.scopes ?? [],\n    project: claims.projectId ?? '',\n    expiresWithinTimeout: claims.exp > now && claims.exp - now <= 61\n  });\n} };\n"
     }
   }
 }

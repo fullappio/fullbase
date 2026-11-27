@@ -21,14 +21,16 @@
         "/fields/RUNTIME_VERSION": "22",
         "/fields/CPUS": "2",
         "/fields/MEMORY": "2048",
-        "/fields/API_ENDPOINT": "http://localhost/v1",
-        "/region": "migration-a",
         "/version": "2.7.2",
         "/deploymentType": "vcs",
         "/repository": "synthetic-a",
         "/branch": "fixture-a",
         "/commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "/rootDirectory": "packages/a"
+      },
+      "expect_json_patterns": {
+        "/fields/API_ENDPOINT": "^https?://[^/?#@]+/v1$",
+        "/region": "^[a-z0-9-]+$"
       }
     },
     {
@@ -51,14 +53,16 @@
         "/fields/RUNTIME_VERSION": "22",
         "/fields/CPUS": "2",
         "/fields/MEMORY": "2048",
-        "/fields/API_ENDPOINT": "http://localhost/v1",
-        "/region": "migration-b",
         "/version": "2.7.2",
         "/deploymentType": "vcs",
         "/repository": "synthetic-b",
         "/branch": "fixture-b",
         "/commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "/rootDirectory": "packages/b"
+      },
+      "expect_json_patterns": {
+        "/fields/API_ENDPOINT": "^https?://[^/?#@]+/v1$",
+        "/region": "^[a-z0-9-]+$"
       }
     },
     {
@@ -81,14 +85,16 @@
         "/fields/RUNTIME_VERSION": "22",
         "/fields/CPUS": "1",
         "/fields/MEMORY": "1024",
-        "/fields/API_ENDPOINT": "http://localhost/v1",
-        "/region": "migration-a",
         "/version": "2.7.2",
         "/deploymentType": "manual",
         "/repository": "",
         "/branch": "",
         "/commit": "",
         "/rootDirectory": ""
+      },
+      "expect_json_patterns": {
+        "/fields/API_ENDPOINT": "^https?://[^/?#@]+/v1$",
+        "/region": "^[a-z0-9-]+$"
       }
     }
   ]

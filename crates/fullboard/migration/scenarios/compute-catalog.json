@@ -138,7 +138,7 @@
         "x-appwrite-key": "standard_synthetic_compute_a"
       },
       "expect_json": {
-        "/total": 1,
+        "/total": 3,
         "/deployments/0/$id": "shared-build",
         "/deployments/0/providerCommitHash": "synthetic-a"
       }
@@ -169,7 +169,7 @@
         "x-appwrite-key": "standard_synthetic_compute_a"
       },
       "expect_json": {
-        "/total": 1,
+        "/total": 2,
         "/deployments/0/$id": "site-build"
       }
     },

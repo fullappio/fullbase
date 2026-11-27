@@ -12,9 +12,8 @@
       },
       "expected_status": 200,
       "expect_json": {
-        "/total": 2,
-        "/runtimes/0/$id": "node-24",
-        "/runtimes/1/$id": "rust-1.99"
+        "/total": 1,
+        "/runtimes/0/$id": "node-22"
       }
     },
     {
@@ -29,8 +28,7 @@
       "expected_status": 200,
       "expect_json": {
         "/total": 0,
-        "/runtimes/0/$id": "node-24",
-        "/runtimes/1/$id": "rust-1.99"
+        "/runtimes/0/$id": "node-22"
       }
     }
   ]

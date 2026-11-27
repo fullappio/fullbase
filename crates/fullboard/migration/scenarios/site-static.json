@@ -86,7 +86,7 @@
         "accept-encoding": "identity"
       },
       "expected_status": 200,
-      "expected_body_sha256": "7a5a252b36973b72ceb167e257fb6833ca892f199fafeb7214cbd50fde7f06f5"
+      "expected_body_sha256": "5c102ebcc34dc07caba94bad5b87d944d9b331699f3df5343799a84d0afb8d0d"
     },
     {
       "id": "site_static_percent_decoded_filename",

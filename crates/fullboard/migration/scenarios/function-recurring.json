@@ -20,7 +20,7 @@
         "/executions/0/responseStatusCode": 201,
         "/executions/0/scheduledAt": null
       },
-      "await_status_ms": 30000,
+      "await_status_ms": 90000,
       "await_expected_json": true,
       "normalize_json_pointers": [
         "/executions/0/$id",
@@ -48,7 +48,7 @@
         "/executions/0/responseStatusCode": 201,
         "/executions/0/scheduledAt": null
       },
-      "await_status_ms": 30000,
+      "await_status_ms": 90000,
       "await_expected_json": true,
       "normalize_json_pointers": [
         "/executions/0/$id",

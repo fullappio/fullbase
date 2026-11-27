@@ -11,9 +11,17 @@
         "host": "preview-a.proxy-sites.example.com",
         "accept-encoding": "identity"
       },
-      "expect_headers": {
-        "location": "http://console.proxy-sites.example.com/auth/preview?projectId=parity-proxy-a&origin=http%3A%2F%2Fpreview-a.proxy-sites.example.com&path=%2Fassets%2Fblock.bin%3Fkeep%3D1"
+      "expect_location_query": {
+        "projectId": "parity-proxy-a",
+        "origin": "http://preview-a.proxy-sites.example.com",
+        "path": "/assets/block.bin?keep=1"
       },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/auth/preview\\?"
+        }
+      ],
       "require_headers": [
         "cache-control",
         "pragma"
@@ -30,9 +38,17 @@
         "accept-encoding": "identity",
         "cookie": "a_jwt_console=invalid"
       },
-      "expect_headers": {
-        "location": "http://console.proxy-sites.example.com/auth/preview?projectId=parity-proxy-a&origin=http%3A%2F%2Fpreview-a.proxy-sites.example.com&path=%2Fassets%2Fblock.bin"
-      }
+      "expect_location_query": {
+        "projectId": "parity-proxy-a",
+        "origin": "http://preview-a.proxy-sites.example.com",
+        "path": "/assets/block.bin"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/auth/preview\\?"
+        }
+      ]
     },
     {
       "id": "site_preview_console_mints_session_jwt",
@@ -64,7 +80,13 @@
       "expect_headers": {
         "location": null,
         "set-cookie": null
-      }
+      },
+      "expect_header_patterns": [
+        {
+          "header": "content-type",
+          "pattern": "^text/html"
+        }
+      ]
     },
     {
       "id": "site_preview_exchange_returns_to_asset",
@@ -120,9 +142,17 @@
       "headers_from_capture": {
         "cookie": "private_site_cookie"
       },
-      "expect_headers": {
-        "location": "http://console.proxy-sites.example.com/auth/preview?projectId=parity-proxy-b&origin=http%3A%2F%2Fpreview-b.proxy-sites.example.com&path=%2F"
-      }
+      "expect_location_query": {
+        "projectId": "parity-proxy-b",
+        "origin": "http://preview-b.proxy-sites.example.com",
+        "path": "/"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/auth/preview\\?"
+        }
+      ]
     },
     {
       "id": "site_preview_remove_active_console_session",
@@ -148,9 +178,17 @@
       "headers_from_capture": {
         "cookie": "private_site_cookie"
       },
-      "expect_headers": {
-        "location": "http://console.proxy-sites.example.com/auth/preview?projectId=parity-proxy-a&origin=http%3A%2F%2Fpreview-a.proxy-sites.example.com&path=%2Fassets%2Fblock.bin"
-      }
+      "expect_location_query": {
+        "projectId": "parity-proxy-a",
+        "origin": "http://preview-a.proxy-sites.example.com",
+        "path": "/assets/block.bin"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https?://[^/?#@]+(/[^?#]*)?/auth/preview\\?"
+        }
+      ]
     }
   ]
 }

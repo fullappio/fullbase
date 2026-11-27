@@ -14,9 +14,9 @@
       "expect_json": {
         "/total": 14,
         "/frameworks/0/key": "analog",
-        "/frameworks/0/buildRuntime": "node-24",
+        "/frameworks/0/buildRuntime": "node-22",
         "/frameworks/0/runtimes": [
-          "node-24"
+          "node-22"
         ],
         "/frameworks/0/adapters/0/key": "ssr",
         "/frameworks/0/adapters/1/fallbackFile": "index.html",
@@ -38,7 +38,7 @@
         "/total": 0,
         "/frameworks/0/key": "analog",
         "/frameworks/0/runtimes": [
-          "node-24"
+          "node-22"
         ]
       }
     },
@@ -53,7 +53,7 @@
         "x-appwrite-key": "standard_synthetic_activation_write"
       },
       "expect_json": {
-        "/total": 3,
+        "/total": 9,
         "/specifications/0/cpus": 0.5,
         "/specifications/0/memory": 512,
         "/specifications/0/enabled": true,

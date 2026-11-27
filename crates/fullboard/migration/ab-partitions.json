@@ -2,7 +2,7 @@
   "schema": "fullboard.ab-partitions/1",
   "generated_by": "node crates/fullboard/migration/ab-partitions.mjs",
   "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
-  "inputs_sha256": "c40bfb6ed33b96eb433ba4ebda1566f0ce5fea57ab1247055670ba3c7144e412",
+  "inputs_sha256": "461dff9b86be03a38ab152c4ef03b52b94b2d6ec35ee32b6d263f8b221a6519c",
   "summary": {
     "manifests": 124,
     "partitions": 16,
@@ -140,31 +140,32 @@
     {
       "id": "p05",
       "manifests": [
-        "compute-catalog.json",
-        "compute-descriptors.json",
-        "database-transaction-nested-relationships.json",
-        "database-transaction-upserts.json",
-        "function-sync.json"
+        "database-relationship-updates.json",
+        "database-transaction-operations.json",
+        "function-executions.json",
+        "native-build-uploads.json",
+        "native-build-results.json",
+        "native-build-cleanup.json"
       ]
     },
     {
       "id": "p06",
+      "manifests": [
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "database-relationships.json",
+        "database-transaction-queries.json",
+        "function-recurring.json"
+      ]
+    },
+    {
+      "id": "p07",
       "manifests": [
         "compute-variables.json",
         "database-relationship-peer-events.json",
         "database-transaction-dependent-upserts.json",
         "deployment-uploads.json",
         "deployment-downloads.json"
-      ]
-    },
-    {
-      "id": "p07",
-      "manifests": [
-        "database-relationships.json",
-        "database-transaction-queries.json",
-        "function-recurring.json",
-        "native-build-uploads.json",
-        "native-build-results.json"
       ]
     },
     {
@@ -179,10 +180,9 @@
     {
       "id": "p09",
       "manifests": [
-        "database-relationship-updates.json",
-        "database-transaction-operations.json",
-        "function-executions.json",
-        "native-build-cleanup.json"
+        "database-transaction-nested-relationships.json",
+        "database-transaction-upserts.json",
+        "function-sync.json"
       ]
     },
     {
@@ -1604,7 +1604,8 @@
         "legacy-deployment-downloads.json",
         "native-build-results.json",
         "native-build-uploads.json"
-      ]
+      ],
+      "after": "native-build-results.json"
     },
     "native-build-results.json": {
       "writes": [
