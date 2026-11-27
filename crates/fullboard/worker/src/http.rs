@@ -1,6 +1,6 @@
 use serde::Serialize;
 use serde_json::json;
-use worker::{Env, Headers, Request, Response, Result, Url};
+use worker::{Env, Headers, Request, Response, ResponseBody, Result, Url};
 
 use crate::compat;
 use crate::observability::{ErrorCategory, REQUEST_ID_HEADER, Timer, error_log};
@@ -164,6 +164,107 @@ pub fn with_request_id(mut response: Response, request_id: &str) -> Result<Respo
     let headers = mutable_headers(response.headers(), name, value)?;
     let (builder, body) = response.into_parts();
     Ok(builder.with_headers(headers).body(body))
+}
+
+/// The reference renders every model datetime through `DateTime::formatTz()`
+/// (`Y-m-d\TH:i:s.vP`), so a UTC stamp reads `+00:00`. The Worker stores the
+/// `Z` form `Date.prototype.toISOString()`, SQLite `strftime` and the importers
+/// write; only the wire form changes, so stored rows, indexes and keyset cursors
+/// keep comparing the text they always did.
+pub(crate) fn wire_datetime(value: &str) -> Option<String> {
+    utc_stem(value, "Z").map(|stem| format!("{stem}+00:00"))
+}
+
+/// The stored `Z` form of a wire stamp a client sends back, for a filter that
+/// compares stored text.
+pub(crate) fn stored_datetime(value: &str) -> Option<String> {
+    utc_stem(value, "+00:00").map(|stem| format!("{stem}Z"))
+}
+
+/// `YYYY-MM-DDTHH:MM:SS` with an optional `.fraction`, followed by `zone`.
+fn utc_stem<'a>(value: &'a str, zone: &str) -> Option<&'a str> {
+    const SHAPE: &[u8; 19] = b"0000-00-00T00:00:00";
+    let stem = value.strip_suffix(zone)?;
+    let bytes = stem.as_bytes();
+    let (fixed, fraction) = bytes.split_at_checked(SHAPE.len())?;
+    let fixed = fixed.iter().zip(SHAPE).all(|(byte, shape)| match shape {
+        b'0' => byte.is_ascii_digit(),
+        _ => byte == shape,
+    });
+    let fraction = match fraction {
+        [] => true,
+        [b'.', digits @ ..] => (1..=9).contains(&digits.len()) && digits.iter().all(u8::is_ascii_digit),
+        _ => false,
+    };
+    (fixed && fraction).then_some(stem)
+}
+
+/// The system keys every reference model renders as a datetime. A record
+/// attribute key cannot start with `$`, so these never name client data.
+const WIRE_DATETIME_KEYS: [&str; 2] = ["\"$createdAt\":\"", "\"$updatedAt\":\""];
+
+/// Rewrites the `$createdAt`/`$updatedAt` values of a compact JSON body to the
+/// reference's `+00:00` form, at any depth: top-level models, list items,
+/// nested related rows, transaction staging and GraphQL envelopes alike.
+///
+/// The match is structural. A key is matched only right after `{` or `,`, and
+/// inside a JSON string every `"` is escaped, so text a client stored can never
+/// look like one of these keys. Values that are not a `Z` stamp stay as they are.
+fn wire_datetimes(body: &[u8]) -> Option<Vec<u8>> {
+    let mut output: Option<Vec<u8>> = None;
+    let mut copied = 0;
+    let mut cursor = 0;
+    while let Some(offset) = body[cursor..].windows(2).position(|pair| pair == b"\"$") {
+        let start = cursor + offset;
+        cursor = start + 2;
+        if start == 0 || !matches!(body[start - 1], b'{' | b',') {
+            continue;
+        }
+        let Some(key) = WIRE_DATETIME_KEYS.iter().find(|key| body[start..].starts_with(key.as_bytes())) else {
+            continue;
+        };
+        let value_start = start + key.len();
+        let Some(length) = body[value_start..].iter().position(|byte| *byte == b'"') else { break };
+        let value_end = value_start + length;
+        let Some(wire) = std::str::from_utf8(&body[value_start..value_end]).ok().and_then(wire_datetime) else {
+            continue;
+        };
+        let output = output.get_or_insert_with(|| Vec::with_capacity(body.len() + 64));
+        output.extend_from_slice(&body[copied..value_start]);
+        output.extend_from_slice(wire.as_bytes());
+        copied = value_end;
+        cursor = value_end;
+    }
+    output.map(|mut output| {
+        output.extend_from_slice(&body[copied..]);
+        output
+    })
+}
+
+/// Applies [`wire_datetimes`] to a buffered JSON response, the one boundary
+/// every REST and GraphQL answer leaves through. Status, headers and the rest
+/// of the body are kept byte for byte; streams and other media types pass.
+pub fn wire_response_datetimes(response: Response) -> Result<Response> {
+    let json = response
+        .headers()
+        .get("content-type")?
+        .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("application/json"));
+    if !json {
+        return Ok(response);
+    }
+    let ResponseBody::Body(bytes) = response.body() else { return Ok(response) };
+    let Some(rewritten) = wire_datetimes(bytes) else { return Ok(response) };
+    let mut response = response;
+    // A body rewritten here is longer than one a handler may have measured.
+    if response.headers().has("content-length")? {
+        let length = rewritten.len().to_string();
+        if response.headers_mut().set("content-length", &length).is_err() {
+            let headers = mutable_headers(response.headers(), "content-length", &length)?;
+            response = response.with_headers(headers);
+        }
+    }
+    let (builder, _) = response.into_parts();
+    Ok(builder.body(ResponseBody::Body(rewritten)))
 }
 
 /// A mutable copy of an immutable header set, with the correlation header set.
@@ -993,6 +1094,36 @@ mod tests {
     use super::*;
 
     const ID: &str = "proof-request-0001";
+
+    #[test]
+    fn datetimes_use_the_reference_offset_on_the_wire_only() {
+        assert_eq!(wire_datetime("2026-02-01T00:00:00.000Z").as_deref(), Some("2026-02-01T00:00:00.000+00:00"));
+        assert_eq!(wire_datetime("2026-02-01T00:00:00Z").as_deref(), Some("2026-02-01T00:00:00+00:00"));
+        assert_eq!(stored_datetime("2026-02-01T00:00:00.000+00:00").as_deref(), Some("2026-02-01T00:00:00.000Z"));
+        for value in [
+            "",
+            "Z",
+            "2026-02-01",
+            "2026-02-01T00:00:00.000+00:00",
+            "2026-02-01 00:00:00.000Z",
+            "x2026-02-01T00:00:00Z",
+        ] {
+            assert_eq!(wire_datetime(value), None, "{value}");
+        }
+        assert_eq!(stored_datetime("2026-02-01T00:00:00.000+02:00"), None);
+    }
+
+    #[test]
+    fn body_rewrite_touches_only_system_datetime_keys() {
+        let body = br#"{"$id":"a","$createdAt":"2026-02-01T00:00:00.000Z","note":"\"$createdAt\":\"2026-02-01T00:00:00.000Z\"","when":"2026-02-01T00:00:00.000Z","parent":{"$updatedAt":"2026-02-02T00:00:00.000Z","$createdAt":""},"rows":[{"$updatedAt":"2026-02-03T00:00:00.000+00:00"}]}"#;
+        let rewritten = String::from_utf8(wire_datetimes(body).expect("rewritten")).expect("utf-8");
+        assert_eq!(
+            rewritten,
+            r#"{"$id":"a","$createdAt":"2026-02-01T00:00:00.000+00:00","note":"\"$createdAt\":\"2026-02-01T00:00:00.000Z\"","when":"2026-02-01T00:00:00.000Z","parent":{"$updatedAt":"2026-02-02T00:00:00.000+00:00","$createdAt":""},"rows":[{"$updatedAt":"2026-02-03T00:00:00.000+00:00"}]}"#
+        );
+        assert!(wire_datetimes(br#"{"total":0,"rows":[]}"#).is_none());
+        assert!(wire_datetimes(br#"["$createdAt","2026-02-01T00:00:00.000Z"]"#).is_none());
+    }
 
     #[test]
     fn server_error_line_has_the_seven_field_contract() {

@@ -390,6 +390,28 @@ impl RecordColumn {
     }
 }
 
+/// Record stamps and `datetime` attributes are stored as `Z` text and answered
+/// as `+00:00` (`crate::http::wire_datetime`). A comparison against a value a
+/// client read back from a response compares the stored form, so the two spellings
+/// of one instant match and order the same way.
+/// Transactions keep the same `Z` text for their stamps in `platform_transactions`;
+/// their `expiresAt` is rendered by `MODEL` in the wire form already, so a `Z`
+/// value is turned into `+00:00` there instead.
+fn stored_datetime_form(attribute: &str, catalog: Catalog<'_>) -> Option<fn(&str) -> Option<String>> {
+    let stored: fn(&str) -> Option<String> = crate::http::stored_datetime;
+    if matches!(catalog, Catalog::Transactions) {
+        return match attribute {
+            "$createdAt" | "$updatedAt" => Some(stored),
+            "expiresAt" => Some(crate::http::wire_datetime),
+            _ => None,
+        };
+    }
+    let (columns, _) = catalog.record_fields()?;
+    (matches!(attribute, "$createdAt" | "$updatedAt")
+        || columns.iter().any(|column| column.key == attribute && column.kind == "datetime" && column.available()))
+    .then_some(stored)
+}
+
 pub(crate) const STORED_FIELDS: &[&str] =
     &["$id", "$sequence", "$databaseId", "$collectionId", "$tableId", "$createdAt", "$updatedAt", "$permissions"];
 
@@ -1367,7 +1389,7 @@ impl<'a> QueryPlan<'a> {
         });
     }
 
-    fn compile(&mut self, query: Wire, depth: usize) -> Result<String, QueryError> {
+    fn compile(&mut self, mut query: Wire, depth: usize) -> Result<String, QueryError> {
         if depth > 12 {
             return Err(QueryError::Invalid);
         }
@@ -1467,6 +1489,27 @@ impl<'a> QueryPlan<'a> {
         }
 
         let field = Field::parse(&query.attribute, self.catalog)?;
+        if let Some(stored_form) = stored_datetime_form(&query.attribute, self.catalog)
+            && matches!(
+                query.method.as_str(),
+                "equal"
+                    | "notEqual"
+                    | "lessThan"
+                    | "lessThanEqual"
+                    | "greaterThan"
+                    | "greaterThanEqual"
+                    | "between"
+                    | "notBetween"
+            )
+        {
+            for value in &mut query.values {
+                if let Value::String(text) = value
+                    && let Some(stored) = stored_form(text)
+                {
+                    *text = stored;
+                }
+            }
+        }
         if field.kind.spatial().is_some() || field.kind.vector().is_some() {
             if query.values.is_empty() && matches!(query.method.as_str(), "isNull" | "isNotNull") {
                 return Ok(format!("{} IS {}NULL", field.sql(), if query.method == "isNull" { "" } else { "NOT " }));

@@ -30,7 +30,7 @@ const NOW: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
 const MAX_OPERATIONS: u32 = 100;
 const TIMESTAMP: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const MODEL: &str = r#"json_object('$id',id,'$createdAt',created_at,'$updatedAt',updated_at,
-    'status',status,'operations',operations,'expiresAt',strftime('%Y-%m-%dT%H:%M:%fZ',expires_at_ms/1000.0,'unixepoch'))"#;
+    'status',status,'operations',operations,'expiresAt',strftime('%Y-%m-%dT%H:%M:%f+00:00',expires_at_ms/1000.0,'unixepoch'))"#;
 
 pub struct Route<'a> {
     family: Family,

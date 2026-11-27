@@ -871,6 +871,21 @@ fn parse_wkt_rings(text: &str) -> Option<Vec<Value>> {
     (!rings.is_empty()).then_some(rings)
 }
 
+/// A stored `datetime` value (or each element of a `datetime` array) as
+/// `Database::decode()` answers it: the `datetime` filter decodes through
+/// `DateTime::formatTz()`, so the wire reads `+00:00` while the row keeps `Z`.
+pub(crate) fn wire_datetime_value(value: &mut Value) {
+    match value {
+        Value::String(text) => {
+            if let Some(wire) = crate::http::wire_datetime(text) {
+                *text = wire;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(wire_datetime_value),
+        _ => {}
+    }
+}
+
 fn timestamp(value: &str) -> Option<String> {
     Some(parse_timestamp(value)?.to_rfc3339_opts(SecondsFormat::Millis, true))
 }

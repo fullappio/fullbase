@@ -123,6 +123,7 @@ async fn handle_request(mut request: Request, env: Env, context: Context) -> Res
             } else {
                 dispatch(&mut request, &env).await.or_else(|_| internal_error())?
             };
+            let response = http::wire_response_datetimes(response)?;
             (response, cors, format)
         }
         Err(_) => (internal_error()?, cors::Cors::default(), compat::Plan::default()),

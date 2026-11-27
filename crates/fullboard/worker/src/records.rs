@@ -1650,6 +1650,11 @@ fn record_model(record: &mut Map<String, Value>, columns: &[RecordColumn], table
             // `Database::decode()` reads a `null` array attribute as `[]`; the stored
             // value stays `null`, so `isNull()` keeps matching it.
             *value = Value::Array(Vec::new());
+        } else if column.kind == "datetime"
+            && decoded
+            && let Some(value) = record.get_mut(&column.key)
+        {
+            schema::wire_datetime_value(value);
         }
     }
 }

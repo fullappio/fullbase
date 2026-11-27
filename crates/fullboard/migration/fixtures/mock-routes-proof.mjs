@@ -235,7 +235,8 @@ try {
   assert.match(key.secret, /^[0-9a-f]{256}$/);
   assert.ok(!key.secret.startsWith("standard_"), "the mock key has no standard prefix");
   assert.ok(!key.secret.includes("_"), "the mock key has no prefix separator");
-  assert.match(key.$createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  // Model datetimes leave through `Model::formatDatetime()` (`DateTime::formatTz()`, `Response.php` ~684): `+00:00`.
+  assert.match(key.$createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+00:00$/);
   assert.equal(key.$createdAt, key.$updatedAt);
 
   const stored = await db

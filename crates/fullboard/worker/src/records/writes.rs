@@ -1732,6 +1732,11 @@ impl Target<'_> {
         for key in &schema.hidden {
             data.remove(key);
         }
+        for attribute in schema.attributes.iter().filter(|attribute| attribute.kind == "datetime") {
+            if let Some(value) = data.get_mut(&attribute.key) {
+                schema::wire_datetime_value(value);
+            }
+        }
         if self.tables() {
             data.remove("$collectionId");
             data.insert("$tableId".to_owned(), Value::from(self.args[2]));

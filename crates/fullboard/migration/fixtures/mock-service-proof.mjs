@@ -664,7 +664,8 @@ try {
   assert.equal(createdPhone.headers.get("cache-control"), "private, no-store");
   assert.equal(createdPhone.body.number, number);
   assert.equal(createdPhone.body.otp, "246810");
-  assert.match(createdPhone.body.$createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  // Model datetimes leave through `Model::formatDatetime()` (`DateTime::formatTz()`, `Response.php` ~684): `+00:00`.
+  assert.match(createdPhone.body.$createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+00:00$/);
   const createdAt = createdPhone.body.$createdAt;
 
   const getEncoded = await api(runtime, "GET", "/v1/project/mock-phones/" + encoded, {
