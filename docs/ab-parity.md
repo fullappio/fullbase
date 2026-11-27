@@ -1375,3 +1375,120 @@ Remaining failures, by cause:
 - Manifest versus state: `compute-catalog` totals (2) count fewer deployments than
   `deployment-mutations-compute.jsonl` seeds (§14); `proxy_graphql_delete` expects 200
   where both sides answer 204.
+
+## 19. Compute, sites and runtime answers after the fifth wave — 2026-11-27
+
+Scope: the compute, sites and runtime manifests that §18 and the full run
+`/tmp/opencode/ab-final-3` (candidate `caa46e4262`) left failing.
+
+### Candidate changes
+
+- **Reference error view.** `crates/fullboard/worker/src/static_sites/error_view.rs`
+  renders `app/views/general/error.phtml` and `404.phtml` from the frozen files and
+  minifies them exactly as `Utopia\Http\View::render()` does (View.php:215-268).
+  Unit tests pin six renders whose length and SHA-256 come from the reference
+  `View` class run with PHP 8.5; the static 404 equals the captured reference
+  body (3,384 bytes). The page is answered wherever the reference answers it:
+  every router error of a site or function domain (`router()` exceptions carry
+  `view: $errorView`), `/_appwrite/authorize`, and any error of a request whose
+  path is not a `/v1` route (general.php:1574-1592); a `/v1` path keeps the JSON
+  model. A deployment's empty error body becomes the branded
+  `proxy_error_override` page (general.php:756-768).
+- **Reserved deployment domains.** `project::proxy::route_host` refuses the
+  sites/functions base domains (403) and answers `rule_not_found` with the
+  "Start with this domain" call to action for an unclaimed host under one, on
+  every path (general.php:126-146). An unclaimed host under the sites domain
+  therefore answers 404, not the Console redirect of an ordinary API host;
+  `static-sites-proof.mjs` now configures `_APP_DOMAIN_SITES` and asserts it.
+- **SPA fallback.** The reference static runtime (static-web-server
+  `--page-fallback`) serves the fallback page with its surrounding whitespace
+  trimmed (checked inside `openruntimes/static:v5-1`); the candidate does the
+  same, the file itself is still served as stored.
+- **Queued executions.** `Workers/Functions.php` never writes `responseBody`
+  (lines 497-503, 800-815); asynchronous, scheduled and event executions now
+  keep it empty. `compute-execution-proof.mjs` asserts the empty body.
+
+### Harness and comparator
+
+- `run-ab-parity.sh` gives the candidate the reference `.env` values of
+  `_APP_FUNCTIONS_RUNTIMES`, `_APP_SITES_RUNTIMES`, `_APP_COMPUTE_CPUS` and
+  `_APP_COMPUTE_MEMORY` (as it already did for `_APP_LIMIT_DATABASE_BATCH`); the
+  runtime, framework and specification catalogues depend on them.
+- `parity-http` accepts an `await_status_ms` budget up to 120 s (was 30 s): a
+  `* * * * *` schedule runs once a minute, so a 30 s wait cannot always contain
+  a run (`ab-final-3` recorded no reference run in time).
+- `install-reference.php` stamps every schedule an install touched with a fresh
+  `resourceUpdatedAt` after restoring the seeded documents. The running reference
+  scheduler reads changed schedules by `resourceUpdatedAt >= last sync` every
+  10 s and rereads all of them only every 300 s; restoring the seeded stamp hid
+  the build's activation, so the reference ran no scheduled execution
+  (`function-recurring`), as it did in `ab-final-3`.
+- `ab-partitions.mjs --verify` accepts a chained `after` prerequisite (the
+  generator already orders whole chains).
+- With `--normalize-dev-errors`, `parity-http` removes from both HTML error
+  pages the stack frames a development reference lists after `Error trace` and
+  the console origin of absolute call-to-action links (each side links its own
+  configured Console). Type, label, message, buttons and markup stay compared.
+
+### Manifest and fixture changes, with their evidence
+
+| Manifest / fixture | Change | Evidence |
+|---|---|---|
+| `site-preview.json` | Console redirect asserted by its query (`projectId`, `origin`, `path`) and a `/auth/preview?` path pattern, not by the recipe Console origin | general.php:321-330 (`$url . '/auth/preview?'`); captured reference `Location` `http://127.0.0.1:18080/console/auth/preview?...` |
+| `site-preview.json`, `worker-runtime.json` | The authorize refusal and the guest-execution refusal are HTML pages (`content-type` pattern) | captured reference bodies (`/tmp/opencode/cmp4-trace2`), general.php:1574-1592 |
+| `site-static.json` | SPA fallback SHA-256 of the trimmed page | captured reference body, 66 bytes |
+| `function-recurring.json` | Wait 90 s instead of 30 s for a `* * * * *` run | the cron fires once a minute; 30 s cannot always contain a minute boundary |
+| `proxy-rules.json` | Fulltext search returns the four `imported-*` rules; the GraphQL delete answers 204 | captured reference bodies; Resolvers.php:361-367 copies a sent resolver response |
+| `runtime-keys.json`, `fixtures/runtime-key/` | The program reports whether the key expires within the timeout window from now, not `exp - iat` | the reference key carries no `iat` (general.php:436-443); both sides issue `exp = now + timeout + 60` |
+| `compute-runtime-metadata.json` | `API_ENDPOINT` and region asserted by pattern | harness values (`_APP_DOMAIN`, unmerged project region) |
+| `compute-descriptors.json`, `runtimes.json` | Expectations for the mirrored reference `.env` (`node-22`, 8 CPUs / 8 GB) | reference bodies; the fallback, source-order and host-limit behaviours stay proven by `runtimes-proof.mjs` |
+| `compute-catalog.json` | Totals of the A/B plan's state (3 and 2 deployments) | captured reference bodies; `deployment-mutations-compute.jsonl` seeds them |
+| `fixtures/site-logs.jsonl` | `trigger: http` | the reference seeder default and the router's value |
+| `ab-programs.json` | `native-build-cleanup.json` runs after `native-build-results.json` | it deletes the deployments `native-build-uploads.json` creates |
+
+### Not changed
+
+- `deployment_mutation_*` (2): the reference stores the current time when its
+  delete handlers write `deploymentCreatedAt => ''` (Utopia `DateTime::setTimezone()`
+  turns `''` into now). Reference bug, not copied.
+- `compute-runtime-api` (2): LIM-92, the reference runtime cannot reach its API.
+- SSR (4): LIM-93, seed limit.
+- `function_event_create_user_with_dotted_id`: product decision P-01 (password
+  hash returned to keys), owned by the users work.
+
+### Targeted run
+
+Candidate `e624a5dd7f` plus the comparator cap and installer change above
+(bundle built from the committed Worker sources, newer than every source file),
+reference `f5ceb0b92ad128b13f81110b85f63d044d426654`, plan `ab-seed.plan`,
+partitions `ab-partitions.json`. Nineteen manifests in one run
+(`/tmp/opencode/cmp5-final`, traced bodies in `/tmp/opencode/cmp5-trace`);
+`function-recurring.json` was rejected by the old 30 s cap there and ran again
+alone after both harness fixes (`/tmp/opencode/cmp5-recurring`). Before is the
+full run `/tmp/opencode/ab-final-3`. Passed / failed / blocked:
+
+| Manifest | Before | After |
+|---|---:|---:|
+| `site-preview.json` | 4/5/0 | 9/0/0 |
+| `site-static.json` | 13/4/0 | 17/0/0 |
+| `runtime-keys.json` | 0/1/3 | 4/0/0 |
+| `compute-runtime-metadata.json` | 0/3/0 | 2/1/0 |
+| `compute-descriptors.json` | 2/3/0 | 5/0/0 |
+| `proxy-rules.json` | 26/3/0 | 29/0/0 |
+| `site-logs.json` | 6/3/0 | 9/0/0 |
+| `compute-runtime-api.json` | 0/2/0 | 0/2/0 |
+| `project-variables.json` | 19/2/0 | 19/2/0 |
+| `deployment-mutations.json` | 16/2/0 | 16/2/0 |
+| `compute-catalog.json` | 11/2/0 | 13/0/0 |
+| `function-recurring.json` | 2/2/0 | 4/0/0 |
+| `native-build-cleanup.json` | 2/2/0 | 4/0/0 |
+| `runtimes.json` | 0/2/0 | 2/0/0 |
+| `worker-runtime.json` | 4/2/0 | 5/1/0 |
+| `function-events.json` | 8/1/0 | 8/1/0 |
+| `console-bootstrap.json` (regression check) | 17/1/0 | 18/0/0 |
+| `native-build-uploads.json`, `native-build-results.json` (prerequisites) | 6/0/0 | 6/0/0 |
+
+The nine remaining failures are the ones listed under "Not changed": SSR seed
+(4), `compute-runtime-api` environment (2), the `deploymentCreatedAt` reference
+bug (2) and decision P-01 (1). This is a candidate-versus-reference result, not
+a parity claim.
