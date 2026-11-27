@@ -143,6 +143,7 @@ AUTO_MJS=(
   cors-proof
   database-aggregate-vector-proof
   database-bulk-concurrency-proof
+  database-decode-proof
   database-import-merge-proof
   database-pagination-proof
   database-query-operators-proof
@@ -239,6 +240,7 @@ EXCLUDED_MJS=(
 WRANGLER_STATE_MJS=(
   avatars-proof
   database-aggregate-vector-proof
+  database-decode-proof
   database-pagination-proof
   database-query-operators-proof
   database-relation-integrity-proof
@@ -532,7 +534,7 @@ build_argv() {
     compute-deployment-index-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$WORKER_DIR" "$BUNDLE" "$state_root")
       ;;
-    http-core-proof|health-proof|proxy-rules-proof|avatars-proof|object-keys-proof|embeddings-proof|graphql-proof|reviews-proof|runtimes-proof|s3-gateway-proof|static-sites-proof|teams-lifecycle-proof|videos-api-proof|webhooks-proof|notifications-usage-proof|database-query-operators-proof|database-transaction-lifecycle-proof|database-write-semantics-proof|messaging-dispatch-proof|storage-acl-proof|storage-compression-proof|storage-encryption-proof|storage-tokens-proof|storage-upload-policy-proof|database-aggregate-vector-proof|database-pagination-proof|database-relation-integrity-proof|database-relation-join-proof|database-relationship-shape-proof|storage-pagination-proof|storage-routes-proof|webhooks-delivery-proof|fuzz-http|new-services-smoke|notifications-producer-proof|reviews-engine-proof|compute-runtime-proof|database-relationship-writes-proof)
+    http-core-proof|health-proof|proxy-rules-proof|avatars-proof|object-keys-proof|embeddings-proof|graphql-proof|reviews-proof|runtimes-proof|s3-gateway-proof|static-sites-proof|teams-lifecycle-proof|videos-api-proof|webhooks-proof|notifications-usage-proof|database-query-operators-proof|database-transaction-lifecycle-proof|database-write-semantics-proof|messaging-dispatch-proof|storage-acl-proof|storage-compression-proof|storage-encryption-proof|storage-tokens-proof|storage-upload-policy-proof|database-aggregate-vector-proof|database-pagination-proof|database-relation-integrity-proof|database-relation-join-proof|database-relationship-shape-proof|storage-pagination-proof|storage-routes-proof|webhooks-delivery-proof|fuzz-http|new-services-smoke|notifications-producer-proof|reviews-engine-proof|compute-runtime-proof|database-relationship-writes-proof|database-decode-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_arg")
       ;;
     account-auth-proof|account-flow-proof|passkey-device-proof|session-refresh-proof|messaging-message-model-proof|account-access-proof)
