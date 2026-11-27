@@ -285,7 +285,15 @@ try {
     headers: { range: "bytes=11-30" },
   });
   assert.ok(usersRange.body.equals(plaintext.subarray(11, 31)));
-  await expect("guest", "GET", "/storage/buckets/acl-users/files/users-file", 401);
+  // A bucket ACL denial carries Utopia's Authorization description, exactly as
+  // the reference words it (captured from the frozen reference in the A/B run).
+  const guestDenied = await expect("guest", "GET", "/storage/buckets/acl-users/files/users-file", 401);
+  const guestError = JSON.parse(guestDenied.body.toString());
+  assert.equal(guestError.type, "user_unauthorized");
+  assert.equal(
+    guestError.message,
+    'Missing "read" permission for role "users". Only "["any","guests"]" scopes are allowed and "["users"]" was given.',
+  );
   const deniedGuestUpload = multipartBody("guest.txt", plaintext, { fileId: "users-guest" });
   await expect("guest", "POST", "/storage/buckets/acl-users/files", 401, deniedGuestUpload);
   await expect("alice", "PUT", "/storage/buckets/acl-users/files/users-file", 200, {
@@ -297,7 +305,11 @@ try {
 
   await upload("acl-user", "admin", "user.txt", plaintext, { fileId: "user-file" });
   await expect("alice", "GET", "/storage/buckets/acl-user/files/user-file", 200);
-  await expect("bob", "GET", "/storage/buckets/acl-user/files/user-file", 401);
+  const bobDenied = await expect("bob", "GET", "/storage/buckets/acl-user/files/user-file", 401);
+  assert.equal(
+    JSON.parse(bobDenied.body.toString()).message,
+    'Missing "read" permission for role "user:alice". Only "["any","users","user:bob","user:bob\\/verified","users\\/verified"]" scopes are allowed and "["user:alice"]" was given.',
+  );
   await expect("guest", "GET", "/storage/buckets/acl-user/files/user-file", 401);
   await expect("alice", "PUT", "/storage/buckets/acl-user/files/user-file", 200, {
     json: { name: "user-renamed.txt" },
@@ -319,7 +331,11 @@ try {
 
   await upload("acl-team-role", "admin", "role.txt", plaintext, { fileId: "team-role-file" });
   await expect("alice", "GET", "/storage/buckets/acl-team-role/files/team-role-file", 200);
-  await expect("dave", "GET", "/storage/buckets/acl-team-role/files/team-role-file", 401);
+  const daveDenied = await expect("dave", "GET", "/storage/buckets/acl-team-role/files/team-role-file", 401);
+  assert.equal(
+    JSON.parse(daveDenied.body.toString()).message,
+    'Missing "read" permission for role "team:red/admin". Only "["any","users","user:dave","user:dave\\/verified","users\\/verified","team:red","member:red-dave","team:red\\/viewer"]" scopes are allowed and "["team:red\\/admin"]" was given.',
+  );
   await expect("bob", "GET", "/storage/buckets/acl-team-role/files/team-role-file", 401);
   passed("bucket_team_role_matrix");
 

@@ -204,6 +204,80 @@ pub fn ungranted_roles_message(roles: &[String]) -> String {
     format!("Permissions must be one of: ({})", ordered.join(", "))
 }
 
+/// `Document::getPermissionsByType()`: the roles a stored permission list grants
+/// one action, in their stored order.
+pub fn roles_for_action(permissions: &Value, action: &str) -> Vec<String> {
+    permissions
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|permission| {
+            let (kind, rest) = permission.split_once("(\"")?;
+            (kind == action).then(|| rest.strip_suffix("\")").unwrap_or(rest).to_owned())
+        })
+        .collect()
+}
+
+/// The description `Utopia\Database\Validator\Authorization::isValid()` leaves
+/// when the caller holds none of `permissions` for `action`. The reference
+/// registers `users` right after `any`, before the user's own roles, and
+/// `json_encode` escapes `/` and non-ASCII characters.
+pub fn authorization_message(action: &str, roles: &[String], permissions: &[String]) -> String {
+    let Some(last) = permissions.last() else {
+        return format!("No permissions provided for action '{action}'");
+    };
+    let users = roles.iter().any(|role| role == ROLE_USERS);
+    let mut ordered: Vec<&str> = Vec::with_capacity(roles.len());
+    for role in roles {
+        if users && role == ROLE_USERS {
+            continue;
+        }
+        ordered.push(role);
+        if users && role == ROLE_ANY {
+            ordered.push(ROLE_USERS);
+        }
+    }
+    format!(
+        "Missing \"{action}\" permission for role \"{last}\". Only \"{}\" scopes are allowed and \"{}\" was given.",
+        php_json_list(&ordered),
+        php_json_list(permissions),
+    )
+}
+
+/// `json_encode()` of a list of strings with PHP's default flags.
+fn php_json_list<S: AsRef<str>>(values: &[S]) -> String {
+    let mut out = String::from("[");
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        for unit in value.as_ref().chars() {
+            match unit {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '/' => out.push_str("\\/"),
+                '\u{8}' => out.push_str("\\b"),
+                '\u{c}' => out.push_str("\\f"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 || !c.is_ascii() => {
+                    let mut buffer = [0u16; 2];
+                    for code in c.encode_utf16(&mut buffer) {
+                        out.push_str(&format!("\\u{code:04x}"));
+                    }
+                }
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+    }
+    out.push(']');
+    out
+}
+
 /// The ACL roles of a credential, or `None` when it is a privileged project key
 /// whose ACL checks the reference skips.
 #[allow(dead_code)] // callers read `Access::Granted.key_digest` themselves today
@@ -255,6 +329,54 @@ pub fn caller_roles(session: Option<&SessionUser>) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn owned(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    // Messages captured from the frozen reference (storage-acl A/B run).
+    #[test]
+    fn authorization_message_matches_the_reference_for_a_guest() {
+        let message = authorization_message("read", &owned(&["any", "guests"]), &owned(&["users"]));
+        assert_eq!(
+            message,
+            r#"Missing "read" permission for role "users". Only "["any","guests"]" scopes are allowed and "["users"]" was given."#
+        );
+    }
+
+    #[test]
+    fn authorization_message_puts_users_after_any_and_escapes_slashes() {
+        let roles = owned(&[
+            "any",
+            "user:storage-bob",
+            "users",
+            "user:storage-bob/verified",
+            "users/verified",
+            "team:storage-team-two",
+            "member:storage-bob-membership",
+            "team:storage-team-two/member",
+        ]);
+        let message = authorization_message("read", &roles, &owned(&["user:storage-alice"]));
+        assert_eq!(
+            message,
+            r#"Missing "read" permission for role "user:storage-alice". Only "["any","users","user:storage-bob","user:storage-bob\/verified","users\/verified","team:storage-team-two","member:storage-bob-membership","team:storage-team-two\/member"]" scopes are allowed and "["user:storage-alice"]" was given."#
+        );
+    }
+
+    #[test]
+    fn authorization_message_without_permissions_names_the_action() {
+        assert_eq!(
+            authorization_message("update", &owned(&["any"]), &[]),
+            "No permissions provided for action 'update'"
+        );
+    }
+
+    #[test]
+    fn roles_for_action_keeps_the_stored_order() {
+        let stored = serde_json::json!(["read(\"user:a\")", "update(\"user:a\")", "read(\"team:t/owner\")"]);
+        assert_eq!(roles_for_action(&stored, "read"), ["user:a", "team:t/owner"]);
+        assert!(roles_for_action(&stored, "delete").is_empty());
+    }
 
     fn session(profile: Value, membership_roles: &[&str]) -> SessionUser {
         SessionUser {

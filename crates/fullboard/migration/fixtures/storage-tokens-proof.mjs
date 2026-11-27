@@ -280,7 +280,9 @@ try {
   ]);
   assert.equal(created.resourceId, `tokens-private:${fileA}`);
   assert.equal(created.resourceType, "files");
-  assert.equal(created.expire, null);
+  // ResourceToken::expire is required with an empty default and Document::isSet()
+  // treats null as unset, so the reference answers "" for a token without expiry.
+  assert.equal(created.expire, "");
   assert.equal(created.accessedAt, "", "the resource-token model defaults accessedAt to an empty string");
   assert.equal(typeof created.secret, "string");
   assert.ok(created.secret.split(".").length === 3, "the token secret is a JWT");
@@ -364,12 +366,12 @@ try {
   assert.equal(filtered.tokens[0].$id, created.$id);
 
   const cleared = await jsonRequest("admin", "PATCH", `/tokens/${created.$id}`, { json: { expire: null } });
-  assert.equal(cleared.expire, null);
+  assert.equal(cleared.expire, "");
   assert.ok(!("exp" in claimsOf(cleared.secret)), "clearing the expiry removes exp from the JWT");
   assert.equal((await tokenRow(created.$id)).expires_at_ms, null);
 
   const clearedByDefault = await jsonRequest("admin", "PATCH", `/tokens/${created.$id}`, { json: {} });
-  assert.equal(clearedByDefault.expire, null);
+  assert.equal(clearedByDefault.expire, "");
 
   // The token is the only credential: download, range view and preview all pass,
   // and the access timestamp is written once.
@@ -555,7 +557,10 @@ try {
     "general_argument_invalid",
     { json: { expire: "2020-01-01T00:00:00.000Z" } },
   );
-  assert.match(past.message, /Value must be valid date in the future/);
+  assert.equal(
+    past.message,
+    "Invalid `expire` param: Value must be valid date in the future and between 0000-01-01 00:00:00 and 9999-12-31 00:00:00. or null",
+  );
   await denied("admin", "PATCH", `/tokens/${created.$id}`, 400, "general_argument_invalid", {
     json: { expire: "2020-01-01T00:00:00.000Z" },
   });

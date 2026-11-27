@@ -14,7 +14,7 @@ use crate::{
     access::Denial,
     catalog_page::{self, Page},
     database_queries::Catalog,
-    http,
+    http, permissions,
 };
 
 mod compression;
@@ -96,7 +96,12 @@ pub(super) async fn respond(
         && settings.granted == 0
         && (settings.file_security == 0 || matches!(action, FileAction::Create))
     {
-        return Denial::Unauthorized.response();
+        // The reference answers with the bucket ACL check's own description
+        // (Storage/Http/Buckets/Files/{Get,XList,Update,Delete,Create}.php).
+        let policy: Value = serde_json::from_str(&settings.response)?;
+        let granted = permissions::roles_for_action(&policy["$permissions"], permission);
+        let message = permissions::authorization_message(permission, &actor.roles, &granted);
+        return http::error(401, "user_unauthorized", &message);
     }
     if matches!(action, FileAction::Create) {
         return upload::create(request, env, &db, actor, bucket, settings).await;

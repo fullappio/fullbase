@@ -376,8 +376,13 @@ fn attach_secret(keys: &Keys, project: &str, token: &mut Map<String, Value>, res
     })?;
     token.remove("resourceInternalId");
     token.remove("$updatedAt");
-    if token.get("accessedAt").is_none_or(Value::is_null) {
-        token.insert("accessedAt".to_owned(), Value::String(String::new()));
+    // `ResourceToken` rules are required with an empty default, and the
+    // reference's `Document::isSet()` treats a null as unset: a token without
+    // an expiry answers `""`, not null.
+    for key in ["accessedAt", "expire"] {
+        if token.get(key).is_none_or(Value::is_null) {
+            token.insert(key.to_owned(), Value::String(String::new()));
+        }
     }
     token.insert("secret".to_owned(), Value::String(signed));
     Ok(())
@@ -426,7 +431,9 @@ async fn expiration(request: &mut Request, now: u64) -> Result<std::result::Resu
         None => Ok(Err(http::error(
             400,
             "general_argument_invalid",
-            "Invalid `expire` param: Value must be valid date in the future",
+            // `Nullable(Datetime(requireDateInFuture: true))` with the
+            // validator's default bounds, as the reference words it.
+            "Invalid `expire` param: Value must be valid date in the future and between 0000-01-01 00:00:00 and 9999-12-31 00:00:00. or null",
         )?)),
     }
 }

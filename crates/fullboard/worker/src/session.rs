@@ -95,8 +95,14 @@ async fn resolve_credential(credential: Credential, db: &D1Database, project: &s
     let sessions = db
         .prepare(
             "SELECT s.project_id, s.user_id, s.id AS session_id, s.secret_digest AS digest, u.enabled, u.password_reset_required, u.minimum_factors, u.prefs, u.account_profile, s.factors,
-                    (SELECT json_group_array(role) FROM platform_team_role_grants g
-                     WHERE (g.project_id, g.user_id) = (u.project_id, u.id)) AS membership_roles
+                    (SELECT json_group_array(role) FROM (
+                       SELECT 'team:' || m.team_id AS role, m.source_sequence AS o, m.rowid AS r, 0 AS k, 0 AS p
+                         FROM platform_memberships m WHERE (m.project_id, m.user_id, m.confirmed) = (u.project_id, u.id, 1)
+                       UNION ALL SELECT 'member:' || m.id, m.source_sequence, m.rowid, 1, 0
+                         FROM platform_memberships m WHERE (m.project_id, m.user_id, m.confirmed) = (u.project_id, u.id, 1)
+                       UNION ALL SELECT 'team:' || m.team_id || '/' || j.value, m.source_sequence, m.rowid, 2, j.key
+                         FROM platform_memberships m, json_each(m.roles) j WHERE (m.project_id, m.user_id, m.confirmed) = (u.project_id, u.id, 1)
+                       ORDER BY o, r, k, p)) AS membership_roles
              FROM platform_sessions s
              JOIN platform_users u ON u.project_id = s.project_id AND u.id = s.user_id
              JOIN platform_projects p ON p.id = s.project_id
@@ -121,8 +127,14 @@ pub async fn resolve_user(db: &D1Database, project: &str, user_id: &str) -> Resu
     db.prepare(
         "SELECT u.project_id, u.id AS user_id, '' AS session_id, '' AS digest, 0 AS factors,
                 u.enabled, u.password_reset_required, u.minimum_factors, u.prefs, u.account_profile,
-                (SELECT json_group_array(role) FROM platform_team_role_grants g
-                 WHERE (g.project_id, g.user_id) = (u.project_id, u.id)) AS membership_roles
+                (SELECT json_group_array(role) FROM (
+                   SELECT 'team:' || m.team_id AS role, m.source_sequence AS o, m.rowid AS r, 0 AS k, 0 AS p
+                     FROM platform_memberships m WHERE (m.project_id, m.user_id, m.confirmed) = (u.project_id, u.id, 1)
+                   UNION ALL SELECT 'member:' || m.id, m.source_sequence, m.rowid, 1, 0
+                     FROM platform_memberships m WHERE (m.project_id, m.user_id, m.confirmed) = (u.project_id, u.id, 1)
+                   UNION ALL SELECT 'team:' || m.team_id || '/' || j.value, m.source_sequence, m.rowid, 2, j.key
+                     FROM platform_memberships m, json_each(m.roles) j WHERE (m.project_id, m.user_id, m.confirmed) = (u.project_id, u.id, 1)
+                   ORDER BY o, r, k, p)) AS membership_roles
          FROM platform_users u WHERE u.project_id = ?1 AND u.id = ?2",
     )
     .bind_refs([&D1Type::Text(project), &D1Type::Text(user_id)])?
@@ -148,8 +160,14 @@ pub async fn resolve_jwt(
         db.prepare(
             "SELECT s.project_id, s.user_id, s.id AS session_id, s.secret_digest AS digest, s.factors,
                     u.enabled, u.password_reset_required, u.minimum_factors, u.prefs, u.account_profile,
-                    (SELECT json_group_array(role) FROM platform_team_role_grants g
-                     WHERE (g.project_id, g.user_id) = (u.project_id, u.id)) AS membership_roles
+                    (SELECT json_group_array(role) FROM (
+                       SELECT 'team:' || m.team_id AS role, m.source_sequence AS o, m.rowid AS r, 0 AS k, 0 AS p
+                         FROM platform_memberships m WHERE (m.project_id, m.user_id, m.confirmed) = (u.project_id, u.id, 1)
+                       UNION ALL SELECT 'member:' || m.id, m.source_sequence, m.rowid, 1, 0
+                         FROM platform_memberships m WHERE (m.project_id, m.user_id, m.confirmed) = (u.project_id, u.id, 1)
+                       UNION ALL SELECT 'team:' || m.team_id || '/' || j.value, m.source_sequence, m.rowid, 2, j.key
+                         FROM platform_memberships m, json_each(m.roles) j WHERE (m.project_id, m.user_id, m.confirmed) = (u.project_id, u.id, 1)
+                       ORDER BY o, r, k, p)) AS membership_roles
              FROM platform_sessions s
              JOIN platform_users u ON u.project_id = s.project_id AND u.id = s.user_id
              JOIN platform_projects p ON p.id = s.project_id
