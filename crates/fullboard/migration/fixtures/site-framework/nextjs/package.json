@@ -1,0 +1,13 @@
+{
+  "name": "fullboard-parity-nextjs-ssr",
+  "private": true,
+  "description": "A/B fixture: a Next.js SSR site whose one route handler is the program staged as handler.mjs (see ab-programs.json `framework`).",
+  "scripts": {
+    "build": "next build"
+  },
+  "dependencies": {
+    "next": "15.5.29",
+    "react": "19.2.9",
+    "react-dom": "19.2.9"
+  }
+}

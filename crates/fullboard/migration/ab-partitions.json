@@ -2,11 +2,11 @@
   "schema": "fullboard.ab-partitions/1",
   "generated_by": "node crates/fullboard/migration/ab-partitions.mjs",
   "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
-  "inputs_sha256": "72d0d7fef737b51a4230614faaee5a0829957c55b3275722e0c0a3d063332280",
+  "inputs_sha256": "8fb592e674282dec60d8f5f1cc5f18087e89e7941c7c556f9f2afbf4b69099b7",
   "summary": {
     "manifests": 124,
     "partitions": 16,
-    "conflict_pairs": 363,
+    "conflict_pairs": 471,
     "largest_conflict_clique": 16
   },
   "largest_conflict_clique": [
@@ -117,7 +117,7 @@
       "id": "p03",
       "manifests": [
         "catalog-projects.json",
-        "compute-runtime-api.json",
+        "compute-runtime-metadata.json",
         "database-nested-relationships.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-upsert-operators.json",
@@ -129,7 +129,7 @@
     {
       "id": "p04",
       "manifests": [
-        "compute-runtime-metadata.json",
+        "compute-variables.json",
         "database-relationship-deletes.json",
         "database-transaction-bulk-upserts.json",
         "deployment-mutations.json",
@@ -142,7 +142,7 @@
       "manifests": [
         "database-relationship-updates.json",
         "database-transaction-operations.json",
-        "function-executions.json",
+        "function-recurring.json",
         "native-build-uploads.json",
         "native-build-results.json",
         "native-build-cleanup.json"
@@ -155,17 +155,17 @@
         "compute-descriptors.json",
         "database-relationships.json",
         "database-transaction-queries.json",
-        "function-recurring.json"
+        "function-sync.json"
       ]
     },
     {
       "id": "p07",
       "manifests": [
-        "compute-variables.json",
         "database-relationship-peer-events.json",
         "database-transaction-dependent-upserts.json",
         "deployment-uploads.json",
-        "deployment-downloads.json"
+        "deployment-downloads.json",
+        "function-async.json"
       ]
     },
     {
@@ -173,7 +173,7 @@
       "manifests": [
         "database-relationship-select.json",
         "database-transaction-mutations.json",
-        "function-async.json",
+        "function-executions.json",
         "legacy-deployment-downloads.json"
       ]
     },
@@ -182,14 +182,14 @@
       "manifests": [
         "database-transaction-nested-relationships.json",
         "database-transaction-upserts.json",
-        "function-sync.json"
+        "proxy-compute-mutations.json"
       ]
     },
     {
       "id": "p10",
       "manifests": [
         "database-transaction-nested-updates.json",
-        "proxy-compute-mutations.json",
+        "proxy-rules.json",
         "record-bulk-upserts.json"
       ]
     },
@@ -197,21 +197,21 @@
       "id": "p11",
       "manifests": [
         "database-transaction-relationships.json",
-        "proxy-rules.json",
-        "record-filter-mutations.json"
+        "record-filter-mutations.json",
+        "runtime-keys.json"
       ]
     },
     {
       "id": "p12",
       "manifests": [
         "record-upserts.json",
-        "runtime-keys.json"
+        "runtimes.json"
       ]
     },
     {
       "id": "p13",
       "manifests": [
-        "runtimes.json"
+        "compute-runtime-api.json"
       ]
     },
     {
@@ -241,7 +241,9 @@
         "parity-contact-b/auth"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "account-devices.json": {
       "writes": [
@@ -253,7 +255,9 @@
       "reads": [
         "parity-device-b/auth"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "account-lifecycle.json": {
       "writes": [
@@ -264,7 +268,9 @@
       "reads": [
         "parity-lifecycle-b"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "account-mfa.json": {
       "writes": [
@@ -277,6 +283,7 @@
       ],
       "conflicts": [
         "catalog-projects.json",
+        "compute-runtime-api.json",
         "notifications.json"
       ]
     },
@@ -286,7 +293,9 @@
         "parity-invalidate-b/auth"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "account-tokens.json": {
       "writes": [
@@ -295,7 +304,9 @@
         "parity-token-b/auth"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "alerts-monitors.json": {
       "writes": [
@@ -304,7 +315,9 @@
       "reads": [
         "parity-alerts-b"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "avatars.json": {
       "writes": [
@@ -315,7 +328,9 @@
         "parity-avatars-b",
         "parity-avatars-b/auth"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "bulk-records.json": {
       "writes": [
@@ -327,6 +342,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-bulk-upserts.json",
         "database-transaction-dependent-upserts.json",
@@ -361,6 +377,7 @@
       "conflicts": [
         "account-mfa.json",
         "collection-families.json",
+        "compute-runtime-api.json",
         "database-families.json",
         "http-origins.json",
         "notifications.json",
@@ -391,6 +408,7 @@
       ],
       "conflicts": [
         "catalog-projects.json",
+        "compute-runtime-api.json",
         "database-families.json",
         "typed-records.json"
       ]
@@ -406,6 +424,7 @@
         "compute-catalog.json",
         "compute-descriptors.json",
         "compute-mutations.json",
+        "compute-runtime-api.json",
         "deployment-downloads.json",
         "deployment-duplicates.json",
         "deployment-mutations.json",
@@ -425,6 +444,7 @@
       "conflicts": [
         "compute-activation.json",
         "compute-mutations.json",
+        "compute-runtime-api.json",
         "deployment-duplicates.json",
         "deployment-mutations.json",
         "deployment-uploads.json",
@@ -443,6 +463,7 @@
       "conflicts": [
         "compute-activation.json",
         "compute-mutations.json",
+        "compute-runtime-api.json",
         "deployment-duplicates.json",
         "deployment-mutations.json",
         "deployment-uploads.json",
@@ -463,6 +484,7 @@
         "compute-activation.json",
         "compute-catalog.json",
         "compute-descriptors.json",
+        "compute-runtime-api.json",
         "deployment-downloads.json",
         "deployment-duplicates.json",
         "deployment-mutations.json",
@@ -480,20 +502,128 @@
       ],
       "reads": [],
       "conflicts": [
+        "account-contact.json",
+        "account-devices.json",
+        "account-lifecycle.json",
+        "account-mfa.json",
+        "account-session-invalidation.json",
+        "account-tokens.json",
+        "alerts-monitors.json",
+        "avatars.json",
+        "bulk-records.json",
+        "catalog-projects.json",
+        "collection-families.json",
+        "compute-activation.json",
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "compute-mutations.json",
         "compute-runtime-metadata.json",
         "compute-variables.json",
+        "console-bootstrap.json",
+        "database-collection-deletes.json",
+        "database-encryption.json",
+        "database-families.json",
+        "database-list-cache.json",
+        "database-many-to-many.json",
+        "database-many-to-one.json",
+        "database-nested-relationships.json",
+        "database-relation-permissions.json",
+        "database-relationship-cascades.json",
+        "database-relationship-deletes.json",
+        "database-relationship-oneway.json",
+        "database-relationship-peer-events.json",
+        "database-relationship-select.json",
+        "database-relationship-updates.json",
+        "database-relationships.json",
+        "database-schema-deletes.json",
+        "database-transaction-bulk-creates.json",
+        "database-transaction-bulk-upserts.json",
+        "database-transaction-dependent-numeric.json",
+        "database-transaction-dependent-upserts.json",
+        "database-transaction-encryption.json",
+        "database-transaction-mutations.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-nested-updates.json",
+        "database-transaction-operations.json",
+        "database-transaction-operators.json",
+        "database-transaction-queries.json",
+        "database-transaction-relationships.json",
+        "database-transaction-upsert-operators.json",
+        "database-transaction-upserts.json",
+        "database-transactions.json",
+        "deployment-downloads.json",
+        "deployment-duplicates.json",
+        "deployment-mutations.json",
+        "deployment-uploads.json",
+        "email-login.json",
+        "email-tokens.json",
         "function-async.json",
+        "function-events.json",
         "function-executions.json",
         "function-recurring.json",
         "function-sync.json",
+        "graphql.json",
+        "http-origins.json",
+        "identities.json",
+        "legacy-deployment-downloads.json",
+        "messaging-message-read.json",
+        "messaging-message-write.json",
+        "messaging-providers.json",
+        "messaging-targets.json",
+        "messaging-topics.json",
+        "migrations-jobs.json",
+        "native-build-cleanup.json",
+        "native-build-results.json",
+        "native-build-uploads.json",
+        "native-oidc.json",
+        "notifications.json",
+        "oauth2-callback.json",
+        "oauth2-fixed.json",
+        "oauth2-login.json",
+        "oauth2-mock.json",
+        "oauth2-pkce-start.json",
+        "oauth2-provider-start.json",
+        "oauth2-return.json",
+        "oauth2-start.json",
+        "oidc-mock.json",
+        "organization-keys.json",
+        "organization-transfers.json",
+        "passkeys.json",
+        "presences.json",
+        "project-controls.json",
+        "project-keys.json",
+        "project-oauth2.json",
+        "project-platforms.json",
+        "project-policies.json",
         "project-variables.json",
         "proxy-compute-mutations.json",
         "proxy-rules.json",
+        "record-attribute-operators.json",
+        "record-bulk-upserts.json",
+        "record-filter-mutations.json",
+        "record-filter-operators.json",
+        "record-nested-operators.json",
+        "record-numeric-changes.json",
+        "record-upserts.json",
+        "reviews-reports.json",
         "runtime-keys.json",
         "runtimes.json",
+        "session-jwt.json",
+        "session-provider.json",
+        "session-refresh.json",
         "site-logs.json",
         "site-preview.json",
         "site-static.json",
+        "storage-acl.json",
+        "storage-file-tokens.json",
+        "storage-upload-policy.json",
+        "teams.json",
+        "typed-records.json",
+        "usage.json",
+        "users-impersonation.json",
+        "users.json",
+        "vcs-installations.json",
+        "videos.json",
         "worker-runtime.json"
       ]
     },
@@ -556,6 +686,7 @@
         "global/console-ui"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "notifications.json",
         "site-preview.json"
       ]
@@ -565,7 +696,9 @@
         "parity-collection-delete/db/collection-delete-tables"
       ],
       "reads": [],
-      "conflicts": [],
+      "conflicts": [
+        "compute-runtime-api.json"
+      ],
       "notes": [
         "relationship created in parity-collection-delete/collection-delete-tables"
       ]
@@ -575,7 +708,9 @@
         "parity-encryption/db/encryption-db/encrypted-items"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "database-families.json": {
       "writes": [
@@ -592,6 +727,7 @@
       "conflicts": [
         "catalog-projects.json",
         "collection-families.json",
+        "compute-runtime-api.json",
         "typed-records.json"
       ]
     },
@@ -602,7 +738,9 @@
       "reads": [
         "parity-cache/db/cache-tables/cache-items"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "database-many-to-many.json": {
       "writes": [
@@ -610,6 +748,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-many-to-one.json",
         "database-nested-relationships.json",
         "database-relationship-deletes.json",
@@ -631,6 +770,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-many-to-many.json",
         "database-nested-relationships.json",
         "database-relationship-deletes.json",
@@ -654,6 +794,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-many-to-many.json",
         "database-many-to-one.json",
         "database-relationship-deletes.json",
@@ -677,7 +818,9 @@
         "parity-relperm-a/auth",
         "parity-relperm-b/db/relperm-db/relperm-parents"
       ],
-      "conflicts": [],
+      "conflicts": [
+        "compute-runtime-api.json"
+      ],
       "notes": [
         "relationship created in parity-relperm-a/relperm-db"
       ]
@@ -700,7 +843,9 @@
       "reads": [
         "parity-cascade/auth"
       ],
-      "conflicts": [],
+      "conflicts": [
+        "compute-runtime-api.json"
+      ],
       "notes": [
         "relationship created in parity-cascade/cascade-tables",
         "relationship created in parity-oneway-cascade/oneway-cascade-tables"
@@ -717,6 +862,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-many-to-many.json",
         "database-many-to-one.json",
         "database-nested-relationships.json",
@@ -742,7 +888,9 @@
         "parity-oneway/tx/{{tx_oneway_restrict}}@database-relationship-oneway.json"
       ],
       "reads": [],
-      "conflicts": [],
+      "conflicts": [
+        "compute-runtime-api.json"
+      ],
       "notes": [
         "relationship created in parity-oneway/oneway-tables"
       ]
@@ -756,6 +904,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-many-to-many.json",
         "database-many-to-one.json",
         "database-nested-relationships.json",
@@ -777,6 +926,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-many-to-many.json",
         "database-many-to-one.json",
         "database-nested-relationships.json",
@@ -798,6 +948,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-many-to-many.json",
         "database-many-to-one.json",
         "database-nested-relationships.json",
@@ -819,6 +970,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-many-to-many.json",
         "database-many-to-one.json",
         "database-nested-relationships.json",
@@ -842,7 +994,9 @@
         "parity-schema-delete/tx/{{schema_delete_tx}}@database-schema-deletes.json"
       ],
       "reads": [],
-      "conflicts": [],
+      "conflicts": [
+        "compute-runtime-api.json"
+      ],
       "notes": [
         "relationship created in parity-schema-delete/schema-delete-tables"
       ]
@@ -866,6 +1020,7 @@
       "reads": [],
       "conflicts": [
         "bulk-records.json",
+        "compute-runtime-api.json",
         "database-transaction-bulk-upserts.json",
         "database-transaction-dependent-upserts.json",
         "database-transaction-mutations.json",
@@ -899,6 +1054,7 @@
       ],
       "conflicts": [
         "bulk-records.json",
+        "compute-runtime-api.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-dependent-upserts.json",
         "database-transaction-mutations.json",
@@ -928,6 +1084,7 @@
         "parity-bulk-blue/db/bulk-documents/numeric-items"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-transactions.json",
         "record-numeric-changes.json"
       ]
@@ -952,6 +1109,7 @@
       ],
       "conflicts": [
         "bulk-records.json",
+        "compute-runtime-api.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-bulk-upserts.json",
         "database-transaction-mutations.json",
@@ -975,7 +1133,9 @@
         "parity-encryption-txn/tx/{{txn_encryption}}@database-transaction-encryption.json"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "database-transaction-mutations.json": {
       "writes": [
@@ -995,6 +1155,7 @@
       ],
       "conflicts": [
         "bulk-records.json",
+        "compute-runtime-api.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-bulk-upserts.json",
         "database-transaction-dependent-upserts.json",
@@ -1018,6 +1179,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-many-to-many.json",
         "database-many-to-one.json",
         "database-nested-relationships.json",
@@ -1047,6 +1209,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-many-to-many.json",
         "database-many-to-one.json",
         "database-nested-relationships.json",
@@ -1083,6 +1246,7 @@
       ],
       "conflicts": [
         "bulk-records.json",
+        "compute-runtime-api.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-bulk-upserts.json",
         "database-transaction-dependent-upserts.json",
@@ -1109,6 +1273,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-transaction-upsert-operators.json",
         "database-transactions.json",
         "record-attribute-operators.json"
@@ -1133,6 +1298,7 @@
       ],
       "conflicts": [
         "bulk-records.json",
+        "compute-runtime-api.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-bulk-upserts.json",
         "database-transaction-dependent-upserts.json",
@@ -1159,6 +1325,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-many-to-many.json",
         "database-many-to-one.json",
         "database-nested-relationships.json",
@@ -1183,6 +1350,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-transaction-operators.json",
         "database-transactions.json",
         "record-attribute-operators.json"
@@ -1209,6 +1377,7 @@
       ],
       "conflicts": [
         "bulk-records.json",
+        "compute-runtime-api.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-bulk-upserts.json",
         "database-transaction-dependent-upserts.json",
@@ -1246,6 +1415,7 @@
       ],
       "conflicts": [
         "bulk-records.json",
+        "compute-runtime-api.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-bulk-upserts.json",
         "database-transaction-dependent-numeric.json",
@@ -1272,6 +1442,7 @@
       "conflicts": [
         "compute-activation.json",
         "compute-mutations.json",
+        "compute-runtime-api.json",
         "deployment-duplicates.json",
         "deployment-mutations.json",
         "deployment-uploads.json",
@@ -1293,6 +1464,7 @@
         "compute-catalog.json",
         "compute-descriptors.json",
         "compute-mutations.json",
+        "compute-runtime-api.json",
         "deployment-downloads.json",
         "deployment-mutations.json",
         "deployment-uploads.json",
@@ -1314,6 +1486,7 @@
         "compute-catalog.json",
         "compute-descriptors.json",
         "compute-mutations.json",
+        "compute-runtime-api.json",
         "deployment-downloads.json",
         "deployment-duplicates.json",
         "deployment-uploads.json",
@@ -1335,6 +1508,7 @@
         "compute-catalog.json",
         "compute-descriptors.json",
         "compute-mutations.json",
+        "compute-runtime-api.json",
         "deployment-downloads.json",
         "deployment-duplicates.json",
         "deployment-mutations.json",
@@ -1351,7 +1525,9 @@
         "parity-login-b/auth"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "email-tokens.json": {
       "writes": [
@@ -1359,7 +1535,9 @@
         "parity-email-b/auth"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "function-async.json": {
       "writes": [
@@ -1392,7 +1570,9 @@
         "parity-event-b"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "function-executions.json": {
       "writes": [
@@ -1475,7 +1655,9 @@
         "parity-graph-a/auth",
         "parity-graph-disabled"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "http-origins.json": {
       "writes": [
@@ -1491,6 +1673,7 @@
       ],
       "conflicts": [
         "catalog-projects.json",
+        "compute-runtime-api.json",
         "notifications.json",
         "site-preview.json"
       ]
@@ -1504,7 +1687,9 @@
       "reads": [
         "parity-identities-b/auth"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "legacy-deployment-downloads.json": {
       "writes": [
@@ -1516,6 +1701,7 @@
         "compute-catalog.json",
         "compute-descriptors.json",
         "compute-mutations.json",
+        "compute-runtime-api.json",
         "deployment-downloads.json",
         "deployment-duplicates.json",
         "deployment-mutations.json",
@@ -1532,6 +1718,7 @@
         "parity-messaging-b"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "messaging-message-write.json",
         "messaging-topics.json"
       ]
@@ -1543,6 +1730,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "messaging-message-read.json",
         "messaging-topics.json"
       ]
@@ -1554,7 +1742,9 @@
       "reads": [
         "parity-providers-b"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "messaging-targets.json": {
       "writes": [
@@ -1563,7 +1753,9 @@
         "parity-target-b/auth"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "messaging-topics.json": {
       "writes": [
@@ -1574,6 +1766,7 @@
         "parity-messaging-b"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "messaging-message-read.json",
         "messaging-message-write.json"
       ]
@@ -1585,7 +1778,9 @@
       "reads": [
         "parity-migrations-b"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "native-build-cleanup.json": {
       "writes": [
@@ -1597,6 +1792,7 @@
         "compute-catalog.json",
         "compute-descriptors.json",
         "compute-mutations.json",
+        "compute-runtime-api.json",
         "deployment-downloads.json",
         "deployment-duplicates.json",
         "deployment-mutations.json",
@@ -1617,6 +1813,7 @@
         "compute-catalog.json",
         "compute-descriptors.json",
         "compute-mutations.json",
+        "compute-runtime-api.json",
         "deployment-downloads.json",
         "deployment-duplicates.json",
         "deployment-mutations.json",
@@ -1637,6 +1834,7 @@
         "compute-catalog.json",
         "compute-descriptors.json",
         "compute-mutations.json",
+        "compute-runtime-api.json",
         "deployment-downloads.json",
         "deployment-duplicates.json",
         "deployment-mutations.json",
@@ -1655,6 +1853,7 @@
         "global/mock"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "oidc-mock.json"
       ]
     },
@@ -1670,6 +1869,7 @@
       "conflicts": [
         "account-mfa.json",
         "catalog-projects.json",
+        "compute-runtime-api.json",
         "console-bootstrap.json",
         "http-origins.json",
         "oidc-mock.json",
@@ -1693,6 +1893,7 @@
         "unrelated/auth"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "session-refresh.json"
       ]
     },
@@ -1701,7 +1902,9 @@
       "reads": [
         "parity-oauth-fixed/auth"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "oauth2-login.json": {
       "writes": [
@@ -1712,6 +1915,7 @@
         "global/mock"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "oidc-mock.json"
       ]
     },
@@ -1721,6 +1925,7 @@
         "global/mock"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "oidc-mock.json"
       ]
     },
@@ -1729,7 +1934,9 @@
       "reads": [
         "parity-oauth-wire/auth"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "oauth2-provider-start.json": {
       "writes": [],
@@ -1737,7 +1944,9 @@
         "parity-oauth-custom/auth",
         "parity-oauth-wire/auth"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "oauth2-return.json": {
       "writes": [],
@@ -1745,6 +1954,7 @@
         "parity-oauth-refresh-a/auth"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "session-refresh.json"
       ]
     },
@@ -1754,6 +1964,7 @@
         "parity-oauth-refresh-a/auth"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "session-refresh.json"
       ]
     },
@@ -1765,6 +1976,7 @@
         "console/auth"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "native-oidc.json",
         "notifications.json",
         "oauth2-login.json",
@@ -1786,6 +1998,7 @@
       ],
       "conflicts": [
         "catalog-projects.json",
+        "compute-runtime-api.json",
         "notifications.json",
         "site-preview.json"
       ]
@@ -1808,6 +2021,7 @@
       ],
       "conflicts": [
         "catalog-projects.json",
+        "compute-runtime-api.json",
         "notifications.json",
         "site-preview.json"
       ]
@@ -1820,7 +2034,9 @@
         "parity-passkeys-off/auth"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "presences.json": {
       "writes": [
@@ -1829,7 +2045,9 @@
       "reads": [
         "parity-presence-b"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "project-controls.json": {
       "writes": [
@@ -1842,6 +2060,7 @@
       ],
       "conflicts": [
         "catalog-projects.json",
+        "compute-runtime-api.json",
         "notifications.json"
       ]
     },
@@ -1857,6 +2076,7 @@
       ],
       "conflicts": [
         "catalog-projects.json",
+        "compute-runtime-api.json",
         "notifications.json"
       ]
     },
@@ -1874,6 +2094,7 @@
       ],
       "conflicts": [
         "catalog-projects.json",
+        "compute-runtime-api.json",
         "notifications.json",
         "site-preview.json"
       ]
@@ -1890,6 +2111,7 @@
       ],
       "conflicts": [
         "catalog-projects.json",
+        "compute-runtime-api.json",
         "notifications.json"
       ]
     },
@@ -1910,6 +2132,7 @@
       ],
       "conflicts": [
         "catalog-projects.json",
+        "compute-runtime-api.json",
         "notifications.json",
         "site-preview.json"
       ]
@@ -2000,6 +2223,7 @@
         "parity-bulk-blue/db/bulk-documents/operator-items"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-transaction-operators.json",
         "database-transaction-upsert-operators.json",
         "record-nested-operators.json"
@@ -2017,6 +2241,7 @@
       ],
       "conflicts": [
         "bulk-records.json",
+        "compute-runtime-api.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-bulk-upserts.json",
         "database-transaction-dependent-upserts.json",
@@ -2041,6 +2266,7 @@
       ],
       "conflicts": [
         "bulk-records.json",
+        "compute-runtime-api.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-bulk-upserts.json",
         "database-transaction-dependent-upserts.json",
@@ -2063,7 +2289,9 @@
       "reads": [
         "parity-bulk-blue/db/bulk-documents/operator-filter-items"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "record-nested-operators.json": {
       "writes": [
@@ -2078,6 +2306,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-transactions.json",
         "record-attribute-operators.json"
       ]
@@ -2100,6 +2329,7 @@
         "parity-bulk-blue/db/bulk-documents/numeric-items"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "database-transaction-dependent-numeric.json",
         "database-transactions.json"
       ]
@@ -2117,6 +2347,7 @@
       ],
       "conflicts": [
         "bulk-records.json",
+        "compute-runtime-api.json",
         "database-transaction-bulk-creates.json",
         "database-transaction-bulk-upserts.json",
         "database-transaction-dependent-upserts.json",
@@ -2136,7 +2367,9 @@
       "reads": [
         "parity-reviews-b"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "runtime-keys.json": {
       "writes": [
@@ -2196,7 +2429,9 @@
       "reads": [
         "parity-jwt-b/auth"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "session-provider.json": {
       "writes": [],
@@ -2204,7 +2439,9 @@
         "parity-session-provider-a/auth",
         "parity-session-provider-b/auth"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "session-refresh.json": {
       "writes": [
@@ -2213,6 +2450,7 @@
       ],
       "reads": [],
       "conflicts": [
+        "compute-runtime-api.json",
         "oauth2-callback.json",
         "oauth2-return.json",
         "oauth2-start.json"
@@ -2314,7 +2552,9 @@
         "parity-storage-a/auth",
         "parity-storage-b/auth"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "storage-file-tokens.json": {
       "writes": [
@@ -2323,14 +2563,18 @@
       "reads": [
         "parity-tokens-b"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "storage-upload-policy.json": {
       "writes": [
         "storage-policy"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "teams.json": {
       "writes": [
@@ -2340,7 +2584,9 @@
       "reads": [
         "parity-teams-a"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "typed-records.json": {
       "writes": [
@@ -2353,6 +2599,7 @@
       "conflicts": [
         "catalog-projects.json",
         "collection-families.json",
+        "compute-runtime-api.json",
         "database-families.json"
       ]
     },
@@ -2362,7 +2609,9 @@
         "parity-usage-a",
         "parity-usage-b"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "users-impersonation.json": {
       "writes": [
@@ -2372,6 +2621,7 @@
         "console/auth"
       ],
       "conflicts": [
+        "compute-runtime-api.json",
         "notifications.json",
         "site-preview.json"
       ]
@@ -2382,7 +2632,9 @@
         "parity-users-b/auth"
       ],
       "reads": [],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "vcs-installations.json": {
       "writes": [
@@ -2391,7 +2643,9 @@
       "reads": [
         "parity-vcs-b"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "videos.json": {
       "writes": [
@@ -2400,7 +2654,9 @@
       "reads": [
         "parity-videos-b"
       ],
-      "conflicts": []
+      "conflicts": [
+        "compute-runtime-api.json"
+      ]
     },
     "worker-runtime.json": {
       "writes": [

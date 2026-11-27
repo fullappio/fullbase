@@ -23,6 +23,14 @@
  *       runtime's own `build.sh`; the jobs worker applies its callbacks and
  *       marks the deployment ready. Nothing about the build is simulated.
  *
+ *       With `"framework": "<key>"` (sites only), the deployment is built
+ *       with that framework's adapter defaults from app/config/frameworks.php
+ *       for the seeded adapter: `buildCommands` is `installCommand &&
+ *       buildCommand` and `buildOutput` the `outputDirectory`, which is what
+ *       Sites/Http/Deployments/Create.php stores for an upload that sends the
+ *       defaults the Console offers. The site must carry that framework. The
+ *       restore below puts both fields back to their seeded value.
+ *
  *   {"mode": "archive", "project", "kind", "resource", "deployment",
  *    "type": "source"|"output", "input": "<file under the stage>",
  *    "name": "<original file name>"}
@@ -289,6 +297,20 @@ run(function () use (&$failure, &$failedBuilds): void {
             $runtime = $collection === 'functions' ? $resource->getAttribute('runtime', '') : $resource->getAttribute('buildRuntime', '');
             if ($runtime === '') {
                 throw new InstallFailure("{$context}: the seeded resource has no runtime to build with");
+            }
+
+            $framework = $item['framework'] ?? null;
+            if ($framework !== null) {
+                $adapter = (string) ($deployment->getAttribute('adapter', '') ?: $resource->getAttribute('adapter', ''));
+                $defaults = Config::getParam('frameworks', [])[$framework]['adapters'][$adapter] ?? null;
+                if ($collection !== 'sites' || !\is_string($framework) || $resource->getAttribute('framework', '') !== $framework || !\is_array($defaults)) {
+                    throw new InstallFailure("{$context}: framework {$framework} with adapter {$adapter} does not match the seeded site");
+                }
+                $deployment->setAttributes([
+                    'buildCommands' => \implode(' && ', \array_filter([$defaults['installCommand'] ?? '', $defaults['buildCommand'] ?? ''])),
+                    'buildOutput' => $defaults['outputDirectory'] ?? '',
+                ]);
+                echo "install {$context}: {$framework} {$adapter} defaults (", $deployment->getAttribute('buildCommands'), ", output ", $deployment->getAttribute('buildOutput'), ")\n";
             }
 
             $service = new Deployments($jobs, $dbForProject, $project, $platform, $publisherForBuilds);

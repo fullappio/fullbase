@@ -57,7 +57,9 @@
 // they write the whole project [P] of every install and of every project an
 // overlay fixture names. A manifest with `after: M` reads what M creates: the
 // two form one unit, always share a partition (their mutual conflict is the
-// point) and run in that order.
+// point) and run in that order. A manifest's `environment` (the `_APP_DOMAIN`
+// its partition boots with) is a run-wide setting: two manifests whose
+// environments differ conflict on [global, environment].
 //
 // Usage, from the repository root:
 //
@@ -161,6 +163,7 @@ function programs(hashInputs, names) {
   const document = JSON.parse(raw);
   const writes = new Map();
   const after = new Map();
+  const environment = new Map();
   for (const [manifest, entry] of Object.entries(document.manifests ?? {})) {
     if (!names.includes(manifest)) throw new Error(`ab-programs.json names ${manifest}, which is not a registered HTTP manifest`);
     const projects = new Set();
@@ -172,12 +175,18 @@ function programs(hashInputs, names) {
       for (const row of jsonl(file)) if (typeof row?.projectId === "string") projects.add(row.projectId);
     }
     if (projects.size) writes.set(manifest, projects);
+    if (entry.environment !== undefined) environment.set(manifest, JSON.stringify(Object.entries(entry.environment).sort()));
     if (entry.after !== undefined) {
       if (!names.includes(entry.after) || entry.after === manifest) throw new Error(`${manifest}: after names an unknown manifest ${entry.after}`);
       after.set(manifest, entry.after);
     }
   }
-  return { writes, after };
+  return { writes, after, environment };
+}
+
+// The run-wide environment a manifest needs, as a comparable key ("" = default).
+function environmentOf(installed, name) {
+  return installed.environment.get(name) ?? "";
 }
 
 // Manifests joined by `after` links, each listed prerequisite first.
@@ -515,6 +524,7 @@ function build() {
   for (let i = 0; i < names.length; i++) {
     for (let j = i + 1; j < names.length; j++) {
       const resources = conflictResources(analysed.get(names[i]), analysed.get(names[j]));
+      if (environmentOf(installed, names[i]) !== environmentOf(installed, names[j])) resources.push("global/environment");
       if (resources.length) {
         edges.get(names[i]).add(names[j]);
         edges.get(names[j]).add(names[i]);
@@ -581,6 +591,7 @@ function build() {
     analysed,
     edges,
     after: installed.after,
+    installed,
   };
 }
 
@@ -641,10 +652,11 @@ function main(argv) {
     return verify(argv[1]);
   }
   if (argv[0] === "--explain") {
-    const { analysed } = build();
+    const { analysed, installed } = build();
     const [a, b] = [argv[1], argv[2]];
     if (!analysed.has(a) || !analysed.has(b)) throw new Error("--explain needs two registered manifest names");
     const resources = conflictResources(analysed.get(a), analysed.get(b));
+    if (environmentOf(installed, a) !== environmentOf(installed, b)) resources.push("global/environment");
     process.stdout.write(resources.length ? `${resources.join("\n")}\n` : "no conflict\n");
     return 0;
   }

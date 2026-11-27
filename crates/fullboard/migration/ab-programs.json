@@ -1,10 +1,12 @@
 {
   "schema": "fullboard.ab-programs/1",
-  "description": "Per-manifest deployment artifacts for run-ab-parity.sh. After each partition's fresh state, the runner applies every `overlays` compute-sql fixture and every `installs` entry of the partition's manifests to both sides: on the candidate through compute-sql, worker-bundle(-local), site-assets(-local) and compute-archive(-local); on the reference through seed-reference.sh (overlays) and install-reference.php, which submits a real jobs-service build of the same program or site directory and writes legacy archives where Deployments/Download/Get.php reads them. `after` runs a manifest in the same partition, right after the manifest that creates the deployments it reads. `scheduled` fires the candidate's Cron Trigger every minute while the partition runs, as Cloudflare would. See docs/ab-parity.md section 18.",
+  "description": "Per-manifest deployment artifacts for run-ab-parity.sh. After each partition's fresh state, the runner applies every `overlays` compute-sql fixture and every `installs` entry of the partition's manifests to both sides: on the candidate through compute-sql, worker-bundle(-local), site-assets(-local) and compute-archive(-local); on the reference through seed-reference.sh (overlays) and install-reference.php, which submits a real jobs-service build of the same program or site directory and writes legacy archives where Deployments/Download/Get.php reads them. `after` runs a manifest in the same partition, right after the manifest that creates the deployments it reads. `scheduled` fires the candidate's Cron Trigger every minute while the partition runs, as Cloudflare would. `framework` builds a site on the reference with a real framework application and `environment` sets the partition's `_APP_DOMAIN`. See docs/ab-parity.md sections 18 and 21.",
   "programs": {
     "function": "fixtures/<program>.worker.json on the candidate, fixtures/<program>.reference.cjs built as index.js on the reference",
     "site": "a build directory under fixtures/: site-assets on the candidate, a real static build of the same directory on the reference",
-    "archive": "a tar.gz under fixtures/ attached as the deployment's source or output archive on both sides"
+    "archive": "a tar.gz under fixtures/ attached as the deployment's source or output archive on both sides",
+    "framework": "with program, a site built on the reference by its framework: the application fixtures/site-framework/<framework>/ with fixtures/<program>.<framework>.mjs as its handler.mjs, built with the framework's adapter defaults (installCommand && buildCommand, outputDirectory) and served by the framework server; the candidate installs <program>.worker.json",
+    "environment": "manifest-level: `_APP_DOMAIN` for its partition on both sides, a host the reference runtimes resolve to the API (compose.runtime-api.yml); ab-partitions.mjs never groups manifests with different values"
   },
   "manifests": {
     "worker-runtime.json": {
@@ -12,7 +14,7 @@
         {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "worker-runtime/a"},
         {"project": "parity-proxy-b", "kind": "function", "resource": "worker-function", "resourceSequence": "1012", "deployment": "worker-active", "deploymentSequence": "1022", "program": "worker-runtime/b"},
         {"project": "parity-proxy-a", "kind": "function", "resource": "worker-private", "resourceSequence": "1013", "deployment": "worker-private", "deploymentSequence": "1023", "program": "worker-runtime/a"},
-        {"project": "parity-proxy-a", "kind": "site", "resource": "worker-ssr", "resourceSequence": "1014", "deployment": "worker-site", "deploymentSequence": "1024", "program": "worker-runtime/ssr", "reference": "skip", "reason": "the reference serves an SSR site through its framework server (app/config/frameworks.php nextjs ssr startCommand `bash helpers/next-js/server.sh`), which needs a Next.js build and `npm install next`; the fixture ships a function-style handler and the campaign has no registry access"}
+        {"project": "parity-proxy-a", "kind": "site", "resource": "worker-ssr", "resourceSequence": "1014", "deployment": "worker-site", "deploymentSequence": "1024", "program": "worker-runtime/ssr", "framework": "nextjs"}
       ]
     },
     "function-executions.json": {
@@ -34,7 +36,7 @@
       "installs": [
         {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "project-variable-runtime/program"},
         {"project": "parity-proxy-b", "kind": "function", "resource": "worker-function", "resourceSequence": "1012", "deployment": "worker-active", "deploymentSequence": "1022", "program": "project-variable-runtime/program"},
-        {"project": "parity-proxy-a", "kind": "site", "resource": "worker-ssr", "resourceSequence": "1014", "deployment": "worker-site", "deploymentSequence": "1024", "program": "project-variable-runtime/program", "reference": "skip", "reason": "SSR site: see worker-runtime.json"}
+        {"project": "parity-proxy-a", "kind": "site", "resource": "worker-ssr", "resourceSequence": "1014", "deployment": "worker-site", "deploymentSequence": "1024", "program": "project-variable-runtime/program", "framework": "nextjs"}
       ]
     },
     "compute-runtime-metadata.json": {
@@ -42,7 +44,7 @@
       "installs": [
         {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "runtime-metadata/program"},
         {"project": "parity-proxy-b", "kind": "function", "resource": "worker-function", "resourceSequence": "1012", "deployment": "worker-active", "deploymentSequence": "1022", "program": "runtime-metadata/program"},
-        {"project": "parity-proxy-a", "kind": "site", "resource": "worker-ssr", "resourceSequence": "1014", "deployment": "worker-site", "deploymentSequence": "1024", "program": "runtime-metadata/program", "reference": "skip", "reason": "SSR site: see worker-runtime.json"}
+        {"project": "parity-proxy-a", "kind": "site", "resource": "worker-ssr", "resourceSequence": "1014", "deployment": "worker-site", "deploymentSequence": "1024", "program": "runtime-metadata/program", "framework": "nextjs"}
       ]
     },
     "runtime-keys.json": {
@@ -53,6 +55,7 @@
       ]
     },
     "compute-runtime-api.json": {
+      "environment": {"_APP_DOMAIN": "api.parity.test"},
       "overlays": ["compute-sql:runtime-key-compute.jsonl"],
       "installs": [
         {"project": "parity-proxy-a", "kind": "function", "resource": "worker-function", "resourceSequence": "1011", "deployment": "worker-active", "deploymentSequence": "1021", "program": "runtime-api/program"},
