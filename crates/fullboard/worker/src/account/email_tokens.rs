@@ -161,7 +161,10 @@ impl Context<'_> {
         } else {
             let allowed = allowed_hosts(self.env, &self.project, &hosts)?;
             let Some(url) = input.url.as_deref().and_then(|url| http::registered_redirect(url, &allowed)) else {
-                return invalid_parameter("url", "Redirect URL must match a registered platform hostname");
+                return match input.url.as_deref() {
+                    Some(url) => invalid_parameter("url", &crate::origin::Origin::parse(url).redirect_denial()),
+                    None => invalid_parameter("url", "Redirect URL must match a registered platform hostname"),
+                };
             };
             Some(url)
         };

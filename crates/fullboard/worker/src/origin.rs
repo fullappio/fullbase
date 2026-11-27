@@ -11,6 +11,27 @@ const WEB_SCHEMES: [&str; 8] = [
     "capacitor",
 ];
 
+/// `Appwrite\Network\Platform::getNameByScheme()`.
+fn platform_name(scheme: &str) -> Option<&'static str> {
+    Some(match scheme {
+        "http" | "https" => "Web",
+        "chrome-extension" => "Web (Chrome Extension)",
+        "moz-extension" => "Web (Firefox Extension)",
+        "safari-web-extension" => "Web (Safari Extension)",
+        "ms-browser-extension" => "Web (Edge Extension)",
+        "tauri" => "Web (Tauri)",
+        "capacitor" => "Web (Capacitor)",
+        "appwrite-ios" => "iOS",
+        "appwrite-macos" => "macOS",
+        "appwrite-watchos" => "watchOS",
+        "appwrite-tvos" => "tvOS",
+        "appwrite-android" => "Android",
+        "appwrite-windows" => "Windows",
+        "appwrite-linux" => "Linux",
+        _ => return None,
+    })
+}
+
 pub(crate) struct Origin<'a> {
     raw: &'a str,
     scheme: &'a str,
@@ -74,32 +95,32 @@ impl<'a> Origin<'a> {
     }
 
     pub(crate) fn denial(&self) -> String {
-        let name = match self.scheme {
-            "http" | "https" => "Web",
-            "chrome-extension" => "Web (Chrome Extension)",
-            "moz-extension" => "Web (Firefox Extension)",
-            "safari-web-extension" => "Web (Safari Extension)",
-            "ms-browser-extension" => "Web (Edge Extension)",
-            "tauri" => "Web (Tauri)",
-            "capacitor" => "Web (Capacitor)",
-            "appwrite-ios" => "iOS",
-            "appwrite-macos" => "macOS",
-            "appwrite-watchos" => "watchOS",
-            "appwrite-tvos" => "tvOS",
-            "appwrite-android" => "Android",
-            "appwrite-windows" => "Windows",
-            "appwrite-linux" => "Linux",
-            "" if self.host.is_none() => return "Invalid Origin.".to_owned(),
-            scheme => {
+        let name = match platform_name(self.scheme) {
+            Some(name) => name,
+            None if self.scheme.is_empty() && self.host.is_none() => return "Invalid Origin.".to_owned(),
+            None => {
                 return format!(
-                    "Invalid Scheme. The scheme used ({scheme}) in the Origin ({}) is not supported. If you are using a custom scheme, please change it to `appwrite-callback-<PROJECT_ID>`",
-                    self.raw
+                    "Invalid Scheme. The scheme used ({}) in the Origin ({}) is not supported. If you are using a custom scheme, please change it to `appwrite-callback-<PROJECT_ID>`",
+                    self.scheme, self.raw
                 );
             }
         };
         let host = self.host.as_ref().map_or_else(String::new, |host| format!("({host})"));
         format!(
             "Invalid Origin. Register your new client {host} as a new {name} platform on your project console dashboard"
+        )
+    }
+
+    /// `Appwrite\Network\Validator\Redirect::getDescription()`: the refusal of a
+    /// redirect URL names the URL's host and the platform its scheme belongs to.
+    pub(crate) fn redirect_denial(&self) -> String {
+        if self.scheme.is_empty() && self.host.is_none() {
+            return "Invalid URI.".to_owned();
+        }
+        let name = platform_name(self.scheme).unwrap_or_default();
+        let host = self.host.as_ref().map_or_else(String::new, |host| format!("({host})"));
+        format!(
+            "Invalid URI. Register your new client {host} as a new {name} platform on your project console dashboard"
         )
     }
 

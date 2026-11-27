@@ -198,7 +198,9 @@ async fn issue(
                 None => email_tokens::console_magic_url(env, request.url()?.port()),
             };
             let Some(url) = url else {
-                return invalid_parameter("url", "Redirect URL must match a registered platform hostname");
+                // `Appwrite\Network\Validator\Redirect::getDescription()`.
+                let raw = input.url.as_deref().unwrap_or_default();
+                return invalid_parameter("url", &crate::origin::Origin::parse(raw).redirect_denial());
             };
             Some(url)
         }
