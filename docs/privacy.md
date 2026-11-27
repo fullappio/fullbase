@@ -144,6 +144,17 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
   query/header opt-in, return `hashOptions` only when the hash is returned, and never include
   hashes in list responses. Add a response-redaction test that greps for `$argon2`/`$2y$`/hex
   of known fixtures.
+- **Status (2026-11-27):** the redaction that followed this finding (an always-empty
+  `password`/`hash`/`hashOptions`) was reverted by owner decision 2 in
+  [product-decisions.md](product-decisions.md): the candidate now sends the credential fields
+  like the reference — to every project key and to console members (all hold `users.write`),
+  hidden for an impersonator's discovery read and under impersonation
+  (`app/controllers/shared/api.php:366-394`, `src/Appwrite/Utopia/Response.php:680-682`).
+  `hashOptions` carries the options each reference hash constructor stores, `type` included
+  (`crates/extension/src/auth/hashes.rs`). Code: `src/account/users.rs` (`USER_MODEL`,
+  `REDACTED_MODEL`), `src/account/password.rs` (`current_options`), `src/account/users/create.rs`
+  (`hash_options`). Proof: `fixtures/users-admin-proof.mjs` (`credentialUser`). The risk above
+  is now accepted as reference behaviour.
 
 ### P-02 — High — Provider OAuth tokens are returned for other users
 
@@ -163,6 +174,14 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
   only when a dedicated `sessions.credentials.read` scope is present. For admin user-session
   reads, return provider name/uid and `providerAccessTokenExpiry` with empty token fields.
   Encrypt tokens at rest already exists; the gap is the read projection.
+- **Status (2026-11-27):** owner decision 3 aligns the read projection with the reference
+  instead: a project key (read-only included) receives `providerAccessToken`,
+  `providerRefreshToken` and `providerIdToken` on `GET /v1/users/identities` and
+  `GET /v1/users/{id}/sessions`, plus the session `secret` digest the `sensitive` rule shows to a
+  key (`Model/Session.php:186-193`); impersonation still gets empty fields. Code:
+  `src/account/identities.rs` (`list`), `src/account/user_sessions.rs` (`list`). Proof:
+  `fixtures/users-admin-proof.mjs` §14. The account-takeover risk above is accepted as
+  reference behaviour.
 
 ### P-03 — High — Function execution inputs are plaintext R2 objects with cookies and Authorization
 
@@ -496,6 +515,13 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
   of an e-mail/phone. Emit `X-Fallback-Cookies` only when a client explicitly asks for it (SDK
   header) and never on browser-origin responses. Keep the header out of
   `Access-Control-Expose-Headers` by default.
+- **Status (2026-11-27):** the browser-origin suppression was reverted by owner decision 6: the
+  session and device responses send `X-Fallback-Cookies` exactly when the reference's
+  `domainVerification` fails (`app/init/resources/request.php:335-342`, `Account/Base.php:270-272`,
+  `Auth/AuthDevice.php:190-210`), so an origin on another registrable domain — or any origin
+  against localhost or an IP host — gets the header. Code: `src/session.rs`
+  (`fallback_allowed`), `src/account/devices.rs`. Proofs: `fixtures/security-headers-proof.mjs`,
+  `worker/proofs/session-security-proof.mjs`.
 
 ### P-22 — Low — `platform_list_cache` serves deleted records for up to 24 hours
 
@@ -675,8 +701,10 @@ Ranked by expected privacy harm and fix cost.
 
 1. **Provider OAuth tokens readable by project keys** (P-02) — `users.read`/`sessions.read`
    yields third-party access/refresh tokens for any user. Remove token fields from admin reads.
+   *(2026-11-27: kept as reference behaviour by owner decision 3.)*
 2. **Password hashes in the admin user model** (P-01) — one key exports every hash and its
    parameters. Gate behind a dedicated credential scope and remove from list responses.
+   *(2026-11-27: kept as reference behaviour by owner decision 2.)*
 3. **Function inputs in plaintext R2** (P-03) — session cookies and Authorization headers sit
    unencrypted with best-effort cleanup. Encrypt and strip credentials.
 4. **Single event payload fanned out to every channel** (P-04) — full profile, IP, phone, push
