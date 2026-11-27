@@ -206,12 +206,15 @@ try {
   );
 
   // On the console's own host the proxy serves these paths; redirecting would loop.
+  // These paths are not `/v1` routes, so the reference answers their 404 with
+  // its HTML error view (app/controllers/general.php:1574-1592).
   const consoleHostLogin = expect(await request(runtime, "/login", { host: consoleHost }), 404, "console_host_is_not_redirected");
-  assert.equal(consoleHostLogin.json?.type, "general_route_not_found", "console host 404 type");
+  assert.equal(consoleHostLogin.headers.get("content-type"), "text/html; charset=UTF-8", "console host 404 page");
+  assert.ok(consoleHostLogin.text.includes("<span class='type'>general_route_not_found</span>"), "console host 404 type");
   expect(await request(runtime, "/", { host: consoleHost }), 404, "console_host_root_is_not_redirected");
 
   const nonGet = expect(await request(runtime, "/login", { method: "POST" }), 404, "non_get_redirect_path_is_not_found");
-  assert.equal(nonGet.json?.type, "general_route_not_found", "non-GET 404 type");
+  assert.ok(nonGet.text.includes("<span class='type'>general_route_not_found</span>"), "non-GET 404 type");
   expect(await request(runtime, "/sign-in"), 404, "unknown_console_path_is_not_found");
 
   // A query value is copied, never resolved as a new origin.
@@ -229,7 +232,10 @@ try {
   assert.equal(new URL(pathEscape.location).host, consoleHost, "the request path cannot leave the console origin");
 
   const invalidTarget = expect(await request(invalid, "/login"), 500, "invalid_console_scheme_is_a_server_error");
-  assert.equal(invalidTarget.json?.type, "general_server_error", "invalid console URL 500 type");
+  // `/login` is not a `/v1` route: the reference renders its HTML error view,
+  // with the generic "Server Error" message of a 500 (general.php:1505-1526).
+  assert.ok(invalidTarget.text.includes("<span class='type'>general_server_error</span>"), "invalid console URL 500 type");
+  assert.ok(invalidTarget.text.includes("<h1>Server Error</h1>"), "invalid console URL 500 message");
 
   // ---- email templates ----------------------------------------------------
 

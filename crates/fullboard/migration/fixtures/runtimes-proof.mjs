@@ -450,7 +450,9 @@ await withRuntime({ APP_RUNTIME_ARCH: "armv7", _APP_FUNCTIONS_RUNTIMES: "node-22
   const domain = await runtime.dispatchFetch("https://runtime-arch.example.com/", { redirect: "manual" });
   console.error("runtimes domain", domain.status, domain.headers.get("location"));
   assert.equal(domain.status, 404);
-  assert.equal((await domain.json()).type, "function_runtime_unsupported");
+  // A router error off the `/v1` routes is the reference HTML error view.
+  assert.equal(domain.headers.get("content-type"), "text/html; charset=UTF-8");
+  assert.ok((await domain.text()).includes("<span class='type'>function_runtime_unsupported</span>"));
   passed("execution_rejects_unsupported_runtime");
 });
 

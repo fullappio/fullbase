@@ -664,7 +664,11 @@ try {
   );
   assert.equal(scheduledResult.trigger, "schedule");
   assert.equal(scheduledResult.status, "completed");
-  assert.equal(JSON.parse(scheduledResult.responseBody).trigger, "schedule");
+  assert.equal(scheduledResult.responseStatusCode, 200);
+  // The reference functions worker records the status and headers of a queued
+  // run but never its body (src/Appwrite/Platform/Workers/Functions.php:497-503,
+  // 800-815), so a scheduled execution keeps `responseBody` empty.
+  assert.equal(scheduledResult.responseBody, "");
   assert.equal((await db
     .prepare("SELECT count(*) AS total FROM platform_function_jobs WHERE (project_id,execution_id)=(?,?)")
     .bind(projectA, scheduled.body.$id)

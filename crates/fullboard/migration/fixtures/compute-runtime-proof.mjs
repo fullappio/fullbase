@@ -784,6 +784,14 @@ try {
   passed("domain_response_streaming");
 
   // --- Function and site status gates -----------------------------------------------------
+  // A router error off the `/v1` routes is the reference HTML error view
+  // (app/controllers/general.php:1574-1592), whose type label names the error.
+  const errorPage = async (response, status, type, label) => {
+    const text = await response.text();
+    assert.equal(response.status, status, `${label}: ${text}`);
+    assert.equal(response.headers.get("content-type"), "text/html; charset=UTF-8", label);
+    assert.ok(text.includes(`<span class='type'>${type}</span>`), `${label}: ${type}`);
+  };
   for (const [id, status, type] of [
     ["runtime-fn-failed", 400, "build_failed"],
     ["runtime-fn-canceled", 400, "build_canceled"],
@@ -792,17 +800,23 @@ try {
     ["runtime-fn-nobundle", 501, "general_service_unavailable"],
     ["runtime-fn-noartifact", 503, "general_service_unavailable"],
   ]) {
-    const response = await domain(`${id}.compute.example.com`, "/");
-    const body = await response.json();
-    assert.equal(response.status, status, `${id}: ${JSON.stringify(body)}`);
-    assert.equal(body.type, type, id);
+    await errorPage(await domain(`${id}.compute.example.com`, "/"), status, type, id);
   }
-  const disabledDomain = await domain("runtime-fn-disabled.compute.example.com", "/");
-  assert.equal(disabledDomain.status, 404);
-  assert.equal((await disabledDomain.json()).type, "function_not_found");
-  const blockedDomain = await domain("runtime-fn-blocked.compute.example.com", "/");
-  assert.equal(blockedDomain.status, 403);
-  assert.equal((await blockedDomain.json()).type, "general_resource_blocked");
+  const buildingApi = await domain("runtime-fn-building.compute.example.com", "/v1/health/version");
+  assert.equal(buildingApi.status, 400);
+  assert.equal((await buildingApi.json()).type, "build_not_ready", "an API path keeps the JSON model");
+  await errorPage(
+    await domain("runtime-fn-disabled.compute.example.com", "/"),
+    404,
+    "function_not_found",
+    "runtime-fn-disabled",
+  );
+  await errorPage(
+    await domain("runtime-fn-blocked.compute.example.com", "/"),
+    403,
+    "general_resource_blocked",
+    "runtime-fn-blocked",
+  );
   const disabledExecution = await api(projectA, "POST", "/functions/runtime-fn-disabled/executions", {
     status: 404,
     json: {},

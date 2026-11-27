@@ -7,7 +7,8 @@
 // conditional requests, precompressed gzip/brotli pass-through,
 // percent-encoding, case sensitivity, `.well-known` publication, build-internal
 // withholding, path-traversal refusal, CORS/security headers, branded error
-// pages, per-domain redirect rules, the project resource block list, preview
+// pages (the reference error view, byte for byte), unclaimed hosts under the
+// sites base domain, per-domain redirect rules, the project resource block list, preview
 // internal-key exemptions, missing/deleted deployments, disabled and deleted
 // sites, disabled rules and cross-project isolation with identical
 // project-visible identifiers.
@@ -68,6 +69,7 @@ const runtime = new Miniflare(
       APP_STORAGE_ANTIVIRUS: "disabled",
       _APP_OPTIONS_FORCE_HTTPS: "disabled",
       _APP_CONSOLE_DOMAIN: "console.preview.test",
+      _APP_DOMAIN_SITES: "sites.test",
       _APP_OPENSSL_KEY_V1: "synthetic-static-sites-proof-key",
     },
   }),
@@ -100,6 +102,9 @@ const cacheControl = "public, max-age=0, must-revalidate";
 const cdnCacheControl = "no-store";
 const immutableCache = "public, max-age=31536000, immutable";
 const html = "text/html; charset=utf-8";
+// `Response::html()`, which the reference error handler answers a router error
+// with (app/controllers/general.php:1590).
+const errorHtml = "text/html; charset=UTF-8";
 const text = "text/plain; charset=utf-8";
 const javascript = "text/javascript; charset=utf-8";
 const json = "application/json";
@@ -378,7 +383,7 @@ try {
     deployment: "spa-ready",
     fallback: "/index.html",
     files: [
-      { path: "index.html", body: "<h1>SPA index</h1>", type: html },
+      { path: "index.html", body: "\n<h1>SPA index</h1>\n", type: html },
       { path: "app.js", body: "console.log('spa')", type: "text/javascript" },
     ],
   });
@@ -687,12 +692,19 @@ try {
   assert.equal(header(clean, "content-type"), html);
   passed("clean_url");
 
+  // The reference static runtime (static-web-server `--page-fallback`) loads
+  // the fallback page with its surrounding whitespace trimmed; the file itself
+  // is served as stored.
   const spa = await request("spa-a.test", "/client/route");
   assert.equal(spa.status, 200);
   assert.equal(spa.body, "<h1>SPA index</h1>");
+  assert.equal(header(spa, "content-length"), String(Buffer.byteLength("<h1>SPA index</h1>")));
   const spaSlash = await request("spa-a.test", "/client/route/");
   assert.equal(spaSlash.status, 200);
   assert.equal(spaSlash.body, "<h1>SPA index</h1>");
+  const spaFile = await request("spa-a.test", "/index.html");
+  assert.equal(spaFile.status, 200);
+  assert.equal(spaFile.body, "\n<h1>SPA index</h1>\n");
   passed("spa_fallback");
 
   // Appwrite's custom 404 is a `fallbackFile` served by the reference with a
@@ -958,7 +970,7 @@ try {
   // without a rule keep their reference status and never serve an asset.
   const missing = await request("missing-a.test", "/");
   assert.equal(missing.status, 404);
-  assert.equal(header(missing, "content-type"), html);
+  assert.equal(header(missing, "content-type"), errorHtml);
   assert.match(missing.body, /No active deployments/);
   assert.match(missing.body, /activate a deployment to make it live/);
   assert.match(missing.body, /deployment_not_found/);
@@ -969,7 +981,7 @@ try {
 
   const disabled = await request("disabled-a.test", "/");
   assert.equal(disabled.status, 404);
-  assert.equal(header(disabled, "content-type"), html);
+  assert.equal(header(disabled, "content-type"), errorHtml);
   assert.match(disabled.body, /Site with the requested ID could not be found/);
   assert.match(disabled.body, /Error 404/);
   assert.match(disabled.body, /site_not_found/);
@@ -977,20 +989,30 @@ try {
 
   const building = await request("building-a.test", "/");
   assert.equal(building.status, 400);
-  assert.equal(header(building, "content-type"), html);
+  assert.equal(header(building, "content-type"), errorHtml);
   assert.match(building.body, /Deployment is still building/);
   assert.match(building.body, /The page will update after the build completes/);
   assert.match(building.body, /build_not_ready/);
   assert.match(building.body, /Reload/);
 
+  // A host without a rule is the API; a path that is not a `/v1` route answers
+  // the HTML error view (general.php:1574-1577), an API path the JSON model.
   const unknown = await request("nobody.test", "/not-a-route");
   assert.equal(unknown.status, 404);
-  assert.equal(JSON.parse(unknown.body).type, "general_route_not_found");
+  assert.equal(header(unknown, "content-type"), errorHtml);
+  assert.match(unknown.body, /<span class='type'>general_route_not_found<\/span>/);
+  assert.match(unknown.body, /Page not found/);
+  const unknownApi = await request("nobody.test", "/v1/not-a-route");
+  assert.equal(unknownApi.status, 404);
+  assert.equal(JSON.parse(unknownApi.body).type, "general_route_not_found");
   passed("missing_deployment_disabled_site_and_unknown_host");
 
   // A platform preview subdomain resolves by the same exact rule lookup, and
-  // host matching is case-insensitive. An unprovisioned branch host reaches the
-  // API router and keeps its JSON 404.
+  // host matching is case-insensitive. A host under the sites base domain that
+  // no rule claims is not connected to anything (general.php:138-146): the
+  // router answers `rule_not_found` with a call to action to the Console, the
+  // HTML view off the API paths and the JSON model on them. The base domain
+  // itself is refused (general.php:126-129).
   const subdomain = await request("commit-abc123-static-proof-a.sites.test", "/");
   assert.equal(subdomain.status, 200);
   assert.equal(subdomain.body, "<h1>A index</h1>");
@@ -999,7 +1021,17 @@ try {
   assert.equal(subdomainUpper.body, "<h1>A index</h1>");
   const unknownSubdomain = await request("branch-main-static-proof-a.sites.test", "/");
   assert.equal(unknownSubdomain.status, 404);
-  assert.equal(JSON.parse(unknownSubdomain.body).type, "general_route_not_found");
+  assert.equal(header(unknownSubdomain, "content-type"), errorHtml);
+  assert.match(unknownSubdomain.body, /<span class='type'>rule_not_found<\/span>/);
+  assert.match(unknownSubdomain.body, /Nothing is here yet/);
+  assert.match(unknownSubdomain.body, /<a href="http:\/\/console\.preview\.test"> <button class="bordered-button"> Start with this domain <\/button> <\/a>/);
+  assert.equal(header(unknownSubdomain, "location"), null);
+  const unknownSubdomainApi = await request("branch-main-static-proof-a.sites.test", "/v1/health/version");
+  assert.equal(unknownSubdomainApi.status, 404);
+  assert.equal(JSON.parse(unknownSubdomainApi.body).type, "rule_not_found");
+  const baseDomain = await request("sites.test", "/");
+  assert.equal(baseDomain.status, 403);
+  assert.match(baseDomain.body, /<span class='type'>general_access_forbidden<\/span>/);
   // A per-domain redirect rule short-circuits before any site lookup.
   const redirectRule = await request("redirect-a.test", "/old/path?x=1");
   assert.equal(redirectRule.status, 308);
@@ -1008,11 +1040,13 @@ try {
   // A rule with routing disabled answers `rule_not_found`, not the site.
   const routeDisabled = await request("disabled-rule-a.test", "/");
   assert.equal(routeDisabled.status, 404);
-  assert.equal(JSON.parse(routeDisabled.body).type, "rule_not_found");
+  assert.equal(header(routeDisabled, "content-type"), errorHtml);
+  assert.match(routeDisabled.body, /<span class='type'>rule_not_found<\/span>/);
   passed("subdomain_redirect_and_disabled_rule");
 
   // Deleting the resource cascades its deployments and domain rule; the host
-  // never falls back to a cached asset and reaches the API router instead.
+  // never falls back to a cached asset and reaches the API router instead,
+  // whose `/` sends every host but the Console's to the Console.
   await db
     .prepare("DELETE FROM platform_compute_resources WHERE project_id=?1 AND kind='site' AND id=?2")
     .bind(projectA, "static-deleted")
@@ -1023,8 +1057,8 @@ try {
     .first();
   assert.equal(deletedRule.total, 0);
   const deletedSite = await request("deleted-a.test", "/");
-  assert.equal(deletedSite.status, 404);
-  assert.equal(JSON.parse(deletedSite.body).type, "general_route_not_found");
+  assert.equal(deletedSite.status, 302);
+  assert.equal(header(deletedSite, "location"), "http://console.preview.test/");
   assert.doesNotMatch(deletedSite.body, /Deleted index/);
   // Deleting the pinned deployment of a manual rule leaves the rule orphaned:
   // the branded deployment page replaces the asset.
@@ -1034,7 +1068,7 @@ try {
     .run();
   const gone = await request("gone-a.test", "/");
   assert.equal(gone.status, 404);
-  assert.equal(header(gone, "content-type"), html);
+  assert.equal(header(gone, "content-type"), errorHtml);
   assert.match(gone.body, /No active deployments/);
   assert.match(gone.body, /deployment_not_found/);
   assert.doesNotMatch(gone.body, /Gone index/);
@@ -1044,7 +1078,7 @@ try {
   await setBlocks(["sites:static-blocked"]);
   const blocked = await request("blocked-a.test", "/");
   assert.equal(blocked.status, 403);
-  assert.equal(header(blocked, "content-type"), html);
+  assert.equal(header(blocked, "content-type"), errorHtml);
   assert.match(blocked.body, /Access to this resource is blocked/);
   assert.match(blocked.body, /Error 403/);
   assert.match(blocked.body, /general_resource_blocked/);
@@ -1083,6 +1117,11 @@ try {
   assert.equal(outside.status, 400);
   assert.equal(header(outside, "location"), null);
   assert.equal(header(outside, "set-cookie"), null);
+  // `/_appwrite/authorize` is not a `/v1` route: its refusal is the HTML view.
+  assert.equal(header(outside, "content-type"), errorHtml);
+  assert.match(outside.body, /<h1>Path must be relative to the site root<\/h1>/);
+  assert.match(outside.body, /<span class='type'>general_argument_invalid<\/span>/);
+  assert.match(outside.body, /<title>Appwrite - Error<\/title>/);
   passed("preview_redirect");
 
   // The internal Screenshots key is bound to the rule's host and deployment.

@@ -779,7 +779,8 @@ try {
   assert.equal(root.headers.get("location"), consoleUrl + "/");
   const loop = await request("console.contract.example.com", "/login");
   assert.equal(loop.status, 404);
-  assert.equal((await json(loop)).type, "general_route_not_found");
+  // `/login` is not a `/v1` route: the reference 404 is its HTML error view.
+  assert.ok(String(await json(loop)).includes("<span class='type'>general_route_not_found</span>"));
   passed("console_redirects");
 
   // 14. The default email template route serves the reference model.
