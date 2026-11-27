@@ -1,7 +1,7 @@
 use chrono::DateTime;
 use futures_util::{StreamExt, stream};
 use sha2::{Digest, Sha256};
-use worker::{Env, Headers, Method, Range, Request, Response, Result};
+use worker::{EncodeBody, Env, Headers, Method, Range, Request, Response, Result};
 
 use super::{Asset, DomainDeployment, Served, cache_headers_for};
 use crate::{http, site_paths};
@@ -36,7 +36,7 @@ pub(super) async fn send(
     if let Some(status) = precondition(request.headers(), &etag, (!banner).then_some(asset.modified_at))? {
         let mut response = Response::empty()?.with_status(status);
         validators(&mut response, &etag, &changed, banner, encoding, vary, &original.path)?;
-        return Ok(response);
+        return Ok(precompressed(response, encoding));
     }
     // Ranges address the stored document; an encoded variant is always sent
     // whole, exactly as the build shipped it.
@@ -93,7 +93,14 @@ pub(super) async fn send(
     let size = asset.size + if banner { PREVIEW_BANNER.len() as u64 } else { 0 };
     response.headers_mut().set("Content-Length", &range.map_or(size, |(start, end)| end - start + 1).to_string())?;
     validators(&mut response, &etag, &changed, banner, encoding, vary, &original.path)?;
-    Ok(response)
+    Ok(precompressed(response, encoding))
+}
+
+/// A `.br`/`.gz` sibling is already encoded. With the default `encodeBody:
+/// "automatic"` the Workers runtime compresses a body again according to its
+/// `Content-Encoding`, so the stored variant must leave as-is (`"manual"`).
+fn precompressed(response: Response, encoding: Option<&str>) -> Response {
+    if encoding.is_some() { response.with_encode_body(EncodeBody::Manual) } else { response }
 }
 
 /// The largest fallback document read into memory to be trimmed; a larger one

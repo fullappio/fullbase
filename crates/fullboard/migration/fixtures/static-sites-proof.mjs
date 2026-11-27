@@ -35,6 +35,7 @@
 
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
+import { request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
@@ -107,6 +108,29 @@ const html = "text/html; charset=utf-8";
 const errorHtml = "text/html; charset=UTF-8";
 const text = "text/plain; charset=utf-8";
 const javascript = "text/javascript; charset=utf-8";
+// The bytes on the wire, without the client-side decoding `dispatchFetch`
+// (undici) applies to an encoded body. A precompressed variant must leave as
+// stored: the Worker sends it with `encodeBody: "manual"`, otherwise the
+// runtime compresses it a second time.
+async function wire(host, path, headers = {}) {
+  const origin = await runtime.ready;
+  return new Promise((resolveWire, reject) => {
+    const outgoing = httpRequest(
+      { host: origin.hostname, port: origin.port, path, method: "GET", headers: { host, ...headers } },
+      (response) => {
+        const chunks = [];
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.on("end", () =>
+          resolveWire({ status: response.statusCode, headers: response.headers, bytes: Buffer.concat(chunks) }),
+        );
+        response.on("error", reject);
+      },
+    );
+    outgoing.on("error", reject);
+    outgoing.end();
+  });
+}
+
 const json = "application/json";
 const binary = "application/octet-stream";
 
@@ -755,22 +779,27 @@ try {
   assert.equal(brotli.status, 200);
   assert.equal(header(brotli, "content-encoding"), "br");
   assert.equal(header(brotli, "content-type"), javascript);
-  // Miniflare deletes Content-Length when it pipes an encoded body; the body
-  // length is the same representation length the header carries on the wire.
-  assert.equal(brotli.bytes.length, scriptBrotli.length);
+  // The client decodes the stored variant exactly once: a second runtime
+  // compression would leave the Brotli bytes here instead of the script.
+  assert.deepEqual(brotli.bytes, scriptBytes);
+  const brotliWire = await wire("static-a.test", "/assets/app.4f3a2b1c.js", { "accept-encoding": "br" });
+  assert.equal(brotliWire.status, 200);
+  assert.equal(brotliWire.headers["content-encoding"], "br");
+  assert.deepEqual(brotliWire.bytes, scriptBrotli, "the stored .br variant leaves byte-for-byte");
   assert.equal(header(brotli, "cache-control"), immutableCache);
   assert.equal(header(brotli, "accept-ranges"), null);
   assert.match(header(brotli, "vary"), /Accept-Encoding/i);
   assert.match(header(brotli, "etag"), /-br"$/);
-  assert.deepEqual(brotli.bytes, scriptBrotli);
   const gzipped = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
     headers: { "accept-encoding": "gzip" },
   });
   assert.equal(gzipped.status, 200);
   assert.equal(header(gzipped, "content-encoding"), "gzip");
-  assert.equal(gzipped.bytes.length, scriptGzip.length);
   assert.match(header(gzipped, "etag"), /-gzip"$/);
-  assert.deepEqual(gzipped.bytes, scriptGzip);
+  assert.deepEqual(gzipped.bytes, scriptBytes);
+  const gzipWire = await wire("static-a.test", "/assets/app.4f3a2b1c.js", { "accept-encoding": "gzip" });
+  assert.equal(gzipWire.headers["content-encoding"], "gzip");
+  assert.deepEqual(gzipWire.bytes, scriptGzip, "the stored .gz variant leaves byte-for-byte");
   const gzipOnly = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
     headers: { "accept-encoding": "br;q=0, gzip" },
   });
@@ -791,7 +820,7 @@ try {
   });
   assert.equal(encodedRange.status, 200);
   assert.equal(header(encodedRange, "content-range"), null);
-  assert.deepEqual(encodedRange.bytes, scriptBrotli);
+  assert.deepEqual(encodedRange.bytes, scriptBytes);
   const encodedHead = await request("static-a.test", "/assets/app.4f3a2b1c.js", {
     method: "HEAD",
     headers: { "accept-encoding": "br" },
@@ -817,7 +846,9 @@ try {
   const brotliIndex = await request("static-a.test", "/", { headers: { "accept-encoding": "br" } });
   assert.equal(brotliIndex.status, 200);
   assert.equal(header(brotliIndex, "content-encoding"), "br");
-  assert.deepEqual(brotliIndex.bytes, indexBrotli);
+  assert.deepEqual(brotliIndex.bytes, Buffer.from(indexHtml));
+  const indexWire = await wire("static-a.test", "/", { "accept-encoding": "br" });
+  assert.deepEqual(indexWire.bytes, indexBrotli, "the stored index.html.br leaves byte-for-byte");
   const bannerWithVariants = await request("preview-a.test", "/", {
     headers: { "accept-encoding": "br", "x-appwrite-key": internalKey({ bannerDisabled: false }) },
   });

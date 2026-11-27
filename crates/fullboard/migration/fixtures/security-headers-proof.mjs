@@ -42,6 +42,7 @@ import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync } from "node:zlib";
 
 import { migrate } from "./worker-harness.mjs";
 
@@ -320,7 +321,7 @@ try {
     { path: "index.html", body: "<h1>Security index</h1>", type: html },
     { path: "docs/index.html", body: "<h1>Docs</h1>", type: html },
     { path: "assets/app.js", body: "console.log('security')", type: textContentType },
-    { path: "assets/app.js.br", body: Buffer.from("brotli-representation"), type: textContentType },
+    { path: "assets/app.js.br", body: brotliCompressSync(Buffer.from("console.log('security')")), type: textContentType },
     { path: "assets/missing.bin", body: Buffer.from("manifest-only"), type: binaryContentType, object: false },
   ];
   const parents = new Set();
@@ -676,7 +677,15 @@ try {
     headers: { "accept-encoding": "br" },
   });
   assert.equal(response.status, 200, response.text);
-  assert.equal(header(response, "content-encoding"), "br");
+  // Miniflare 5's `dispatchFetch` moves the Worker's `Content-Encoding` to
+  // `MF-Content-Encoding` before returning the response (miniflare
+  // dist/src/index.js, `dispatchFetch`), the same rewrite
+  // `static-sites-proof.mjs` reads through. The ETag suffix names the
+  // representation the Worker chose; the client decodes the stored variant
+  // exactly once (a second runtime compression would leave Brotli bytes).
+  assert.equal(header(response, "mf-content-encoding"), "br");
+  assert.match(header(response, "etag") ?? "", /-br"$/);
+  assert.equal(response.text, "console.log('security')");
   assert.equal(header(response, "content-type"), textContentType);
   assertStaticCache(response);
   assertBaseline(response, { vary: "Accept-Encoding, Origin" });
@@ -730,7 +739,9 @@ try {
   assert.equal(response.status, 301, response.text);
   assert.equal(
     header(response, "location"),
-    "http://console.example.test/auth/preview?projectId=security-headers-proof" +
+    // general.php redirects to `platform['consoleUrl']`, which is
+    // `_APP_CONSOLE_URL` when set (app/config/platform.php:24).
+    consoleUrl + "/auth/preview?projectId=security-headers-proof" +
       "&origin=http%3A%2F%2Fpreview-a.test&path=%2Fassets%2Fapp.js%3Fdownload%3D1",
   );
   assert.equal(header(response, "cache-control"), previewCache);
