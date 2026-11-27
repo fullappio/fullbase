@@ -1530,3 +1530,78 @@ remaining failures were stale proof expectations, fixed and re-run green
 migration unit tests 113/113; Console screenshot lane 33/33 on the frozen bundle `60fbacaf…` (`/tmp/opencode/console-shots-final`).
 This is the local campaign of RFC §3. It is not a deployment, and it does not prove network-
 only behaviour (TLS edge, Spectrum, global propagation, real third-party delivery).
+
+## 21. Environment and seed limits closed — 2026-11-27
+
+Scope: the seven §20 differences classified as environment or seed limits (LIM-92, LIM-93 and
+the imported passkey ceremony). The reference bugs and owner decisions of §20 are not touched,
+and no Worker source changed: the bundle is the frozen `60fbacaf…`.
+
+### Changes
+
+- **SSR site build (LIM-93).** The build containers of the jobs-service run on the `appwrite`
+  bridge network, which reaches the npm registry; the earlier "offline" premise did not hold on
+  this machine. The three `worker-ssr` installs of `ab-programs.json` now carry
+  `"framework": "nextjs"` instead of `reference: "skip"`. On the reference the runner stages the
+  application `fixtures/site-framework/nextjs/` (Next.js 15.5.29, React 19.2.9, pinned by its
+  `package-lock.json`; one route handler `app/[[...path]]/route.js`, `force-dynamic`) with
+  `fixtures/<program>.nextjs.mjs` as its `handler.mjs`, and `install-reference.php` builds it
+  with the framework's own adapter defaults (app/config/frameworks.php `nextjs` `ssr`:
+  `npm install && npm run build`, output `./.next`), as Sites/Http/Deployments/Create.php
+  stores them for an upload. The runtime image runs its `next-js/bundle.sh` and serves the build
+  through `server-next-js.mjs`; the handlers read `process.env` per request, where the router
+  puts `APPWRITE_SITE_*` and the project variables (general.php:520-560). Each handler mirrors
+  the candidate's `<program>.worker.json`, which the candidate keeps.
+- **Runtime API endpoint (LIM-92).** A manifest may set `_APP_DOMAIN` for its partition in
+  `ab-programs.json` `environment`; both sides boot that partition with it, while the seed and
+  the snapshot keep `127.0.0.1`. The generated `compose.runtime-api.yml` attaches the `appwrite`
+  service (port 80, the `_APP_JOBS_ENDPOINT` host) to the executor's `runtimes` network under
+  each declared value, as the frozen development overlay gives Traefik `appwrite.test` there;
+  the network is declared external (the executor creates it unlabelled) and the runner creates
+  it when missing. `compute-runtime-api.json` uses `api.parity.test`, so
+  `APPWRITE_FUNCTION_API_ENDPOINT` is `http://api.parity.test/v1` on both sides; the reference
+  router answers an unclaimed host as the API (general.php:139-155, router protection
+  disabled), and the candidate routes its runtime's calls through the RuntimeGateway.
+  `ab-partitions.mjs` treats a differing environment as a conflict (`global/environment`), so
+  the manifest runs in its own partition (p13).
+- **Imported passkey ceremony (seed).** `passkey-challenges.jsonl` was never in `ab-seed.plan`,
+  so neither side held `historic-passkey-challenge`. The plan now loads it, and
+  `seed-reference.php` writes it as `Challenges::issue()` stores a ceremony. The fixture was
+  valid for the reference: its relying-party fingerprint is
+  `sha256("localhost\nhttp://localhost\nhttps://localhost")`, what
+  `Ceremony::fromProject()` computes for the project, and its state has the fields the library
+  serializes.
+
+### Targeted run
+
+Candidate bundle `60fbacaf…` (newer than every Worker source), reference
+`f5ceb0b92ad128b13f81110b85f63d044d426654`, plan `ab-seed.plan` (147 entries), partitions
+`ab-partitions.json`; output `/tmp/opencode/envseed-final`, traced bodies
+`/tmp/opencode/envseed-trace`. Each `worker-ssr` build reached `ready` (about 90 MB,
+`partitions/{p02,p03,p16}/seed/install-reference.log`). Before is the full run
+`/tmp/opencode/ab-final-5`. Passed / failed / blocked:
+
+| Manifest | Before | After |
+|---|---:|---:|
+| `worker-runtime.json` | 5/1/0 | 6/0/0 |
+| `project-variables.json` | 19/2/0 | 20/1/0 |
+| `compute-runtime-metadata.json` | 2/1/0 | 3/0/0 |
+| `compute-runtime-api.json` | 0/2/0 | 2/0/0 |
+| `passkeys.json` | 49/1/0 | 50/0/0 |
+| **Total** | 75/7/0 | 81/1/0 |
+
+This is a candidate-versus-reference result, not a parity claim.
+
+### Remaining difference: rotated variable on a warm site
+
+`project_variables_site_reads_rotated_value` could not be observed before, because the
+reference never served the site. Now it answers `inherited: true, rotated: false` on the
+reference and `inherited: false, rotated: true` on the candidate. A variable update marks every
+function and site `live: false` (Project/Http/Project/Variables/Update.php:117-123), and the
+executor keeps a warm runtime with the environment it started with until it has been idle for
+`_APP_COMPUTE_INACTIVE_THRESHOLD` (600 s in the reference `.env`). The site's runtime started
+for `project_variables_site_uses_project_variables`, so the reference keeps the old value
+until a redeploy or an idle stop, while the candidate's Worker reads the new value on the next
+request. This is a behaviour choice, not an environment limit: the manifest was not changed and
+it needs an owner decision (keep the candidate's immediate rotation, or serve the started
+environment until redeploy).
