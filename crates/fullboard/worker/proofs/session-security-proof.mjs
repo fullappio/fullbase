@@ -17,8 +17,8 @@
 //   5. the per-user session limit, including `maxSessions = 0` (unlimited);
 //   6. cross-project isolation of cookies, the session header and JWT;
 //   7. no session secret in list/get/refresh/delete responses, `private,
-//      no-store` on session payloads, and the P-21 browser-origin fallback
-//      guard;
+//      no-store` on session payloads, and the reference's `X-Fallback-Cookies`
+//      rule for browser origins (P-21, owner decision 6);
 //   8. the account-delete and address-change cleanup SQL in
 //      `src/session/cleanup/` (privacy P-13/P-14). Those statements are read
 //      from the files the Worker embeds, so the proof runs the same SQL.
@@ -709,15 +709,23 @@ try {
   });
   await call("GET", "/account", { headers: { "x-appwrite-session": sdkCredential }, status: 200 });
 
+  // The reference sends the fallback unless `domainVerification` holds: the
+  // Origin host shares a known registrable domain with the API host
+  // (app/init/resources/request.php:335-342, Account/Base.php:270-272).
   const browserSession = await call("POST", "/account/sessions/anonymous", {
     status: 201,
     origin: "https://app.example.test",
   });
-  if (browserSession.headers.get("x-fallback-cookies") !== null) {
-    note("the built Worker predates the browser-origin fallback guard; rebuild to verify P-21 suppression");
-  } else {
-    passed("browser_origin_session_response_omits_the_fallback_credential");
-  }
+  const browserFallback = browserSession.headers.get("x-fallback-cookies");
+  assert.ok(browserFallback, "a browser origin on another registrable domain receives the fallback");
+  assert.ok(JSON.parse(browserFallback)[primaryName], "the browser fallback map uses the project cookie name");
+  const sameSite = await call("POST", "/account/sessions/anonymous", {
+    status: 201,
+    host: "api.example.com",
+    origin: "https://app.example.com",
+  });
+  assert.equal(sameSite.headers.get("x-fallback-cookies"), null, "a verified domain keeps the credential in the cookie");
+  passed("browser_origin_fallback_follows_domain_verification");
   assert.equal(browserSession.body.secret, "", "anonymous sessions never put the secret in the body");
   passed("session_payloads_never_repeat_the_credential_or_digest");
   console.log("checkpoint: secret handling");

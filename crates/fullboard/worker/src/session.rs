@@ -275,29 +275,41 @@ pub fn headers(
         "[]".to_owned()
     };
     append_cookie_pair(response, request, &name, credential, expires_at_ms)?;
-    // `X-Fallback-Cookies` exists for non-browser SDKs that cannot keep the
-    // cookie jar. A browser already received the `HttpOnly` cookie, so sending
-    // the same credential again in a readable header defeats it (privacy P-21).
-    // `Origin` is present on browser session writes; a non-browser client does
-    // not send it and keeps the reference's fallback contract. The header is
-    // still listed in `Access-Control-Expose-Headers` (`cors.rs`), which this
-    // module does not own; a browser response never carries it.
+    // `X-Fallback-Cookies` carries the credential whenever the reference's
+    // `domainVerification` fails (`Account/Base.php:270-272`,
+    // `Sessions/Delete.php:141-143`): browser origins on another registrable
+    // domain included, so web SDKs without third-party cookies keep their
+    // session. Owner decision 6 (P-21) in `docs/product-decisions.md`.
     if fallback_allowed(request) {
         response.headers_mut().set("X-Fallback-Cookies", &fallback)?;
     }
     Ok(())
 }
 
-/// Whether a response may repeat the session credential in
-/// `X-Fallback-Cookies`. Browser-originated requests already hold the
-/// `HttpOnly` cookie and must not receive the credential in a script-readable
-/// header.
+/// Whether a response repeats the session credential in
+/// `X-Fallback-Cookies`: unless the reference's `domainVerification` holds
+/// (`app/init/resources/request.php:335-342`), that is unless the `Origin`
+/// (else `Referer`) host shares a known registrable domain with the API host.
+/// Localhost and IP addresses have none, so they always get the header.
 pub(crate) fn fallback_allowed(request: &Request) -> bool {
-    match request.headers().get("origin") {
-        Ok(None) => true,
-        Ok(Some(origin)) => origin.is_empty(),
-        Err(_) => true,
-    }
+    let headers = request.headers();
+    let origin = match headers.get("origin") {
+        Ok(Some(origin)) => origin,
+        _ => headers.get("referer").ok().flatten().unwrap_or_default(),
+    };
+    let registerable = |host: &str| utopia_domains::Domain::new(host).map(|domain| domain.registerable());
+    let end = worker::Url::parse(&origin)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .and_then(|host| registerable(&host).ok())
+        .unwrap_or_default();
+    let own = request
+        .url()
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .and_then(|host| registerable(&host).ok())
+        .unwrap_or_default();
+    end.is_empty() || own != end
 }
 
 pub(crate) fn append_cookie_pair(

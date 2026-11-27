@@ -185,8 +185,8 @@
       ],
       "capture_header_json": {
         "recent_session": {
-          "header": "set-cookie",
-          "cookie": "a_session_parity-passkeys-a"
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-passkeys-a"
         }
       }
     },
@@ -223,7 +223,7 @@
         "registration_id": "/$id"
       },
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -241,7 +241,7 @@
         "/passkeys": []
       },
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -274,7 +274,7 @@
         "/$updatedAt"
       ],
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -301,7 +301,7 @@
         "/type": "user_passkey_not_found"
       },
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -326,7 +326,7 @@
         "/$updatedAt"
       ],
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -362,7 +362,7 @@
         "discard_id": "/$id"
       },
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -376,7 +376,7 @@
       },
       "expected_status": 204,
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -403,7 +403,7 @@
         "/type": "user_passkey_not_found"
       },
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -439,7 +439,7 @@
         "bad_id": "/$id"
       },
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -466,7 +466,7 @@
         "/type": "user_passkey_invalid"
       },
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -493,7 +493,7 @@
         "/type": "user_invalid_token"
       },
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -809,8 +809,8 @@
       },
       "capture_header_json": {
         "passkey_session": {
-          "header": "set-cookie",
-          "cookie": "a_session_parity-passkeys-a"
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-passkeys-a"
         }
       }
     },
@@ -1023,8 +1023,8 @@
       ],
       "capture_header_json": {
         "imported_session": {
-          "header": "set-cookie",
-          "cookie": "a_session_parity-passkeys-a"
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-passkeys-a"
         }
       },
       "expect_json": {
@@ -1058,7 +1058,7 @@
         "/accessedAt": "^\\d{4}-"
       },
       "headers_from_capture": {
-        "cookie": "imported_session"
+        "x-appwrite-session": "imported_session"
       }
     },
     {
@@ -1126,7 +1126,7 @@
         "rsa_id": "/$id"
       },
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -1160,7 +1160,7 @@
         "/$updatedAt"
       ],
       "headers_from_capture": {
-        "cookie": "recent_session"
+        "x-appwrite-session": "recent_session"
       }
     },
     {
@@ -1255,8 +1255,8 @@
       ],
       "capture_header_json": {
         "rsa_device_before": {
-          "header": "set-cookie",
-          "cookie": "a_device_parity-passkeys-a"
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-passkeys-a"
         }
       }
     },
@@ -1296,16 +1296,16 @@
       },
       "capture_header_json": {
         "rsa_auth_session": {
-          "header": "set-cookie",
-          "cookie": "a_session_parity-passkeys-a"
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-passkeys-a"
         },
         "rsa_device_after": {
-          "header": "set-cookie",
-          "cookie": "a_device_parity-passkeys-a"
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-passkeys-a"
         }
       },
       "headers_from_capture": {
-        "cookie": "rsa_device_before"
+        "x-appwrite-device": "rsa_device_before"
       }
     },
     {
@@ -1317,7 +1317,7 @@
         "x-appwrite-project": "parity-passkeys-a"
       },
       "headers_from_capture": {
-        "cookie": "rsa_device_after"
+        "x-appwrite-device": "rsa_device_after"
       },
       "expected_status": 200,
       "expect_json": {
@@ -1355,7 +1355,7 @@
       },
       "expected_status": 204,
       "headers_from_capture": {
-        "cookie": "passkey_session"
+        "x-appwrite-session": "passkey_session"
       }
     },
     {

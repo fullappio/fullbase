@@ -817,9 +817,20 @@ try {
   assert.equal(response.status, 201, response.text);
   assert.equal(header(response, "cache-control"), "private, no-store");
   assertBaseline(response, { origin: "https://browser.example.com", cookies: true });
-  assert.equal(header(response, "x-fallback-cookies"), null, "browser response must not repeat the cookie credential");
+  // The reference sends the fallback unless `domainVerification` holds
+  // (app/init/resources/request.php:335-342, Account/Base.php:270-272); an IP
+  // API host has no registrable domain, so a browser origin gets it too.
+  assert.ok(
+    header(response, "x-fallback-cookies")?.startsWith(`{"a_session_${project}":"`),
+    "browser origin on another domain receives the fallback credential",
+  );
   assert.ok(setCookies(response).some((line) => line.startsWith(`a_session_${project}=`)));
-  passed("session_fallback_suppressed_for_browser");
+  response = await request("POST", "https://api.example.com/v1/account/sessions/anonymous", {
+    headers: { origin: "https://browser.example.com", "x-appwrite-project": project },
+  });
+  assert.equal(response.status, 201, response.text);
+  assert.equal(header(response, "x-fallback-cookies"), null, "a verified domain keeps the credential in the cookie");
+  passed("session_fallback_follows_domain_verification");
 
   // 11. The HTTPS session cookie adds Secure and scopes Domain to the API host;
   //     the legacy duplicate still has no SameSite and no Max-Age.

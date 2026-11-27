@@ -260,7 +260,12 @@ impl Device {
         }
         fallback.insert(name.clone(), json!(self.credential));
         session::append_cookie_pair(response, request, &name, Some(&self.credential), expiry)?;
-        response.headers_mut().set("X-Fallback-Cookies", &Value::Object(fallback).to_string())
+        // Only when `domainVerification` fails, like the session fallback
+        // (`src/Appwrite/Auth/AuthDevice.php:190-210`).
+        if session::fallback_allowed(request) {
+            response.headers_mut().set("X-Fallback-Cookies", &Value::Object(fallback).to_string())?;
+        }
+        Ok(())
     }
 }
 
