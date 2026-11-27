@@ -412,7 +412,7 @@
         "/otp": "rec_code_spare"
       },
       "expect_json": {
-        "/type": "user_invalid_token"
+        "/type": "general_unauthorized_scope"
       }
     },
     {
