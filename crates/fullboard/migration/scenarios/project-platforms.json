@@ -590,15 +590,11 @@
         "x-appwrite-project": "parity-platform-a",
         "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "expect_json": {
-        "/total": 1,
-        "/platforms/0/bundleIdentifier": "com.example.apple.new"
-      },
-      "normalize_json_pointers": [
-        "/platforms/0/$createdAt",
-        "/platforms/0/$updatedAt"
-      ]
+        "/type": "general_query_invalid",
+        "/message": "Invalid query: Attribute not found in schema: bundleIdentifier"
+      }
     },
     {
       "id": "platform_delete_other_project_refused",

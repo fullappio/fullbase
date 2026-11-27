@@ -202,8 +202,13 @@ impl Field {
             (ProjectPlatforms, "name") => ("json_extract(response, '$.name')", Text),
             (ProjectPlatforms, "type") => ("json_extract(response, '$.type')", Text),
             (ProjectPlatforms, "hostname") => ("nullif(json_extract(response, '$.hostname'), '')", Text),
-            (ProjectPlatforms, "bundleIdentifier" | "applicationId" | "packageIdentifierName" | "packageName") => {
-                ("json_extract(response, '$.key')", Text)
+            // `Queries\Platforms` lists bundleIdentifier, applicationId,
+            // packageIdentifierName and packageName, but `Queries\Base` keeps only
+            // the allowed keys the `platforms` collection declares (type, name,
+            // hostname; app/config/collections/platform.php), so the reference
+            // refuses every other attribute as missing from the schema.
+            (ProjectPlatforms, name) => {
+                return Err(QueryError::Reason(format!("Attribute not found in schema: {name}")));
             }
             (ProxyRules, "domain") => ("domain", Text),
             (ComputeResources(_), "name") => ("json_extract(response, '$.name')", Text),
