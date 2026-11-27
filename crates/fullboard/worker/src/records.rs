@@ -273,7 +273,7 @@ impl<'a> Route<'a> {
                     None => missing_record(id),
                 };
             }
-            let population = if matches!(request.method(), Method::Post | Method::Patch) && !bulk {
+            let population = if matches!(request.method(), Method::Post | Method::Patch | Method::Put) && !bulk {
                 write_population(request, &db, &fixed[..3]).await?
             } else {
                 None
@@ -1366,9 +1366,12 @@ async fn write_population(request: &Request, db: &D1Database, scope: &[&str]) ->
         return Ok(None);
     }
     let Ok(body) = request.clone()?.json::<Map<String, Value>>().await else { return Ok(None) };
-    let creating = request.method() == Method::Post;
+    // An upsert answers like a create: `upsertDocuments()` populates the document it
+    // wrote, whose stored keys are the ones the body gave.
+    let creating = matches!(request.method(), Method::Post | Method::Put);
     if body.get("transactionId").is_some_and(|value| !value.is_null()) {
-        // Only a staged update reads a committed row; a staged create answers as it was staged.
+        // Only a staged update reads a committed row; a staged create or upsert answers as
+        // it was staged.
         return Ok((!creating).then_some(WritePopulation {
             columns,
             staged: true,
@@ -1407,6 +1410,12 @@ impl RelationExpansion<'_> {
             .filter(|column| column.kind == "relationship" && column.available() && !column.stores_relation_key())
             .filter_map(|column| document.remove(&column.key).map(|value| (column.key.clone(), value)))
             .collect();
+        // The committed row has every stored column, `null` when unset.
+        for column in self.columns.iter().filter(|column| column.kind == "relationship" && column.available()) {
+            if column.stores_relation_key() {
+                document.entry(column.key.clone()).or_insert(Value::Null);
+            }
+        }
         self.populate(std::slice::from_mut(document), self.collection, self.columns, 0, None).await?;
         document.extend(staged);
         Ok(())

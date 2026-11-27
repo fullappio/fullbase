@@ -25,6 +25,11 @@
 //     queues it), and a read then returns `available`.
 //   * A nested document of a staged write has empty `$sequence`, `$createdAt` and
 //     `$updatedAt` in the pending view.
+//   * An upsert answers with its relationships populated, a read inside a
+//     transaction populates the committed row and keeps its unset stored keys as
+//     `null` (`TransactionState::getDocument()`), and a staged delete of a row that
+//     was deleted meanwhile fails the commit as not found (the body the reference
+//     returned for `cascade_tx_r8_commit` in the A/B campaign).
 //
 // Usage:
 //   rm -rf /tmp/fullboard-relationship-writes
@@ -344,6 +349,34 @@ try {
     assert.deepEqual(p1Relinked.tags.map((tag) => tag.$id).sort(), ["t1", "t2"]);
     assert.equal(c2Relinked.parent, null);
     assert.notEqual(c2Relinked.$updatedAt, c2Committed);
+  });
+
+  // ----------------------------------------------------------------- upserts and transaction reads
+  await request("POST", documents("children"), { status: 201, json: { documentId: "c3", data: { note: "c3" }, permissions: open } });
+  const upserted = await request("PUT", document("parents", "p3"), {
+    json: { data: { note: "p3", children: ["c3"] }, permissions: open },
+  });
+  check("an upsert answers with its relationships populated", () => {
+    assert.deepEqual(
+      upserted.children.map((child) => child.$id),
+      ["c3"],
+    );
+    assert.equal(Object.hasOwn(upserted.children[0], "parent"), false, "the inverse key is removed");
+  });
+
+  const reading = await request("POST", "/databases/transactions", { status: 201, json: { ttl: 120 } });
+  const pendingChild = await request("GET", `${document("children", "c1")}?transactionId=${reading.$id}`);
+  check("a read inside a transaction populates the committed row and keeps unset stored keys", () => {
+    assert.equal(pendingChild.parent.$id, "p1");
+    assert.equal(Object.hasOwn(pendingChild, "badge"), true);
+    assert.equal(pendingChild.badge, null);
+  });
+  await request("DELETE", document("children", "c3"), { status: 204, json: { transactionId: reading.$id } });
+  await request("DELETE", document("children", "c3"), { status: 204 });
+  const gone = await request("PATCH", `/databases/transactions/${reading.$id}`, { status: 404, json: { commit: true } });
+  check("a staged delete of a row deleted meanwhile fails the commit as not found", () => {
+    assert.equal(gone.type, "document_not_found");
+    assert.equal(gone.message, "Document with the requested ID 'c3' could not be found.");
   });
 
   for (const name of scenarios) console.log(`ok - ${name}`);

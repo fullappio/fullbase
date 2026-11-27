@@ -646,7 +646,8 @@ async fn commit_batch(
     // A restrict/cascade check must treat a peer deleted at an earlier logical index
     // as already gone: `deleted`/`del_guard`/`del_blocked` run before replay and
     // exclude those peers, matching the order the journal will apply.
-    let transition_sql = format!(r#"
+    let transition_sql = format!(
+        r#"
         WITH auth AS MATERIALIZED (SELECT ({authorized}) AS ok), journal AS MATERIALIZED (
             SELECT o.*,coalesce(o.operation_index,o.position) AS logical_index
             FROM platform_transaction_operations o WHERE o.project_id=?1 AND o.transaction_id=?3 AND {EFFECTIVE_ENTRY}
@@ -717,6 +718,15 @@ async fn commit_batch(
                       AND previous_resolution=2 ORDER BY logical_index,position LIMIT 1)
               WHEN EXISTS(SELECT 1 FROM ops WHERE action='update' AND resolution=0 AND previous_resolution=2 AND previous_skip=0)
                 THEN 'unsupported'
+              WHEN EXISTS(SELECT 1 FROM ops operation
+                   LEFT JOIN platform_data_records stored ON
+                     (stored.project_id,stored.database_id,stored.collection_id,stored.id)=(?1,operation.database_id,operation.collection_id,operation.record_id)
+                   WHERE operation.action='delete' AND operation.previous_action IS NULL AND stored.id IS NULL)
+                THEN (SELECT 'missing:' || operation.record_id FROM ops operation
+                      LEFT JOIN platform_data_records stored ON
+                        (stored.project_id,stored.database_id,stored.collection_id,stored.id)=(?1,operation.database_id,operation.collection_id,operation.record_id)
+                      WHERE operation.action='delete' AND operation.previous_action IS NULL AND stored.id IS NULL
+                      ORDER BY operation.logical_index,operation.position LIMIT 1)
               WHEN EXISTS(SELECT 1 FROM ops WHERE bulk_upsert=1 AND skip_write=0
                    GROUP BY logical_index,database_id,collection_id,record_id HAVING count(*)>1)
                 THEN 'conflict'
@@ -792,10 +802,14 @@ async fn commit_batch(
             status=CASE WHEN (SELECT failure FROM reason) IS NULL THEN 'committed' ELSE 'failed' END
         WHERE {selection} AND t.id=?3 AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations=?7 AND {draft_gate}
         RETURNING {MODEL} AS response,failure
-    "#);
-    let transition = db.prepare(&transition_sql).bind_refs(bindings.iter()
-        .chain([&D1Type::Integer(count as i32), &D1Type::Text(&delete_effects.guards)])
-        .chain(draft_binding.iter()))?;
+    "#
+    );
+    let transition = db.prepare(&transition_sql).bind_refs(
+        bindings
+            .iter()
+            .chain([&D1Type::Integer(count as i32), &D1Type::Text(&delete_effects.guards)])
+            .chain(draft_binding.iter()),
+    )?;
     let mut batch = vec![status_query(db, args, selection)?];
     if let Some(draft) = draft {
         batch.extend(operators::publish(db, &query::Expansion { args, selection, token, count, grants }, draft)?);
