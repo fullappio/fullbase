@@ -757,6 +757,50 @@ fn strip_dev_error_fields(body: &mut Value) {
     }
 }
 
+/// The development-only and host-configured parts of the reference HTML error
+/// page (`app/views/general/error.phtml`), removed from both sides before the
+/// bytes are compared. A development reference lists the PHP exception's
+/// stack frames after the `Error trace` header (host paths, line numbers and
+/// arguments no other runtime reproduces), and each side links its calls to
+/// action to its own configured console URL (`consoleUrl`, a harness value).
+/// Everything else, the type, label, message, buttons and markup, stays in the
+/// comparison. Any other body is returned unchanged.
+fn normalize_error_page(body: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    const VIEW: &str = "<div id=\"views-error\"";
+    const TRACE: &str = "<div class=\"trace-grid-header\">Error trace</div>";
+    let Ok(text) = std::str::from_utf8(body) else {
+        return std::borrow::Cow::Borrowed(body);
+    };
+    if !text.contains(VIEW) {
+        return std::borrow::Cow::Borrowed(body);
+    }
+    let mut page = text.to_owned();
+    if let Some(start) = page.find(TRACE).map(|index| index + TRACE.len())
+        && let Some(end) = page.rfind("<script>").filter(|end| *end >= start)
+    {
+        page.replace_range(start..end, "");
+    }
+    let mut normalized = String::with_capacity(page.len());
+    let mut rest = page.as_str();
+    while let Some(index) = rest.find("<a href=\"") {
+        let (head, tail) = rest.split_at(index + "<a href=\"".len());
+        normalized.push_str(head);
+        let end = tail.find('"').unwrap_or(tail.len());
+        let target = &tail[..end];
+        if target.starts_with("http://") || target.starts_with("https://") {
+            normalized.push_str("{console}");
+            if let Some(projects) = target.find("/projects/") {
+                normalized.push_str(&target[projects..]);
+            }
+        } else {
+            normalized.push_str(target);
+        }
+        rest = &tail[end..];
+    }
+    normalized.push_str(rest);
+    std::borrow::Cow::Owned(normalized.into_bytes())
+}
+
 /// First few JSON pointers where two response bodies differ, for the report.
 fn json_body_paths(left: &Value, right: &Value) -> Vec<String> {
     fn walk(left: &Value, right: &Value, path: &str, out: &mut Vec<String>) {
@@ -1015,7 +1059,11 @@ fn compare<'a>(
             differences.push("invalid JSON body".to_owned());
         }
     } else if is_json_a != is_json_b
-        || data_a != data_b
+        || if normalize_dev_errors {
+            normalize_error_page(&data_a) != normalize_error_page(&data_b)
+        } else {
+            data_a != data_b
+        }
         || !scenario.normalize_json_pointers.is_empty()
         || !scenario.capture_json.is_empty()
         || !scenario.expect_json.is_empty()
@@ -1350,5 +1398,24 @@ mod tests {
 
         let pointer = header_capture(serde_json::json!({"header": "Location", "query": "state", "pointer": "/state"}));
         assert!(!valid_location_query_capture(&pointer));
+    }
+
+    #[test]
+    fn error_pages_compare_without_trace_frames_or_console_origins() {
+        let reference = concat!(
+            r#"<body> <div class="main"> <div id="views-error" class="content large-error"> <a href="http://127.0.0.1:18080/console/projects/p/functions/f/settings"> <button class="bordered-button"> View settings </button> </a> <a href="/"> <button>Reload</button></a>"#,
+            r#" <div class="trace-grid-header">Error trace</div> <div class="trace-grid"> <div class="trace-value">/usr/src/code/app/controllers/general.php</div> </div> </div> </div> <script> f() </script></body>"#
+        );
+        let candidate = concat!(
+            r#"<body> <div class="main"> <div id="views-error" class="content large-error"> <a href="http://127.0.0.1:18787/projects/p/functions/f/settings"> <button class="bordered-button"> View settings </button> </a> <a href="/"> <button>Reload</button></a>"#,
+            r#" <div class="trace-grid-header">Error trace</div> </div> </div> <script> f() </script></body>"#
+        );
+        assert_eq!(normalize_error_page(reference.as_bytes()), normalize_error_page(candidate.as_bytes()));
+        let other_type = candidate.replace("View settings", "View logs");
+        assert_ne!(normalize_error_page(reference.as_bytes()), normalize_error_page(other_type.as_bytes()));
+        let other_target = candidate.replace("/functions/f/settings", "/functions/g/settings");
+        assert_ne!(normalize_error_page(reference.as_bytes()), normalize_error_page(other_target.as_bytes()));
+        // A body that is not the error view is compared as answered.
+        assert_eq!(&*normalize_error_page(b"<a href=\"http://x/\">"), b"<a href=\"http://x/\">");
     }
 }

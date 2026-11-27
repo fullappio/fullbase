@@ -1744,6 +1744,14 @@ write_derived_wrangler_config() {
   CANDIDATE_DERIVED_CONFIG="$target"
 }
 
+# The last value the reference checkout's `.env` assigns to a variable, as
+# `docker compose --env-file` reads it (no quotes, no expansion).
+reference_dotenv() {
+  local file="$REFERENCE_DIR_ABS/.env"
+  [ -n "$REFERENCE_DIR_ABS" ] && [ -f "$file" ] || return 0
+  sed -n "s/^$1=//p" "$file" | tail -n 1
+}
+
 boot_candidate() {
   local -a config_args=()
   local build_note="runs the wrangler.toml [build] command"
@@ -1763,6 +1771,16 @@ boot_candidate() {
   fi
   # _APP_LIMIT_DATABASE_BATCH mirrors the reference checkout's `.env` (1000): the reference
   # container reads that file, so both sides cap bulk answers and batches alike.
+  # The compute allowlists and host limits are mirrored the same way, from the
+  # `.env` the reference reads: the runtime and framework catalogues and the
+  # specification lists depend on them (Runtimes/XList.php, Frameworks/XList.php,
+  # Compute/Base.php getPlanSpecifications()).
+  local -a compute_vars=()
+  local name value
+  for name in _APP_FUNCTIONS_RUNTIMES _APP_SITES_RUNTIMES _APP_COMPUTE_CPUS _APP_COMPUTE_MEMORY; do
+    value=$(reference_dotenv "$name")
+    [ -n "$value" ] && compute_vars+=(--var "$name:$value")
+  done
   (
     cd "$WORKER_DIR" || exit 1
     exec env \
@@ -1793,7 +1811,8 @@ boot_candidate() {
       --var _APP_OPTIONS_FORCE_HTTPS:disabled \
       --var _APP_OPTIONS_ABUSE:disabled \
       --var _APP_MAINTENANCE_RETENTION_EXECUTION:"$EXECUTION_RETENTION" \
-      --var _APP_LIMIT_DATABASE_BATCH:1000
+      --var _APP_LIMIT_DATABASE_BATCH:1000 \
+      "${compute_vars[@]}"
   ) >>"$LOG_DIR/candidate.log" 2>&1 &
   CANDIDATE_PID=$!
   if ! wait_for_http "candidate" "$CANDIDATE_URL" "$LOG_DIR/candidate-health.log" "$CANDIDATE_PID"; then
@@ -2767,7 +2786,13 @@ print_plan() {
     printf '  --var _APP_DOMAIN:127.0.0.1 --var _APP_CONSOLE_DOMAIN:127.0.0.1 --var _APP_MIGRATION_HOST:localhost \\\n'
     printf '  --var _APP_DOMAIN_SITES:%s \\\n' "$SITES_DOMAIN"
     printf '  --var _APP_CONSOLE_URL:%s --var _APP_OPTIONS_FORCE_HTTPS:disabled --var _APP_OPTIONS_ABUSE:disabled \\\n' "$candidate_display"
-    printf '  --var _APP_LIMIT_DATABASE_BATCH:1000\n'
+    printf '  --var _APP_LIMIT_DATABASE_BATCH:1000'
+    local dotenv_name dotenv_value
+    for dotenv_name in _APP_FUNCTIONS_RUNTIMES _APP_SITES_RUNTIMES _APP_COMPUTE_CPUS _APP_COMPUTE_MEMORY; do
+      dotenv_value=$(reference_dotenv "$dotenv_name")
+      [ -n "$dotenv_value" ] && printf ' --var %s:%s' "$dotenv_name" "$dotenv_value"
+    done
+    printf '   # compute values mirrored from the reference .env\n'
     printf 'curl -fsS %s/v1/health/version   # poll until 200\n' "$candidate_display"
   fi
   if [ -n "$PARTITIONS_FILE" ]; then
