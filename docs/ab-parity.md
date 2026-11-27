@@ -1231,3 +1231,20 @@ real build on the reference (a reference-seeder limit), messaging (no
 reference messaging seeder yet) and `project-controls.json` (22, pending the
 product decision of §9). Evidence: `/tmp/opencode/ab-final-partitioned`,
 outside the repository.
+
+## 17. Full partitioned execution after the third fix wave — 2026-11-27
+
+Snapshot: candidate `5c3f06e4ab` (all wave-3 branches merged: relationships, transactions
+and records, auth/accounts/passkeys, compute/proxy/sites, console/messaging/storage),
+Worker bundle SHA-256 `a9e779c8…` built from it, same reference, plan
+(`ab-seed.plan`, now 143 lines) and 15 partitions as §16. Unit tests 109/109.
+
+**Result: 2,703 passed, 290 failed, 28 blocked across 124 manifests (3,021 scenarios, no
+fatal manifest); 42 manifests pass completely.** §16 recorded 2,260 / 668 / 89. This is a
+candidate-versus-reference result, not a parity claim.
+
+The remaining failures concentrate in suites whose reference side needs real builds or
+executions (sites, functions, deployments), in `project-controls.json` (pending product
+decision), in documented candidate privacy and hardening choices (P-01, P-02, P-21, SVG/PNG,
+SMTP private hosts) and in a long tail of single-digit manifests. Evidence:
+`/tmp/opencode/ab-final-2`, outside the repository.
