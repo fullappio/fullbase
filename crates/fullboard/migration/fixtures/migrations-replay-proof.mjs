@@ -64,19 +64,20 @@ const migrationFiles = readdirSync(migrations).filter((name) => name.endsWith(".
 const sources = migrationFiles.map((file) => ({ file, sql: readFileSync(resolve(migrations, file), "utf8") }));
 
 // Measured on 2026-11-25 over the 131 migrations in the tree; 0201 (2026-11-26)
-// redefines one view and adds no object, so only the file count moved. `platform_record_search`
+// redefines one view and adds no object, so only the file count moved; 0202
+// (2026-11-27) adds a column and the `platform_outbox_project_pending` index. `platform_record_search`
 // is external-content since 0132, so it creates four shadow tables and the other
 // twelve FTS5 tables five each (64 in total). Update these numbers with the
 // migration that changes the schema; a mismatch means the replay no longer
 // produces the schema the rest of the repository expects.
 const EXPECTED = {
-  migrations: 132,
+  migrations: 133,
   plainTables: 155,
   ftsTables: 13,
   shadowTables: 64,
   views: 22,
   triggers: 183,
-  indexes: 224,
+  indexes: 225,
 };
 
 // Migrations whose statements are written to survive a second application:
@@ -84,7 +85,8 @@ const EXPECTED = {
 // deliberately not in this list: they drop and rebuild their table, so a second
 // run drops the objects later migrations added to it (0137's
 // `platform_outbox_delivered` and 0145_retention's `platform_outbox_audit`
-// index, 0134's relation validation triggers) and 0130 restores a webhook
+// index, 0202's `platform_outbox_project_pending`, 0134's relation validation
+// triggers) and 0130 restores a webhook
 // delivery without its `claim_token`. The other migrations are one-shot schema
 // changes that Wrangler records and never replays.
 const replayable = [
@@ -683,7 +685,7 @@ check("upgrade from the pre-0130 schema matches a fresh apply and keeps outbox i
 // splitter or a manual re-apply does. These scenarios assert the documented
 // damage instead of accepting a bare "the statements ran".
 // ---------------------------------------------------------------------------
-check("re-applying 0130 keeps outbox rows but drops the 0137/0145 indexes and the webhook claim", () => {
+check("re-applying 0130 keeps outbox rows but drops the 0137/0145/0202 indexes and the webhook claim", () => {
   const redo = applyAll();
   insertProject(redo, "reapply-0130");
   seedOutboxLedger(redo, "reapply-0130", { claimToken: "worker-claim" });
@@ -695,10 +697,14 @@ check("re-applying 0130 keeps outbox rows but drops the 0137/0145 indexes and th
   assert.deepEqual(
     schemaDelta(before, signature(redo)),
     {
-      removed: ["index platform_outbox_audit", "index platform_outbox_delivered"],
+      removed: [
+        "index platform_outbox_audit",
+        "index platform_outbox_delivered",
+        "index platform_outbox_project_pending",
+      ],
       added: [],
     },
-    "0130 drops the indexes 0137/0145 added to the rebuilt outbox",
+    "0130 drops the indexes 0137/0145/0202 added to the rebuilt outbox",
   );
   assert.deepEqual(
     redo
@@ -897,10 +903,22 @@ assert.deepEqual(
     "platform_outbox_audit",
     "platform_outbox_delivered",
     "platform_outbox_pending",
+    "platform_outbox_project_pending",
     "platform_outbox_realtime_cursor",
     "platform_outbox_transaction",
   ],
-  "0130 restores its three outbox indexes, 0137 adds the delivered sweep and 0145 the audit sweep",
+  "0130 restores its three outbox indexes, 0137 adds the delivered sweep, 0145 the audit sweep and 0202 the project claim",
+);
+assert.deepEqual(indexColumns("platform_outbox_project_pending"), ["project_id", "id"]);
+assert.equal(
+  db.prepare("PRAGMA index_list('platform_outbox')").all().find((index) => index.name === "platform_outbox_project_pending")
+    .partial,
+  1,
+  "the project claim only covers undispatched rows",
+);
+assert.ok(
+  db.prepare("PRAGMA table_info('platform_outbox')").all().some((column) => column.name === "published_at_ms"),
+  "0202 adds the publish claim",
 );
 assert.equal(
   db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND tbl_name='platform_outbox'").get().n,

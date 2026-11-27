@@ -589,6 +589,27 @@ const sweeps = [
     table: "platform_messaging_delivery_plans",
     index: /platform_messaging_delivery_plans_ready/,
   },
+  {
+    // events.rs `publish_project`: claim a project's never-published events (0202).
+    name: "events.publish_project",
+    sql: `UPDATE platform_outbox SET published_at_ms = 2
+      WHERE id IN (SELECT id FROM platform_outbox
+                   WHERE project_id = 'p' AND dispatched_at IS NULL AND published_at_ms IS NULL
+                   ORDER BY id LIMIT 100)`,
+    table: "platform_outbox",
+    index: /platform_outbox_project_pending/,
+  },
+  {
+    // events.rs `publish_pending`: the Cron recovery of unclaimed or stale claims.
+    name: "events.publish_pending",
+    sql: `UPDATE platform_outbox SET published_at_ms = 400000
+      WHERE id IN (SELECT id FROM platform_outbox
+                   WHERE dispatched_at IS NULL AND (published_at_ms IS NULL OR published_at_ms < 400000 - 300000)
+                   ORDER BY id LIMIT 1000)`,
+    table: "platform_outbox",
+    index: /platform_outbox_pending/,
+    mode: "index-scan",
+  },
 ];
 
 for (const sweep of sweeps) {

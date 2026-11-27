@@ -92,6 +92,23 @@ pub fn route_not_found() -> Result<Response> {
     )
 }
 
+/// Whether a handler failure is D1 refusing work under load (`D1 DB is overloaded`,
+/// a full request queue): a transient capacity condition, not a server bug.
+pub fn overloaded(failure: &worker::Error) -> bool {
+    let text = failure.to_string();
+    text.contains("D1 DB is overloaded") || text.contains("Too many requests queued")
+}
+
+/// The answer to [`overloaded`]: 503 with `Retry-After`, so clients back off
+/// instead of retrying a 500 at once. The reference has no equivalent state (its
+/// database pool queues), so this is a deliberate divergence (LIM-94).
+pub fn overload_response() -> Result<Response> {
+    let mut response =
+        error(503, "general_service_unavailable", "The service is temporarily overloaded. Please retry the request.")?;
+    response.headers_mut().set("Retry-After", "2")?;
+    Ok(response)
+}
+
 pub fn error(status: u16, kind: &str, message: &str) -> Result<Response> {
     // A wrong internal status must not turn into a runtime exception with a
     // stack trace; the reference only publishes 4xx/5xx error bodies.
@@ -1119,6 +1136,17 @@ mod tests {
     use super::*;
 
     const ID: &str = "proof-request-0001";
+
+    #[test]
+    fn only_d1_overload_is_a_capacity_answer() {
+        let saturated = worker::Error::RustError(
+            "D1: D1Error { cause: JsValue(Error: D1 DB is overloaded. Too many resources consumed within a 10 second window.) }"
+                .to_owned(),
+        );
+        assert!(overloaded(&saturated));
+        assert!(overloaded(&worker::Error::RustError("D1_ERROR: Too many requests queued.".to_owned())));
+        assert!(!overloaded(&worker::Error::RustError("D1_ERROR: no such table: platform_users".to_owned())));
+    }
 
     #[test]
     fn datetimes_use_the_reference_offset_on_the_wire_only() {

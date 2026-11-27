@@ -121,7 +121,10 @@ async fn handle_request(mut request: Request, env: Env, context: Context) -> Res
             let response = if let Some(message) = &cors.denial {
                 error(403, "general_unknown_origin", message)?
             } else {
-                dispatch(&mut request, &env).await.or_else(|_| internal_error())?
+                dispatch(&mut request, &env).await.or_else(|failure| match http::overloaded(&failure) {
+                    true => http::overload_response(),
+                    false => internal_error(),
+                })?
             };
             // Off the `/v1` routes the reference answers every error with its
             // HTML error view (app/controllers/general.php:1574-1592).

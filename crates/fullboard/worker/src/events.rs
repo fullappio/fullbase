@@ -1,5 +1,6 @@
-use std::collections::BTreeSet;
+use std::{cell::RefCell, collections::BTreeSet};
 
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use worker::{
     BatchMessageBuilder, Context, Date, Env, MessageBatch, MessageBuilder, MessageExt, Result, ScheduleContext,
@@ -298,7 +299,24 @@ async fn publish_schema_pending(env: &Env) -> Result<()> {
     Ok(())
 }
 
+/// Called by the request that queued a schema change, after its commit: apply
+/// one round at once, so a column or index on a small collection is ready in
+/// the time of a request instead of waiting behind the event queue (LIM-96).
+/// A change still pending, or a failed round, goes to the queue; the Cron
+/// republishes any job left in `platform_schema_jobs`.
 pub async fn announce_schema(env: &Env, id: String) {
+    let applied = async { crate::schema_writes::apply(&env.d1("PLATFORM")?, &id).await }.await;
+    match applied {
+        Ok(false) => return,
+        Ok(true) => (),
+        Err(error) => {
+            worker::console_error!("Schema change was not applied inline; the queue will retry it: {error}");
+        }
+    }
+    requeue_schema(env, id).await;
+}
+
+async fn requeue_schema(env: &Env, id: String) {
     if let Err(error) = send_schema(env, id).await {
         worker::console_error!("Failed to enqueue schema change; the scheduler will retry: {error}");
     }
@@ -346,33 +364,57 @@ pub(crate) async fn send_message_plans(env: &Env, wakes: Vec<(MessageWake, u32)>
     env.queue("EVENTS")?.send_batch(BatchMessageBuilder::new().messages(deliveries).build()).await
 }
 
+/// The Cron recovery: rows still undispatched whose claim is missing or older
+/// than [`REPUBLISH_AFTER_MS`] (a lost send, an exhausted retry), oldest first.
 async fn publish_pending(env: &Env) -> Result<()> {
-    let db = env.d1("PLATFORM")?;
-    let pending = db
-        .prepare("SELECT CAST(id AS TEXT) AS id FROM platform_outbox WHERE dispatched_at IS NULL ORDER BY id LIMIT 100")
-        .all()
-        .await?
-        .results::<Delivery>()?;
-    publish_deliveries(env, pending).await
-}
-
-pub async fn publish_project(env: &Env, project: &str) -> Result<()> {
+    let now = Date::now().as_millis() as f64;
     let pending = env
         .d1("PLATFORM")?
         .prepare(
-            "SELECT CAST(id AS TEXT) AS id FROM platform_outbox
-            WHERE project_id = ?1 AND dispatched_at IS NULL ORDER BY id LIMIT 100",
+            "UPDATE platform_outbox SET published_at_ms = ?1
+             WHERE id IN (SELECT id FROM platform_outbox
+                          WHERE dispatched_at IS NULL AND (published_at_ms IS NULL OR published_at_ms < ?1 - ?2)
+                          ORDER BY id LIMIT 1000)
+             RETURNING CAST(id AS TEXT) AS id",
         )
-        .bind_refs([&D1Type::Text(project)])?
+        .bind_refs([&D1Type::Real(now), &D1Type::Real(REPUBLISH_AFTER_MS)])?
         .all()
         .await?
         .results::<Delivery>()?;
     publish_deliveries(env, pending).await
 }
 
-async fn publish_deliveries(env: &Env, pending: Vec<Delivery>) -> Result<()> {
-    if !pending.is_empty() {
+/// After a write: claim and enqueue the project's rows nobody has published yet.
+/// A row already claimed (by an earlier request or the Cron) is never sent again
+/// from here, so a burst of writes sends each event once.
+pub async fn publish_project(env: &Env, project: &str) -> Result<()> {
+    let now = Date::now().as_millis() as f64;
+    let pending = env
+        .d1("PLATFORM")?
+        .prepare(
+            "UPDATE platform_outbox SET published_at_ms = ?2
+             WHERE id IN (SELECT id FROM platform_outbox
+                          WHERE project_id = ?1 AND dispatched_at IS NULL AND published_at_ms IS NULL
+                          ORDER BY id LIMIT 100)
+             RETURNING CAST(id AS TEXT) AS id",
+        )
+        .bind_refs([&D1Type::Text(project), &D1Type::Real(now)])?
+        .all()
+        .await?
+        .results::<Delivery>()?;
+    publish_deliveries(env, pending).await
+}
+
+/// A claimed row that is still undispatched after this long is republished by
+/// the Cron: longer than a queue delivery with its retries (5 x 30 s).
+const REPUBLISH_AFTER_MS: f64 = 300_000.0;
+
+async fn publish_deliveries(env: &Env, mut pending: Vec<Delivery>) -> Result<()> {
+    // `sendBatch` takes at most 100 messages per call.
+    while !pending.is_empty() {
+        let rest = pending.split_off(pending.len().min(100));
         env.queue("EVENTS")?.send_batch(pending).await?;
+        pending = rest;
     }
     Ok(())
 }
@@ -491,180 +533,31 @@ pub async fn consume(batch: MessageBatch<serde_json::Value>, env: Env, _context:
     }
 
     let db = env.d1("PLATFORM")?;
-    let mut signaled = BTreeSet::new();
-    for message in batch.messages()? {
-        messages += 1;
-        let message_id = safe_label(&message.id());
-        // A body that is valid JSON but not a Delivery (a string, an unrelated
-        // object) must be acknowledged. An unacked message is retried forever
-        // and stalls every message behind it in the local queue.
-        let body: Delivery = match serde_json::from_value(message.body().clone()) {
-            Ok(body) => body,
-            Err(_) => {
-                dropped = true;
-                message.ack();
-                worker::console_error!(
-                    "Dropped malformed platform delivery {} from queue {queue}: body is not a Delivery; replay from the D1 outbox or owning job table",
-                    &message_id
-                );
-                continue;
-            }
-        };
-        if let Some(wake) = &body.message_plan {
-            match dispatch::consume(&env, &db, wake).await {
-                Ok(()) => message.ack(),
-                Err(error) => {
-                    retried = true;
-                    failed("a messaging delivery", &message_id, &error);
-                    message.retry();
-                }
-            }
-            continue;
-        }
-        if let Some(build) = &body.build {
-            match crate::compute_builds::consume(&env, &db, build).await {
-                Ok(()) => message.ack(),
-                Err(error) => {
-                    retried = true;
-                    failed("a deployment build", &message_id, &error);
-                    message.retry();
-                }
-            }
-            continue;
-        }
-        if let Some(key) = &body.function_schedule {
-            match recurring::wake(&env, &db, key).await {
-                Ok(()) => message.ack(),
-                Err(error) => {
-                    retried = true;
-                    failed("a function schedule", &message_id, &error);
-                    message.retry();
-                }
-            }
-            continue;
-        }
-        let id = body.id.as_str();
-        if let Some(project) = &body.function_project {
-            match crate::project::function_executions::jobs::consume(&env, &db, project, id).await {
-                Ok(()) => message.ack(),
-                Err(error) => {
-                    retried = true;
-                    failed("a function execution", &message_id, &error);
-                    message.retry();
-                }
-            }
-            continue;
-        }
-        if body.schema {
-            match crate::schema_writes::apply(&db, id).await {
-                Ok(pending) => {
-                    message.ack();
-                    if pending {
-                        announce_schema(&env, id.to_owned()).await;
-                    }
-                }
-                Err(error) => {
-                    retried = true;
-                    failed("a schema change", &message_id, &error);
-                    message.retry();
-                }
-            }
-            continue;
-        }
-
-        // The outbox branch: decide from the durable row before event dispatch,
-        // function fan-out or the realtime pulse. A duplicate wake for a settled
-        // row costs one read and one ack.
-        if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-            dropped = true;
-            worker::console_error!(
-                "Dropped malformed platform event delivery {message_id}: outbox id is not an integer"
-            );
-            continue;
-        }
-        match outbox_state(&db, id).await {
-            Ok(Some(state)) if state.dispatched_at.is_some() => {
-                message.ack();
-                continue;
-            }
-            Ok(Some(state)) if state.logged != 0 => {
-                if let Err(error) = settle_outbox(&db, id).await {
-                    retried = true;
-                    failed("a platform event confirmation", &message_id, &error);
-                    message.retry();
-                    continue;
-                }
-                message.ack();
-                continue;
-            }
-            Ok(None) => {
-                // Retention or project deletion removed the row after it was
-                // published. There is nothing left to dispatch.
-                message.ack();
-                continue;
-            }
-            Ok(Some(_)) => (),
-            Err(error) => {
-                retried = true;
-                failed("the platform outbox state", &message_id, &error);
-                message.retry();
-                continue;
-            }
-        }
-
-        if let Err(error) = event_dispatch::schedule(&env, &db, id).await {
-            retried = true;
-            failed("function event deliveries", &message_id, &error);
-            message.retry();
-            continue;
-        }
-        let id_value = D1Type::Text(id);
-        let project = match db.prepare("SELECT project_id FROM platform_outbox WHERE id = ?1").bind_refs([&id_value]) {
-            Ok(statement) => statement.first::<String>(Some("project_id")).await,
-            Err(error) => Err(error),
-        };
-        let project = match project {
-            Ok(project) => project,
-            Err(error) => {
-                retried = true;
-                failed("the platform outbox project", &message_id, &error);
-                message.retry();
-                continue;
-            }
-        };
-        if let Some(project) = project
-            && !signaled.contains(&project)
-        {
-            if let Err(error) = crate::realtime::pulse(&env, &project).await {
-                retried = true;
-                failed("the realtime notification", &message_id, &error);
-                message.retry();
-                continue;
-            }
-            signaled.insert(project);
-        }
-        let record = db
-            .prepare(
-                "INSERT INTO platform_event_log (outbox_id, received_at)
-                 SELECT id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                 FROM platform_outbox WHERE id = ?1
-                 ON CONFLICT (outbox_id) DO NOTHING",
-            )
-            .bind_refs([&id_value])?;
-        let confirm = db
-            .prepare(
-                "UPDATE platform_outbox
-                 SET dispatched_at = (SELECT received_at FROM platform_event_log WHERE outbox_id = ?1)
-                 WHERE id = ?1 AND dispatched_at IS NULL",
-            )
-            .bind_refs([&id_value])?;
-        match db.batch(vec![record, confirm]).await {
-            Ok(_) => message.ack(),
-            Err(error) => {
-                retried = true;
-                failed("a platform event confirmation", &message_id, &error);
-                message.retry();
-            }
+    // Schema changes first and in order: they gate the columns and indexes a
+    // client is waiting for, and they must not queue behind an event burst.
+    // Everything else runs a few at a time; each message is an independent
+    // durable row, and D1 round trips, not D1 work, bound a sequential batch.
+    let (schema, rest): (Vec<_>, Vec<_>) = batch
+        .messages()?
+        .into_iter()
+        .partition(|message| message.body().get("schema").and_then(serde_json::Value::as_bool).unwrap_or(false));
+    messages = schema.len() + rest.len();
+    let signaled = RefCell::new(BTreeSet::new());
+    let mut outcomes = Vec::with_capacity(messages);
+    for message in &schema {
+        outcomes.push(handle(&env, &db, &queue, message, &signaled).await);
+    }
+    outcomes.extend(
+        futures_util::stream::iter(rest.iter().map(|message| handle(&env, &db, &queue, message, &signaled)))
+            .buffer_unordered(CONSUME_PARALLELISM)
+            .collect::<Vec<_>>()
+            .await,
+    );
+    for outcome in outcomes {
+        match outcome {
+            Handled::Acked => (),
+            Handled::Retried => retried = true,
+            Handled::Dropped => dropped = true,
         }
     }
     let outcome = if dropped {
@@ -676,4 +569,160 @@ pub async fn consume(batch: MessageBatch<serde_json::Value>, env: Env, _context:
     };
     log_batch(&env, &queue, messages, started, outcome);
     Ok(())
+}
+
+/// How many non-schema messages of a batch run at once.
+const CONSUME_PARALLELISM: usize = 6;
+
+enum Handled {
+    Acked,
+    Retried,
+    Dropped,
+}
+
+/// One queue message: the body of the former sequential loop. Each arm acks or
+/// retries its own message and reports which.
+async fn handle(
+    env: &Env,
+    db: &D1Database,
+    queue: &str,
+    message: &worker::Message<serde_json::Value>,
+    signaled: &RefCell<BTreeSet<String>>,
+) -> Handled {
+    match handle_message(env, db, queue, message, signaled).await {
+        Ok(handled) => handled,
+        Err(error) => {
+            failed("a platform delivery", &safe_label(&message.id()), &error);
+            message.retry();
+            Handled::Retried
+        }
+    }
+}
+
+async fn handle_message(
+    env: &Env,
+    db: &D1Database,
+    queue: &str,
+    message: &worker::Message<serde_json::Value>,
+    signaled: &RefCell<BTreeSet<String>>,
+) -> Result<Handled> {
+    let message_id = safe_label(&message.id());
+    // Ack or retry from a job's own result.
+    let settle = |what: &str, result: Result<()>| match result {
+        Ok(()) => {
+            message.ack();
+            Handled::Acked
+        }
+        Err(error) => {
+            failed(what, &message_id, &error);
+            message.retry();
+            Handled::Retried
+        }
+    };
+    // A body that is valid JSON but not a Delivery (a string, an unrelated
+    // object) must be acknowledged. An unacked message is retried forever
+    // and stalls every message behind it in the local queue.
+    let body: Delivery = match serde_json::from_value(message.body().clone()) {
+        Ok(body) => body,
+        Err(_) => {
+            message.ack();
+            worker::console_error!(
+                "Dropped malformed platform delivery {} from queue {queue}: body is not a Delivery; replay from the D1 outbox or owning job table",
+                &message_id
+            );
+            return Ok(Handled::Dropped);
+        }
+    };
+    if let Some(wake) = &body.message_plan {
+        return Ok(settle("a messaging delivery", dispatch::consume(env, db, wake).await));
+    }
+    if let Some(build) = &body.build {
+        return Ok(settle("a deployment build", crate::compute_builds::consume(env, db, build).await));
+    }
+    if let Some(key) = &body.function_schedule {
+        return Ok(settle("a function schedule", recurring::wake(env, db, key).await));
+    }
+    let id = body.id.as_str();
+    if let Some(project) = &body.function_project {
+        let result = crate::project::function_executions::jobs::consume(env, db, project, id).await;
+        return Ok(settle("a function execution", result));
+    }
+    if body.schema {
+        return Ok(match crate::schema_writes::apply(db, id).await {
+            Ok(pending) => {
+                message.ack();
+                if pending {
+                    requeue_schema(env, id.to_owned()).await;
+                }
+                Handled::Acked
+            }
+            Err(error) => settle("a schema change", Err(error)),
+        });
+    }
+
+    // The outbox branch: decide from the durable row before event dispatch,
+    // function fan-out or the realtime pulse. A duplicate wake for a settled
+    // row costs one read and one ack.
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        worker::console_error!("Dropped malformed platform event delivery {message_id}: outbox id is not an integer");
+        return Ok(Handled::Dropped);
+    }
+    match outbox_state(db, id).await {
+        Ok(Some(state)) if state.dispatched_at.is_some() => {
+            message.ack();
+            return Ok(Handled::Acked);
+        }
+        Ok(Some(state)) if state.logged != 0 => {
+            return Ok(settle("a platform event confirmation", settle_outbox(db, id).await));
+        }
+        Ok(None) => {
+            // Retention or project deletion removed the row after it was
+            // published. There is nothing left to dispatch.
+            message.ack();
+            return Ok(Handled::Acked);
+        }
+        Ok(Some(_)) => (),
+        Err(error) => return Ok(settle("the platform outbox state", Err(error))),
+    }
+
+    if let Err(error) = event_dispatch::schedule(env, db, id).await {
+        return Ok(settle("function event deliveries", Err(error)));
+    }
+    let id_value = D1Type::Text(id);
+    let project = match db.prepare("SELECT project_id FROM platform_outbox WHERE id = ?1").bind_refs([&id_value]) {
+        Ok(statement) => statement.first::<String>(Some("project_id")).await,
+        Err(error) => Err(error),
+    };
+    let project = match project {
+        Ok(project) => project,
+        Err(error) => return Ok(settle("the platform outbox project", Err(error))),
+    };
+    // One pulse per project and batch. Two messages of the same project in
+    // flight together may both pulse; the realtime object only rereads its
+    // outbox cursor, so a second pulse is harmless.
+    if let Some(project) = project
+        && !signaled.borrow().contains(&project)
+    {
+        if let Err(error) = crate::realtime::pulse(env, &project).await {
+            return Ok(settle("the realtime notification", Err(error)));
+        }
+        signaled.borrow_mut().insert(project);
+    }
+    let record = db
+        .prepare(
+            "INSERT INTO platform_event_log (outbox_id, received_at)
+             SELECT id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             FROM platform_outbox WHERE id = ?1
+             ON CONFLICT (outbox_id) DO NOTHING",
+        )
+        .bind_refs([&id_value])?;
+    let confirm = db
+        .prepare(
+            "UPDATE platform_outbox
+             SET dispatched_at = (SELECT received_at FROM platform_event_log WHERE outbox_id = ?1)
+             WHERE id = ?1 AND dispatched_at IS NULL",
+        )
+        .bind_refs([&id_value])?;
+    let confirmed = db.batch(vec![record, confirm]).await.map(|_| ());
+    Ok(settle("a platform event confirmation", confirmed))
 }
