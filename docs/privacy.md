@@ -511,6 +511,14 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Fix:** delete cache rows for the collection on create/update/delete (at least on delete),
   or cap `ttl` at 60 s for collections whose schema contains personal attributes. Add a
   `cacheable` policy flag that projects can disable.
+- **Update 2026-11-27 (owner decision 7, `docs/product-decisions.md`):** the list cache now
+  follows the reference: lists with relationship selects and encrypted attributes are cached
+  too, and the cache is purged before and after an update/upsert that sets document
+  permissions in a collection with document security (`withPermissionPurge()`), so a revoked
+  read is not served from the cache. Record writes otherwise still leave cached pages until
+  their TTL, as on the reference. A page holding decrypted or related values is stored sealed
+  with the instance key (`src/records/cache.rs` `Context::seal`), so no plaintext of an
+  encrypted attribute reaches `platform_list_cache`.
 
 ### P-23 — Low — Invitation mail rows keep the recipient address and ciphertext for the membership lifetime
 
@@ -750,6 +758,9 @@ Reviewed and found adequately handled:
 - **List cache and encrypted fields:** collections with an encrypted attribute are never cached
   (`src/records.rs:392-402`); the cache key covers project, roles, privilege, query, schema
   revision and permissions (`src/records/cache.rs:52-96`).
+  *Superseded 2026-11-27 (decision 7):* encrypted lists are cached like the reference, but the
+  cached page is sealed with the instance key; the row holds an envelope, never plaintext
+  (`database-reference-alignment-proof.mjs`).
 - **CORS:** allowed origins are reflected only after an allowlist check; no wildcard with
   credentials (`src/cors.rs:24-67`).
 - **Error bodies:** structured JSON/XML with fixed messages and no stack traces; the exceptions
