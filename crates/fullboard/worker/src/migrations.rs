@@ -307,14 +307,6 @@ pub(super) fn migration_missing() -> Result<Response> {
     )
 }
 
-pub(super) fn migration_in_progress() -> Result<Response> {
-    http::error(
-        409,
-        "migration_in_progress",
-        "Migration is already in progress. You can check the status of the migration in your Appwrite Console's \"Settings\" > \"Migrations\".",
-    )
-}
-
 pub(super) fn provider_error(message: &str) -> Result<Response> {
     http::error(400, "migration_provider_error", message)
 }

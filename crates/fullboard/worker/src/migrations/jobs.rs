@@ -6,9 +6,7 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{
-    Grant, PROVIDER_UNAVAILABLE, migration_in_progress, migration_missing, now, query_bool, query_invalid, query_lists,
-};
+use super::{Grant, PROVIDER_UNAVAILABLE, migration_missing, now, query_bool, query_invalid, query_lists};
 use crate::{http, identifiers};
 
 const ARRAYS: &[&str] = &["resources", "errors"];
