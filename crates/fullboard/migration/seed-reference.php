@@ -20,7 +20,8 @@
  * Supported importers are `projects-sql`, `teams-sql`, `users-sql`,
  * `databases-sql`, `collections-sql`, `records-sql`, `storage-sql`, `compute-sql`,
  * `rules-sql`, `transactions-sql`, `devices-sql`, `messaging-sql`, `alerts-sql`,
- * `migrations-sql`, `videos-sql`, `notifications-sql` and `reviews-sql`. A plan
+ * `migrations-sql`, `videos-sql`, `notifications-sql`, `reviews-sql` and
+ * `passkey-challenges-sql`. A plan
  * that names any other importer is rejected before a document is written, so
  * the adapter cannot silently load a subset of the shared plan.
  *
@@ -3855,6 +3856,76 @@ function seed_presence(
 }
 
 /**
+ * A `passkey-challenges-sql` record: one stored passkey ceremony, written as
+ * `Appwrite\Auth\Passkey\Challenges::issue()` writes it (the `challenges`
+ * collection of app/config/collections/common.php): its id, type, expiry and
+ * the `passkey` object (version, relying-party fingerprint, binding, ceremony
+ * state) kept as the fixture gives them, so `Challenges::consume()` checks the
+ * same fields it checks for a ceremony the reference started itself. A
+ * registration ceremony names its owner, resolved to the loaded user's
+ * sequence; a usernameless sign-in has none (`userId` and `userInternalId`
+ * null, as `issue()` stores them without a user).
+ *
+ * @param array<string, mixed> $record
+ * @param array<string, Database> $databases
+ */
+function seed_passkey_challenge(
+    Database $dbForPlatform,
+    Provisioner $databaseFactory,
+    Authorization $authorization,
+    array &$databases,
+    array $record,
+): void {
+    $projectId = $record['projectId'] ?? null;
+    $source = $record['challenge'] ?? null;
+    if (!\is_string($projectId) || $projectId === '' || !\is_array($source)) {
+        throw new SeedFailure('passkey challenge record needs projectId and challenge');
+    }
+    $id = assert_seed_id($source['$id'] ?? null, "{$projectId}: passkey challenge");
+    $type = $source['type'] ?? null;
+    if (!\in_array($type, ['passkeyAuthentication', 'passkeyRegistration'], true)) {
+        throw new SeedFailure("{$projectId}/challenges/{$id}: unknown type");
+    }
+    $passkey = $source['passkey'] ?? null;
+    if (!\is_array($passkey) || ($passkey['version'] ?? null) !== 1 || !\is_string($passkey['relyingParty'] ?? null)
+        || !\is_array($passkey['binding'] ?? null) || !\is_string($passkey['state'] ?? null)) {
+        throw new SeedFailure("{$projectId}/challenges/{$id}: passkey needs version 1, relyingParty, binding and state");
+    }
+    if (!\is_string($source['expire'] ?? null) || $source['expire'] === '') {
+        throw new SeedFailure("{$projectId}/challenges/{$id}: expire is required");
+    }
+    [$dbForProject] = database_for_project($dbForPlatform, $databaseFactory, $authorization, $databases, $projectId);
+    $userId = $source['userId'] ?? null;
+    $userInternalId = null;
+    if ($userId !== null) {
+        $userId = assert_seed_id($userId, "{$projectId}/challenges/{$id}: userId");
+        $user = $authorization->skip(fn () => $dbForProject->getDocument('users', $userId));
+        if ($user->isEmpty()) {
+            throw new SeedFailure("{$projectId}/challenges/{$id}: user {$userId} is not loaded");
+        }
+        $userInternalId = $user->getSequence();
+    }
+    $document = new Document([
+        '$id' => $id,
+        'userId' => $userId,
+        'userInternalId' => $userInternalId,
+        'type' => $type,
+        'expire' => $source['expire'],
+        'passkey' => [
+            'version' => 1,
+            'relyingParty' => $passkey['relyingParty'],
+            'binding' => $passkey['binding'],
+            'state' => $passkey['state'],
+        ],
+    ]);
+    $existing = $authorization->skip(fn () => $dbForProject->getDocument('challenges', $id));
+    if (!$existing->isEmpty()) {
+        $authorization->skip(fn () => $dbForProject->deleteDocument('challenges', $id));
+    }
+    $authorization->skip(fn () => $dbForProject->createDocument('challenges', $document));
+}
+
+/**
  * A `site-logs-sql` or `function-executions-sql` record: one historical
  * execution (a function execution or a site request log), written through the
  * reference's own execution store (`Appwrite\Execution\Store`, ClickHouse) the
@@ -3960,6 +4031,7 @@ run(function () use (&$failure): void {
             'site-logs-sql' => [],
             'function-executions-sql' => [],
             'presences-sql' => [],
+            'passkey-challenges-sql' => [],
             'usage-sql' => [],
         ];
         $lines = \file($planPath, FILE_IGNORE_NEW_LINES);
@@ -4160,6 +4232,14 @@ run(function () use (&$failure): void {
         foreach ($entries['presences-sql'] as ['record' => $record, 'fixture' => $fixture, 'number' => $number]) {
             try {
                 seed_presence($dbForPlatform, $databaseFactory, $authorization, $databases, $record);
+            } catch (\Throwable $error) {
+                throw new SeedFailure("{$fixture} record {$number}: " . $error->getMessage(), 0, $error);
+            }
+        }
+        // Passkey ceremonies follow users: a registration names its owner.
+        foreach ($entries['passkey-challenges-sql'] as ['record' => $record, 'fixture' => $fixture, 'number' => $number]) {
+            try {
+                seed_passkey_challenge($dbForPlatform, $databaseFactory, $authorization, $databases, $record);
             } catch (\Throwable $error) {
                 throw new SeedFailure("{$fixture} record {$number}: " . $error->getMessage(), 0, $error);
             }
