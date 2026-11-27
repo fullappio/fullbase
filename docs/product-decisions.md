@@ -21,5 +21,6 @@ candidate's behaviour stays and the difference is a documented, deliberate diver
 | 11 | Reference bugs (500 answers, incomplete self-referential cascade, unformatted `%s` message, stale `$updatedAt` after session refresh, transaction self-conflict, `Wordpress` class-name case, empty role label, unstable GraphQL batch order) | Buggy answers | **Keep** the correct candidate answers (decided 2026-11-27) | Parity is complete except these documented reference bugs (`ab-parity.md` §20) |
 | 12 | Auth e-mail sender (`AUTH_EMAIL_FROM`) | Configured per instance | **Not configured for now** | Mail-sending routes answer 503 until a verified Email Sending sender is set; no redeploy needed |
 | 13 | Public hostnames | Per instance | **workers.dev**: API `fullboard.mbza.workers.dev`, Console on a second workers.dev subdomain | No custom domain for now |
+| 14 | Project variable rotated while a site runs | The running site keeps the old environment until a redeploy or 600 s of inactivity (`Variables/Update.php:117-123` marks sites `live: false`) | **Keep** the candidate's immediate rotation (decided 2026-11-27) | A rotated or revoked value takes effect at once; `project_variables_site_reads_rotated_value` is a documented divergence |
 
 Cloudflare publication was approved by the owner on 2026-11-27 (`production-deployment.md`).
