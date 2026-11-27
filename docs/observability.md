@@ -103,7 +103,7 @@ queue = "fullboard-events"
 [[env.production.queues.consumers]]
 queue = "fullboard-events"
 max_batch_size = 20
-max_batch_timeout = 5
+max_batch_timeout = 1
 max_retries = 5
 dead_letter_queue = "fullboard-events-dlq"
 ```
@@ -218,7 +218,7 @@ EVENTS producer ──► fullboard-events-local ──► consume() ──ack�
                                                    (no consumer; depth is a signal)
 ```
 
-- `max_batch_size = 20` messages per batch, `max_batch_timeout = 5` seconds.
+- `max_batch_size = 20` messages per batch, `max_batch_timeout = 1` second (5 s until 2026-11-27; see `production-tests.md`).
 - Any handler error calls `message.retry()`; success calls `message.ack()`
   (`src/events.rs`, `consume`).
 - A body that fails to deserialize logs `Invalid platform event delivery` and is

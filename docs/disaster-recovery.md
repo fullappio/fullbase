@@ -617,7 +617,7 @@ migration afterwards.
 ### 9.1 Topology and retry semantics
 
 `EVENTS` is both producer and consumer of `fullboard-events-local`, with
-`max_batch_size = 20`, `max_batch_timeout = 5`, `max_retries = 5` and
+`max_batch_size = 20`, `max_batch_timeout = 1`, `max_retries = 5` and
 `dead_letter_queue = "fullboard-events-dlq-local"`. The message body is a
 delivery envelope (`id`, `schema`, `function_project`, `function_schedule`,
 `build`, `message_plan`).

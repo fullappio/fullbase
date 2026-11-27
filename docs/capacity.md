@@ -118,7 +118,7 @@ duration in GB-s while active, and SQLite rows/storage. [CF]
 | Limit | Published value | Consequence here |
 |---|---|---|
 | Message size | 128 KB | Messages carry ids/wakes, not record payloads, so the id-only `Delivery` union stays small. [CF] |
-| Consumer batch | up to 100; configured `max_batch_size = 20`, `max_batch_timeout = 5` | 20 messages per invocation; each does at least one D1 batch. [CF] |
+| Consumer batch | up to 100; configured `max_batch_size = 20`, `max_batch_timeout = 1` | 20 messages per invocation; each does at least one D1 batch. [CF] |
 | `sendBatch` | 100 messages or 256 KB | `publish_project` sends at most 100 outbox ids. [CF] |
 | Message throughput | 5,000 messages/s per queue | Above what one D1 database can process; D1 is the real ceiling. [CF] |
 | Retention | up to 14 days (4 days default) | A queue outage longer than the configured retention loses the wake; the D1 outbox is the recovery source. [CF] |

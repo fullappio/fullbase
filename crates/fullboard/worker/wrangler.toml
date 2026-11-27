@@ -73,7 +73,16 @@ queue = "fullboard-events-local"
 [[queues.consumers]]
 queue = "fullboard-events-local"
 max_batch_size = 20
-max_batch_timeout = 5
+# One second, not the 5 s default: column/index provisioning, async executions
+# and webhooks wait for this window before the consumer runs (measured on
+# Cloudflare 2026-11-27: columns became available 4-5 s after creation).
+max_batch_timeout = 1
+# At most two consumer invocations at once, and a 30 s pause before a retry:
+# without them Cloudflare scales consumers up with the backlog and replays
+# failed batches at once, which overloaded D1 under a 90 req/s load test
+# (2026-11-27, docs/production-tests.md). The D1 outbox and Cron still recover.
+max_concurrency = 2
+retry_delay = 30
 # Retries are per message; after this many, Cloudflare moves the body to the
 # dead-letter queue. The D1 outbox stays the authoritative recovery path.
 max_retries = 5

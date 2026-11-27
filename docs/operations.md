@@ -636,7 +636,7 @@ the remote procedure in §4.4: `rclone`/`aws s3api copy-object` against R2 and t
 ### 5.1 Declared topology
 
 `EVENTS` is both producer and consumer of `fullboard-events-local`, with
-`max_batch_size = 20`, `max_batch_timeout = 5`, `max_retries = 5` and
+`max_batch_size = 20`, `max_batch_timeout = 1`, `max_retries = 5` and
 `dead_letter_queue = "fullboard-events-dlq-local"`
 (`wrangler.toml:69-80`). The message body is
 `Delivery { id, schema, function_project, function_schedule, build, message_plan }`

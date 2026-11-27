@@ -205,7 +205,7 @@ same Worker.
 ### 3.1 Queue consumer
 
 `#[event(queue)] events::consume` handles a batch of up to 20 messages
-(`max_batch_timeout = 5`). The message body is a `Delivery` union with one of:
+(`max_batch_timeout = 1`). The message body is a `Delivery` union with one of:
 
 - `message_plan` — prepare or advance a messaging delivery;
 - `build` — run a native Functions/Sites build;
