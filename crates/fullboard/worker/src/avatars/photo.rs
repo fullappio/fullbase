@@ -258,19 +258,11 @@ async fn team(request: &mut Request, env: &Env, raw: &str, action: Action, alias
             // A session credential that belongs to another project is refused
             // by the scope gate; the reference resolves the team first and
             // answers team_not_found. A keyless guest keeps the 401.
-            let carries_session = request
-                .headers()
-                .get("cookie")?
-                .is_some_and(|cookie| cookie.contains("a_session_"))
+            let carries_session = request.headers().get("cookie")?.is_some_and(|cookie| cookie.contains("a_session_"))
                 || request.headers().get("x-appwrite-session")?.is_some_and(|value| !value.is_empty());
             let project = access::request_project(request)?;
             let admin = access::admin_mode(request, &project)?;
-            if !alias
-                && matches!(action, Action::Get)
-                && response.status_code() == 401
-                && carries_session
-                && !admin
-            {
+            if !alias && matches!(action, Action::Get) && response.status_code() == 401 && carries_session && !admin {
                 return Ok(team_missing()?);
             }
             return Ok(response);
@@ -776,9 +768,8 @@ async fn user_photo(request: &Request, env: &Env, db: &D1Database, grant: &Grant
     // answers the request, so a custom photo never costs a Gravatar round trip.
     if let Some(photo) = &photo
         && let Some(bytes) = custom(env, photo_project, &Owner::User(&photo_user), &photo.id).await?
-        && let Some(response) = render(bytes, &options)
     {
-        return response;
+        return render_stored(bytes, &options);
     }
     if !photo_user.is_empty() {
         for bytes in identity_photos(db, &grant.project, &photo_user, 10).await? {
@@ -846,9 +837,8 @@ async fn team_picture(
     };
     if let Some(photo) = photo
         && let Some(bytes) = custom(env, project, &Owner::Team(team), &photo.id).await?
-        && let Some(response) = render(bytes, &options)
     {
-        return response;
+        return render_stored(bytes, &options);
     }
     if !initials_text_is_empty(name)
         && let Ok(bytes) = initials_png(name, options.width, options.height, "")
@@ -862,6 +852,19 @@ async fn team_picture(
         return response;
     }
     Ok(super::avatar_not_found()?)
+}
+
+/// Answers a stored photo. As the reference `process()`, the first provider
+/// with data answers the request: a stored photo the image library cannot
+/// re-encode (a damaged file, for one) is sent as it was stored, never
+/// replaced by the next provider's picture.
+fn render_stored(bytes: Vec<u8>, options: &Options) -> Fallible {
+    if let Some(response) = render(bytes.clone(), options) {
+        return response;
+    }
+    let mut response = picture(bytes, options.content_type(), "private, no-store")?;
+    response.headers_mut().set("Cache-Control", "private, no-store")?;
+    Ok(response)
 }
 
 /// Resizes one provider result; `None` when it does not decode, so the caller

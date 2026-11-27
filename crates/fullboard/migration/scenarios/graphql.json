@@ -215,7 +215,9 @@
         }
       },
       "expect_json": {
-        "/errors/0/message": "Max query complexity should be 250 but got 251."
+        "/errors/0/message": "The current user is not authorized to perform the requested action.",
+        "/errors/0/path/0": "tablesDBListRows",
+        "/data/tablesDBListRows": null
       }
     },
     {
