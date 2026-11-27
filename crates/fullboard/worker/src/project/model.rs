@@ -153,7 +153,7 @@ impl Project {
             "ldapPhoneAttribute": text(&ldap["phoneAttribute"]),
             "pingCount": number(&metadata["pingCount"]).unwrap_or_default(), "pingedAt": text(&metadata["pingedAt"]),
             "labels": metadata["labels"].as_array().cloned().unwrap_or_default(),
-            "prefs": object(&metadata["prefs"]), "status": metadata["status"].as_str().unwrap_or("active"),
+            "prefs": prefs(&metadata["prefs"]), "status": metadata["status"].as_str().unwrap_or("active"),
             "onboarding": object(&metadata["onboarding"]), "blocks": metadata["blocks"].as_array().cloned().unwrap_or_default(),
             "consoleAccessedAt": text(&metadata["accessedAt"]), "wafEnabled": metadata["wafEnabled"].as_bool().unwrap_or(false),
         });
@@ -236,6 +236,21 @@ fn text(value: &Value) -> &str {
 
 fn object(value: &Value) -> Map<String, Value> {
     value.as_object().cloned().unwrap_or_default()
+}
+
+/// The `prefs` the reference sends in the project model: the stored JSON is an
+/// associative array, so a nested empty object is PHP's `[]`; only the top level
+/// is turned back into `{}` (`Response/Model/Project.php:353-356`).
+fn prefs(value: &Value) -> Map<String, Value> {
+    fn nested(value: &Value) -> Value {
+        match value {
+            Value::Object(map) if map.is_empty() => Value::Array(Vec::new()),
+            Value::Object(map) => Value::Object(map.iter().map(|(key, item)| (key.clone(), nested(item))).collect()),
+            Value::Array(items) => Value::Array(items.iter().map(nested).collect()),
+            other => other.clone(),
+        }
+    }
+    object(value).iter().map(|(key, item)| (key.clone(), nested(item))).collect()
 }
 
 fn number(value: &Value) -> Option<u64> {

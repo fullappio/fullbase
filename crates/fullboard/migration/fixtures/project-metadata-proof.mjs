@@ -492,6 +492,17 @@ try {
   project = expect(await request("GET", "/project", { key: metadataKey }), 200, "get project prefs");
   assert.deepEqual(project.prefs, { theme: "light", flags: { beta: true }, list: [1, "two"] });
 
+  // The project model sends a nested empty object as PHP's `[]`; only the top
+  // level becomes `{}` (Response/Model/Project.php:353-356, captured on
+  // project-controls.json controls_prefs_in_project_model).
+  expect(
+    await request("PUT", "/project/prefs", { key: metadataKey, json: { prefs: { theme: "light", empty: {} } } }),
+    200,
+    "update prefs with a nested empty object",
+  );
+  project = expect(await request("GET", "/project", { key: metadataKey }), 200, "get project nested empty prefs");
+  assert.deepEqual(project.prefs, { theme: "light", empty: [] });
+
   const empty = await request("PUT", "/project/prefs", { key: metadataKey, json: { prefs: [] } });
   expect(empty, 200, "update prefs with an empty array");
   assert.deepEqual(empty.body, {});
