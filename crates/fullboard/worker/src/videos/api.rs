@@ -367,9 +367,9 @@ pub(super) async fn update_video(request: &mut Request, env: &Env, actor: &Actor
     });
     let (updated_at, updated_at_ms) = model::now()?;
     let search = format!("{} {}", model::text(&video, "fileId"), name);
+    // `search` is a column, not part of the Video model the reference returns.
     let patch = json!({
         "name": name,
-        "search": search,
         "$permissions": permissions,
         "$updatedAt": updated_at
     });

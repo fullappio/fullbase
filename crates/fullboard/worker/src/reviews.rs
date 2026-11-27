@@ -278,7 +278,7 @@ async fn admin(
             Err(denial) => return Ok(Err(key_denial(denial)?)),
         };
         if !granted.iter().any(|scope| scopes.contains(&scope.as_str())) {
-            return Ok(Err(Denial::Scope { names: scopes, role: "applications" }.response()?));
+            return Ok(Err(Denial::key_scope(request, &project, scopes).response()?));
         }
         return Ok(Ok(Grant { project, actor: String::new(), key: true }));
     }

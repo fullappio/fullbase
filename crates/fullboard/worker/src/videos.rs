@@ -63,13 +63,10 @@ async fn authenticate(request: &Request, env: &Env, scope: VideoScope) -> Result
         (None, None) => names.contains(&"videos.play"),
     };
     if !permitted {
-        let role = if key.is_some() {
-            "applications"
-        } else if session.is_some() {
-            "users"
-        } else {
-            "guests"
-        };
+        if key.is_some() {
+            return Ok(Err(Denial::key_scope(request, &project, names)));
+        }
+        let role = if session.is_some() { "users" } else { "guests" };
         return Ok(Err(Denial::Scope { names, role }));
     }
     let roles = permissions::caller_roles(session.as_ref())?;

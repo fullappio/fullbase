@@ -32,6 +32,7 @@ const consoleProject = "console";
 const key = "standard_synthetic_migration_proof_key";
 const readOnlyKey = "standard_synthetic_migration_read_key";
 const otherKey = "standard_synthetic_other_project_key";
+const migrationsOnlyKey = "standard_synthetic_migration_only_key";
 const database = "migration-db";
 const table = "migration-items";
 const copy = "migration-copy";
@@ -140,6 +141,10 @@ const fullScopes = [
   "buckets.write",
   "files.read",
   "files.write",
+  // A user import needs users.write to be created or retried
+  // (Migrations/Http/Migrations/Action.php SCOPES).
+  "users.read",
+  "users.write",
 ];
 
 const runtime = new Miniflare(
@@ -317,6 +322,9 @@ try {
     db
       .prepare("INSERT INTO platform_project_keys(project_id, secret_digest, scopes) VALUES(?, ?, ?)")
       .bind(project, digest(readOnlyKey), JSON.stringify(["migrations.read"])),
+    db
+      .prepare("INSERT INTO platform_project_keys(project_id, secret_digest, scopes) VALUES(?, ?, ?)")
+      .bind(project, digest(migrationsOnlyKey), JSON.stringify(["migrations.read", "migrations.write"])),
     db
       .prepare("INSERT INTO platform_project_keys(project_id, secret_digest, scopes) VALUES(?, ?, ?)")
       .bind(other, digest(otherKey), JSON.stringify(["migrations.read", "migrations.write"])),
@@ -592,6 +600,11 @@ try {
   passed("external_provider_status");
 
   // 9. Retry keeps the honest failed state, delete removes it, and delete is project-scoped.
+  // A key must hold the creation gate of every imported resource to retry, as
+  // the frozen reference answers (Action.php:119).
+  const ungated = await call("PATCH", `/migrations/${provider.$id}`, { status: 401, apiKey: migrationsOnlyKey });
+  assert.equal(ungated.type, "general_unauthorized_scope");
+  assert.equal(ungated.message, 'API key missing scopes (["users.write"])');
   await call("PATCH", `/migrations/${provider.$id}`, { status: 204 });
   const retried = await call("GET", `/migrations/${provider.$id}`);
   assert.equal(retried.status, "failed");

@@ -402,8 +402,9 @@ pub(crate) async fn page(
         let id = D1Type::Text(&cursor.id);
         let values = db.prepare(sql).bind_refs(args.iter().chain([&id]))?.first::<String>(Some("sort")).await?;
         let Some(values) = values else {
+            // GENERAL_CURSOR_NOT_FOUND is a 400 (app/config/errors.php).
             return Ok(Err(http::error(
-                404,
+                400,
                 "general_cursor_not_found",
                 &format!("{} '{}' for the 'cursor' value not found.", source.entity, cursor.id),
             )?));

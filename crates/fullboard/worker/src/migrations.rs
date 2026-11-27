@@ -255,7 +255,7 @@ impl Grant {
         };
         let scopes = access::key_scopes(db, &project, &key).await?.unwrap_or_default();
         if !required.iter().any(|required| scopes.iter().any(|scope| scope == required)) {
-            return Ok(Err(Denial::Scope { names: required, role: "applications" }));
+            return Ok(Err(Denial::key_scope(request, &project, required)));
         }
         let actor = session.map_or_else(String::new, |user| user.user_id);
         Ok(Ok(Self { project, actor, key: Some(key), scopes }))

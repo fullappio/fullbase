@@ -259,6 +259,14 @@ pub enum Denial {
 }
 
 impl Denial {
+    /// A project key without one of `names`. The reference names the key's
+    /// service account, `app.<project>@service.<host>`, in the message
+    /// (app/controllers/shared/api.php:560).
+    pub(crate) fn key_scope(request: &Request, project: &str, names: &'static [&'static str]) -> Self {
+        let host = request.url().ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_default();
+        Self::ScopeActor { names, role: "applications", actor: format!("app.{project}@service.{host}") }
+    }
+
     pub fn response(self) -> Result<worker::Response> {
         match self {
             Self::ProjectNotFound => http::error(
@@ -761,12 +769,7 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         return Ok(if permitted {
             Access::Granted { project: project.to_owned(), session: None, key_digest: Some(digest) }
         } else {
-            let host = request.url().ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_default();
-            Access::Denied(Denial::ScopeActor {
-                names: scope.names(),
-                role: "applications",
-                actor: format!("app.{project}@service.{host}"),
-            })
+            Access::Denied(Denial::key_scope(request, project, scope.names()))
         });
     }
 

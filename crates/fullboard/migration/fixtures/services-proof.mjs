@@ -189,8 +189,10 @@ assert.deepEqual(
     .map((entry) => [entry.id, entry.report_sequence, entry.status]),
   [["insight-a-1", 91, "active"], ["insight-a-2", 91, "dismissed"]],
 );
+// The reference answers an exported CTA through its InsightCTA model
+// (label, service, method, params): `url` is not part of it.
 assert.deepEqual(JSON.parse(row("platform_insights", project, "insight-a-1").ctas), [
-  { label: "Open", url: "https://example.test/insight" },
+  { label: "Open", service: "", method: "", params: {} },
 ]);
 pass("reviews, reports and insights import with derived relations");
 

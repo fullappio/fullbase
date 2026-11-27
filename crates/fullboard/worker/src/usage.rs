@@ -207,7 +207,7 @@ async fn authorize(
             Ok(if scopes.iter().any(|scope| scope == "usage.read") {
                 Ok(())
             } else {
-                Err(Denial::Scope { names: USAGE_READ, role: "applications" })
+                Err(Denial::key_scope(request, project, USAGE_READ))
             })
         }
         Access::Granted { session: Some(_), .. } if project == "console" => Ok(Ok(())),

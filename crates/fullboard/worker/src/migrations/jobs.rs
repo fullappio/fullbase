@@ -251,21 +251,27 @@ pub(super) async fn retry(db: &D1Database, grant: &Grant, id: &str) -> Result<Re
             .and_then(updated_seconds)
             .is_some_and(|seconds| seconds > 3600);
     if status != "failed" && !stalled {
-        return migration_in_progress();
+        return http::error(409, "migration_in_progress", "Migration not failed yet");
     }
     let source = model.get("source").and_then(Value::as_str).unwrap_or_default().to_owned();
     let destination = model.get("destination").and_then(Value::as_str).unwrap_or_default().to_owned();
     let parent = model.get("parentResourceType").and_then(Value::as_str).unwrap_or_default().to_owned();
-    if destination == "JSON" || destination == "CSV" {
-        if !grant.has_any(grant.data_read(parent.as_str())) {
-            return crate::access::Denial::Scope { names: grant.data_read(parent.as_str()), role: "applications" }
-                .response();
-        }
+    // Action::retryRequirements(): a file transfer needs the data scope of its
+    // family; any other import needs the creation gate of every resource.
+    let required = if destination == "JSON" || destination == "CSV" {
+        vec![grant.data_read(parent.as_str())]
     } else if source == "JSON" || source == "CSV" {
-        if !grant.has_any(grant.data_write(parent.as_str())) {
-            return crate::access::Denial::Scope { names: grant.data_write(parent.as_str()), role: "applications" }
-                .response();
-        }
+        vec![grant.data_write(parent.as_str())]
+    } else {
+        let resources = model.get("resources").and_then(Value::as_array).cloned().unwrap_or_default();
+        resource_scopes(&resources.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+    };
+    if let Some(missing) = required.into_iter().find(|names| !grant.has_any(names)) {
+        return http::error(
+            401,
+            "general_unauthorized_scope",
+            &format!("API key missing scopes ({})", serde_json::to_string(missing)?),
+        );
     }
     set(&mut model, "status", json!("pending"));
     set(&mut model, "stage", json!("init"));
@@ -853,5 +859,139 @@ pub(super) fn resource_missing(kind: &str, id: &str) -> Result<Response> {
             http::error(404, "storage_bucket_not_found", "Storage bucket with the requested ID could not be found.")
         }
         _ => http::error(404, "storage_file_not_found", "The requested file could not be found."),
+    }
+}
+
+/// `Action::SCOPES` of the reference migrations module.
+const RESOURCE_SCOPES: &[(&str, &[&str])] = &[
+    ("user", &["users.write"]),
+    ("hash", &["users.write"]),
+    ("team", &["teams.write"]),
+    ("membership", &["teams.write"]),
+    ("policies", &["policies.write", "project.policies.write"]),
+    ("oauth2-provider", &["project.oauth2.write"]),
+    ("platform", &["platforms.write"]),
+    ("api-key", &["keys.write"]),
+    ("webhook", &["webhooks.write"]),
+    ("project-email-template", &["templates.write"]),
+    ("bucket", &["buckets.write"]),
+    ("file", &["files.write"]),
+    ("function", &["functions.write"]),
+    ("environment-variable", &["functions.write"]),
+    ("deployment", &["functions.write"]),
+    ("site", &["sites.write"]),
+    ("site-variable", &["sites.write"]),
+    ("site-deployment", &["sites.write"]),
+    ("rule", &["rules.write"]),
+    ("provider", &["providers.write"]),
+    ("topic", &["topics.write"]),
+    ("subscriber", &["subscribers.write"]),
+    ("message", &["messages.write"]),
+];
+
+const TABLE_WRITE: &[&str] = &["tables.write", "collections.write"];
+const COLUMN_WRITE: &[&str] = &["tables.write", "collections.write", "columns.write", "attributes.write"];
+const INDEX_WRITE: &[&str] = &["tables.write", "collections.write", "indexes.write"];
+const ROW_WRITE: &[&str] = &["rows.write", "documents.write"];
+
+/// `Action::DATABASE_SCOPES`, one write gate per resource and database family.
+const DATABASE_SCOPES: &[(&str, &[(&str, &[&str])])] = &[
+    (
+        "database",
+        &[
+            ("database", &["databases.write"]),
+            ("legacy", &["databases.write"]),
+            ("tablesdb", &["databases.write"]),
+            ("table", TABLE_WRITE),
+            ("collection", TABLE_WRITE),
+            ("column", COLUMN_WRITE),
+            ("attribute", COLUMN_WRITE),
+            ("index", INDEX_WRITE),
+            ("row", ROW_WRITE),
+            ("document", ROW_WRITE),
+        ],
+    ),
+    (
+        "documentsdb",
+        &[
+            ("documentsdb", &["documentsdb.write"]),
+            ("collection", &["documentsdb.collections.write"]),
+            ("attribute", &["documentsdb.collections.write"]),
+            ("index", &["documentsdb.indexes.write"]),
+            ("document", &["documentsdb.documents.write"]),
+        ],
+    ),
+    (
+        "vectorsdb",
+        &[
+            ("vectorsdb", &["vectorsdb.write"]),
+            ("collection", &["vectorsdb.collections.write"]),
+            ("attribute", &["vectorsdb.collections.write"]),
+            ("index", &["vectorsdb.indexes.write"]),
+            ("document", &["vectorsdb.documents.write"]),
+        ],
+    ),
+];
+
+/// `Action::authorize()`'s required scope groups for imported resources: a
+/// shared database resource name needs the gate of every family imported, or
+/// of every family when the import names none; an unknown name needs
+/// `project.write`.
+fn resource_scopes(resources: &[&str]) -> Vec<&'static [&'static str]> {
+    let imported: Vec<_> = DATABASE_SCOPES.iter().filter(|(family, _)| resources.contains(family)).collect();
+    let families = if imported.is_empty() { DATABASE_SCOPES.iter().collect() } else { imported };
+    let column = |families: &[&(&str, &'static [(&str, &'static [&'static str])])], resource: &str| {
+        families
+            .iter()
+            .filter_map(|(_, gates)| gates.iter().find(|(name, _)| *name == resource).map(|(_, scopes)| *scopes))
+            .collect::<Vec<_>>()
+    };
+    let mut required = Vec::new();
+    for resource in resources {
+        if let Some((_, scopes)) = RESOURCE_SCOPES.iter().find(|(name, _)| name == resource) {
+            required.push(*scopes);
+            continue;
+        }
+        let mut database = column(&families, resource);
+        if database.is_empty() {
+            database = column(&DATABASE_SCOPES.iter().collect::<Vec<_>>(), resource);
+        }
+        if database.is_empty() {
+            required.push(&["project.write"][..]);
+        } else {
+            required.extend(database);
+        }
+    }
+    required
+}
+
+#[cfg(test)]
+mod retry_scope_tests {
+    use super::resource_scopes;
+
+    #[test]
+    fn a_database_import_needs_the_database_gate() {
+        assert_eq!(resource_scopes(&["database"]), [&["databases.write"][..]]);
+    }
+
+    #[test]
+    fn a_shared_name_needs_every_imported_family() {
+        assert_eq!(
+            resource_scopes(&["documentsdb", "collection"]),
+            [&["documentsdb.write"][..], &["documentsdb.collections.write"][..]]
+        );
+        assert_eq!(
+            resource_scopes(&["collection"]),
+            [
+                &["tables.write", "collections.write"][..],
+                &["documentsdb.collections.write"][..],
+                &["vectorsdb.collections.write"][..]
+            ]
+        );
+    }
+
+    #[test]
+    fn known_and_unknown_resources() {
+        assert_eq!(resource_scopes(&["user", "smtp"]), [&["users.write"][..], &["project.write"][..]]);
     }
 }

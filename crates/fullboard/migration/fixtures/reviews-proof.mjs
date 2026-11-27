@@ -658,7 +658,9 @@ try {
   const missingCursor = await request("GET", "/reviews", {
     ...admin,
     query: { queries: [JSON.stringify({ method: "cursorAfter", values: ["missing"] })] },
-    status: 404,
+    // GENERAL_CURSOR_NOT_FOUND is a 400 in app/config/errors.php; the frozen
+    // reference answers 400 (Reviews/Http/Reviews/XList.php:91).
+    status: 400,
   });
   assert.equal(missingCursor.body.type, "general_cursor_not_found");
   passed("pagination");

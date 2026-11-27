@@ -271,7 +271,7 @@ async fn authorize(
         Err(denial) => return Ok(Err(denial.response()?)),
     };
     if !scopes.iter().any(|name| granted.iter().any(|scope| scope == name)) {
-        return Ok(Err(Denial::Scope { names: scopes, role: "applications" }.response()?));
+        return Ok(Err(Denial::key_scope(request, project, scopes).response()?));
     }
     if project == "console" {
         return Ok(Err(forbidden()?));
@@ -427,6 +427,8 @@ struct AlertRow {
     notifications: i64,
     rules: String,
     severity: String,
+    // Stored for uptime evaluation; the reference Alert model has no `result`.
+    #[allow(dead_code)]
     result: Option<String>,
     resolved_at: Option<String>,
     acknowledged_at: Option<String>,
@@ -461,7 +463,6 @@ impl AlertRow {
             "resourceType": self.resource_type,
             "resourceId": self.resource_id,
             "notifications": self.notifications,
-            "result": self.result,
         })
     }
 }
@@ -704,8 +705,7 @@ fn alert_payload_sql(alias: &str) -> String {
             'type', {a}.type,
             'resourceType', {a}.resource_type,
             'resourceId', {a}.resource_id,
-            'notifications', {a}.notifications,
-            'result', {a}.result
+            'notifications', {a}.notifications
         )"
     )
 }

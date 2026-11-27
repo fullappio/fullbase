@@ -69,7 +69,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -232,6 +232,19 @@ fn boolean_field(
         Some(Value::String(value)) if value == "true" => Ok(true),
         Some(_) => fail(kind, line, format!("{label} must be a boolean")),
     }
+}
+
+/// The reference `InsightCTA` model (label, service, method, params) of each
+/// exported call to action: other keys are not part of the model, missing ones
+/// take its defaults.
+fn insight_ctas(ctas: Vec<Value>) -> Vec<Value> {
+    ctas.into_iter()
+        .map(|cta| {
+            let text = |key: &str| cta.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let params = cta.get("params").filter(|params| params.is_object()).cloned().unwrap_or_else(|| json!({}));
+            json!({ "label": text("label"), "service": text("service"), "method": text("method"), "params": params })
+        })
+        .collect()
 }
 
 fn array_field(map: &Map<String, Value>, keys: &[&str], kind: &str, line: usize, label: &str) -> Result<Vec<Value>> {
@@ -2134,7 +2147,7 @@ fn insight(
         .unwrap_or(0),
         title: required_text(document, &["title"], KIND, line, "title")?,
         summary: text_or_empty(document, &["summary"], KIND, line, "summary")?,
-        ctas: serde_json::to_string(&array_field(document, &["ctas"], KIND, line, "ctas")?)?,
+        ctas: serde_json::to_string(&insight_ctas(array_field(document, &["ctas"], KIND, line, "ctas")?))?,
         analyzed_at,
         dismissed_at,
         dismissed_by: text_or_empty(document, &["dismissedBy"], KIND, line, "dismissedBy")?,
