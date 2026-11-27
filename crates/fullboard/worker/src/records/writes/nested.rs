@@ -74,12 +74,39 @@ pub(super) fn view(
             let items = items
                 .iter()
                 .zip(ids)
-                .map(|(raw, id)| if super::nested_fields(raw).is_some() { raw.clone() } else { id.clone() })
+                .map(|(raw, id)| if super::nested_fields(raw).is_some() { pending(raw) } else { id.clone() })
                 .collect();
             view.insert(attribute.key.clone(), Value::Array(items));
         } else if super::nested_fields(raw).is_some() {
-            view.insert(attribute.key.clone(), raw.clone());
+            view.insert(attribute.key.clone(), pending(raw));
         }
     }
     view
+}
+
+/// Give the nested documents of a staged create or upsert view the model's empty fields.
+pub(super) fn pending_fields(schema: &Schema, view: &mut Map<String, Value>) {
+    for attribute in schema.attributes.iter().filter(|attribute| attribute.kind == "relationship") {
+        match view.get_mut(&attribute.key) {
+            Some(Value::Array(items)) => {
+                for item in items.iter_mut().filter(|item| super::nested_fields(item).is_some()) {
+                    *item = pending(item);
+                }
+            }
+            Some(value) if super::nested_fields(value).is_some() => *value = pending(value),
+            _ => {}
+        }
+    }
+}
+
+/// A nested document of a pending view as the reference's response model writes it: it has
+/// no sequence or timestamps until the commit creates it, so those rules fall back to "".
+fn pending(raw: &Value) -> Value {
+    let mut document = raw.clone();
+    if let Value::Object(fields) = &mut document {
+        for key in ["$sequence", "$createdAt", "$updatedAt"] {
+            fields.entry(key.to_owned()).or_insert_with(|| Value::from(""));
+        }
+    }
+    document
 }

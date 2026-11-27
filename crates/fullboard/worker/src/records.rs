@@ -295,7 +295,10 @@ impl<'a> Route<'a> {
                 staged: false,
                 columns: &population.columns,
             };
-            return expansion.populate_response(response, population.created.as_ref()).await;
+            if population.staged {
+                return expansion.staged_response(response).await;
+            }
+            return expansion.populate_response(response, population.creating, &population.supplied).await;
         }
         if id.is_none() && !privileged && parent.record_security != Some(1) && parent.collection_granted == 0 {
             return Denial::Unauthorized.response();
@@ -508,10 +511,15 @@ impl<'a> Route<'a> {
                         return missing_record(&id);
                     };
                     record_model(&mut record, &columns, self.tables(), staged);
-                    populate_relations(&db, &project, &database, &collection, &columns, &mut record, staged).await?;
-                    unpopulated_relations(&mut record, &columns, staged, projected, &inbound);
-                    expansion.expand(std::slice::from_mut(&mut record), &relations).await?;
-                    default_relations(&mut record, &columns, staged);
+                    if staged && relations.is_empty() {
+                        expansion.staged_view(&mut record).await?;
+                    } else {
+                        populate_relations(&db, &project, &database, &collection, &columns, &mut record, staged)
+                            .await?;
+                        unpopulated_relations(&mut record, &columns, staged, projected, &inbound);
+                        expansion.expand(std::slice::from_mut(&mut record), &relations).await?;
+                        default_relations(&mut record, &columns, staged);
+                    }
                     decrypt_record(env, &mut record, &encrypted)?;
                     let mut response = http::json_response(&record)?;
                     response.headers_mut().set("X-Debug-Operations", "1")?;
@@ -1113,8 +1121,8 @@ impl RelationExpansion<'_> {
                             .map(Value::Object)
                             .or_else(|| inline_value(inline.as_ref(), id))
                             // The reference sets an empty `Document` for a related id the
-                            // caller cannot read; it serializes as `[]`.
-                            .unwrap_or_else(|| if self.staged { Value::Null } else { Value::Array(Vec::new()) }),
+                            // caller cannot read.
+                            .unwrap_or_else(|| if self.staged { Value::Null } else { self.unreadable() }),
                     }
                 };
                 document.insert(key.clone(), value);
@@ -1229,20 +1237,35 @@ impl RelationExpansion<'_> {
                 let list = column.relation_list();
                 for (document, placed) in documents.iter_mut().zip(placed) {
                     let Some(placed) = placed else { continue };
-                    let mut values = placed.into_iter().map(|index| {
-                        index.map_or_else(|| Value::Array(Vec::new()), |index| Value::Object(related[index].clone()))
-                    });
+                    let mut values = placed.into_iter();
                     let value = if list {
                         // An unreadable related document is left out of a list.
-                        Value::Array(values.filter(Value::is_object).collect())
+                        Value::Array(values.flatten().map(|index| Value::Object(related[index].clone())).collect())
                     } else {
-                        values.next().unwrap_or(Value::Null)
+                        match values.next() {
+                            Some(Some(index)) => Value::Object(related[index].clone()),
+                            Some(None) => self.unreadable(),
+                            None => Value::Null,
+                        }
                     };
                     document.insert(key.to_owned(), value);
                 }
             }
             Ok(())
         })
+    }
+
+    /// The empty `Document` the reference puts in place of a related row the caller cannot
+    /// read, as the response model writes it: the route's database and table, and the
+    /// model's empty defaults.
+    fn unreadable(&self) -> Value {
+        let mut document = Map::new();
+        document.insert("$databaseId".to_owned(), json!(self.database));
+        document.insert(if self.tables { "$tableId" } else { "$collectionId" }.to_owned(), json!(self.collection));
+        for key in ["$sequence", "$createdAt", "$updatedAt"] {
+            document.insert(key.to_owned(), json!(""));
+        }
+        Value::Object(document)
     }
 
     /// The related ids of a virtual relation for each owner, ordered like the
@@ -1324,8 +1347,11 @@ impl RelationExpansion<'_> {
 /// What a single immediate create or update needs to populate its response.
 struct WritePopulation {
     columns: Vec<RecordColumn>,
-    /// The keys a create supplied; `None` for an update.
-    created: Option<BTreeSet<String>>,
+    /// A write staged in a transaction answers with its pending view.
+    staged: bool,
+    creating: bool,
+    /// The data keys the create or update supplied.
+    supplied: BTreeSet<String>,
 }
 
 /// Reads the schema and a copy of the body before the write consumes it. A staged
@@ -1340,30 +1366,84 @@ async fn write_population(request: &Request, db: &D1Database, scope: &[&str]) ->
         return Ok(None);
     }
     let Ok(body) = request.clone()?.json::<Map<String, Value>>().await else { return Ok(None) };
+    let creating = request.method() == Method::Post;
     if body.get("transactionId").is_some_and(|value| !value.is_null()) {
-        return Ok(None);
+        // Only a staged update reads a committed row; a staged create answers as it was staged.
+        return Ok((!creating).then_some(WritePopulation {
+            columns,
+            staged: true,
+            creating,
+            supplied: BTreeSet::new(),
+        }));
     }
-    let created = if request.method() == Method::Post {
-        if ["rows", "documents"]
+    if creating
+        && ["rows", "documents"]
             .iter()
             .any(|group| body.get(*group).and_then(Value::as_array).is_some_and(|items| !items.is_empty()))
-        {
-            return Ok(None);
-        }
-        let Some(data) = body.get("data").and_then(Value::as_object) else { return Ok(None) };
-        Some(data.keys().cloned().collect())
-    } else {
-        None
+    {
+        return Ok(None);
+    }
+    let supplied = match body.get("data") {
+        Some(Value::Object(data)) => data.keys().cloned().collect(),
+        _ if creating => return Ok(None),
+        _ => BTreeSet::new(),
     };
-    Ok(Some(WritePopulation { columns, created }))
+    Ok(Some(WritePopulation { columns, staged: false, creating, supplied }))
 }
 
 impl RelationExpansion<'_> {
+    /// A read inside a transaction goes through the reference's
+    /// `TransactionState::getDocument()`: the committed row is read with its
+    /// relationships populated and the staged operations are laid over it, so a
+    /// virtual key the transaction staged keeps the ids it was given. A row the
+    /// transaction creates has no committed row and is returned as it was staged.
+    async fn staged_view(&self, document: &mut Map<String, Value>) -> Result<()> {
+        if !document.get("$sequence").and_then(Value::as_str).is_some_and(|sequence| !sequence.is_empty()) {
+            return Ok(());
+        }
+        let staged: Vec<(String, Value)> = self
+            .columns
+            .iter()
+            .filter(|column| column.kind == "relationship" && column.available() && !column.stores_relation_key())
+            .filter_map(|column| document.remove(&column.key).map(|value| (column.key.clone(), value)))
+            .collect();
+        self.populate(std::slice::from_mut(document), self.collection, self.columns, 0, None).await?;
+        document.extend(staged);
+        Ok(())
+    }
+
+    /// The pending view a staged update answers with, populated like a read inside the
+    /// transaction.
+    async fn staged_response(&self, response: Response) -> Result<Response> {
+        let status = response.status_code();
+        if status != 200 {
+            return Ok(response);
+        }
+        let headers = response.headers().clone();
+        let mut response = response;
+        let bytes = response.bytes().await?;
+        let mut document = match serde_json::from_slice::<Map<String, Value>>(&bytes) {
+            Ok(document) if document.get("$id").is_some_and(Value::is_string) => document,
+            _ => return Ok(Response::from_bytes(bytes)?.with_status(status).with_headers(headers)),
+        };
+        self.staged_view(&mut document).await?;
+        let body = serde_json::to_vec(&document)?;
+        Ok(Response::from_bytes(body)?.with_status(status).with_headers(headers))
+    }
+
     /// The reference returns a created or updated record with its relationships
     /// populated (`Database::createDocuments()`/`updateDocument()` run
     /// `populateDocuments()` before the response). A create returns only the stored
-    /// keys it was given; an update returns every column of the row.
-    async fn populate_response(&self, response: Response, created: Option<&BTreeSet<String>>) -> Result<Response> {
+    /// keys it was given. An update returns the stored keys it was given, and of the
+    /// others only a `oneToOne` or `manyToOne` parent key that names a row:
+    /// `Relationships::afterDocumentUpdate()` removes every relationship key whose value
+    /// did not change, except that one, which it turns back into the related id.
+    async fn populate_response(
+        &self,
+        response: Response,
+        creating: bool,
+        supplied: &BTreeSet<String>,
+    ) -> Result<Response> {
         let status = response.status_code();
         if !matches!(status, 200 | 201) {
             return Ok(response);
@@ -1379,14 +1459,17 @@ impl RelationExpansion<'_> {
             if !column.stores_relation_key() {
                 continue;
             }
-            match created {
-                Some(supplied) if !supplied.contains(&column.key) => {
-                    document.remove(&column.key);
-                }
-                Some(_) => {}
-                None => {
+            if supplied.contains(&column.key) {
+                if !creating {
                     document.entry(column.key.clone()).or_insert(Value::Null);
                 }
+                continue;
+            }
+            let kept = !creating
+                && column.relation_type.as_deref() != Some("oneToMany")
+                && document.get(&column.key).is_some_and(|value| !value.is_null());
+            if !kept {
+                document.remove(&column.key);
             }
         }
         self.populate(std::slice::from_mut(&mut document), self.collection, self.columns, 0, None).await?;

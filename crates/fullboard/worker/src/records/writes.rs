@@ -398,6 +398,7 @@ impl Target<'_> {
                 let mut pending = data.clone();
                 schema::strip_generated_fields(&mut pending);
                 self.stamp_create(&mut pending, id, permissions.clone());
+                nested::pending_fields(&schema, &mut pending);
                 let (nested, nested_error) = match nested::plan(self, &schema, &mut data, &now, &permissions).await {
                     Ok(planned) => planned,
                     Err(problem) => return problem.response(item),
