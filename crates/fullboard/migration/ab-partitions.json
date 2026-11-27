@@ -2,12 +2,12 @@
   "schema": "fullboard.ab-partitions/1",
   "generated_by": "node crates/fullboard/migration/ab-partitions.mjs",
   "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
-  "inputs_sha256": "53b89b552668b6ddb1d084d2f0ea0c808008f8e7993adb13de295b1c507329b2",
+  "inputs_sha256": "c6fe3825630a37c362afb17edfdeb3c5dabe4ebd6380909ee4e94a4e93220792",
   "summary": {
     "manifests": 124,
-    "partitions": 15,
-    "conflict_pairs": 359,
-    "largest_conflict_clique": 15
+    "partitions": 16,
+    "conflict_pairs": 363,
+    "largest_conflict_clique": 16
   },
   "largest_conflict_clique": [
     "compute-runtime-api.json",
@@ -21,6 +21,7 @@
     "proxy-compute-mutations.json",
     "proxy-rules.json",
     "runtime-keys.json",
+    "runtimes.json",
     "site-logs.json",
     "site-preview.json",
     "site-static.json",
@@ -128,18 +129,6 @@
     {
       "id": "p04",
       "manifests": [
-        "compute-catalog.json",
-        "compute-descriptors.json",
-        "database-transaction-nested-relationships.json",
-        "database-transaction-upserts.json",
-        "deployment-downloads.json",
-        "legacy-deployment-downloads.json",
-        "proxy-compute-mutations.json"
-      ]
-    },
-    {
-      "id": "p05",
-      "manifests": [
         "compute-runtime-metadata.json",
         "database-relationship-deletes.json",
         "database-transaction-bulk-upserts.json",
@@ -149,46 +138,58 @@
       ]
     },
     {
+      "id": "p05",
+      "manifests": [
+        "compute-catalog.json",
+        "compute-descriptors.json",
+        "database-transaction-nested-relationships.json",
+        "database-transaction-upserts.json",
+        "function-sync.json"
+      ]
+    },
+    {
       "id": "p06",
       "manifests": [
         "compute-variables.json",
         "database-relationship-peer-events.json",
         "database-transaction-dependent-upserts.json",
-        "deployment-uploads.json"
+        "deployment-uploads.json",
+        "deployment-downloads.json"
       ]
     },
     {
       "id": "p07",
       "manifests": [
-        "database-relationship-select.json",
-        "database-transaction-mutations.json",
-        "function-async.json",
-        "native-build-cleanup.json"
+        "database-relationships.json",
+        "database-transaction-queries.json",
+        "function-recurring.json",
+        "native-build-uploads.json",
+        "native-build-results.json"
       ]
     },
     {
       "id": "p08",
       "manifests": [
-        "database-relationship-updates.json",
-        "database-transaction-operations.json",
-        "function-executions.json",
-        "native-build-results.json"
+        "database-relationship-select.json",
+        "database-transaction-mutations.json",
+        "function-async.json",
+        "legacy-deployment-downloads.json"
       ]
     },
     {
       "id": "p09",
       "manifests": [
-        "database-relationships.json",
-        "database-transaction-queries.json",
-        "function-sync.json",
-        "native-build-uploads.json"
+        "database-relationship-updates.json",
+        "database-transaction-operations.json",
+        "function-executions.json",
+        "native-build-cleanup.json"
       ]
     },
     {
       "id": "p10",
       "manifests": [
         "database-transaction-nested-updates.json",
-        "proxy-rules.json",
+        "proxy-compute-mutations.json",
         "record-bulk-upserts.json"
       ]
     },
@@ -196,32 +197,37 @@
       "id": "p11",
       "manifests": [
         "database-transaction-relationships.json",
-        "record-filter-mutations.json",
-        "runtime-keys.json"
+        "proxy-rules.json",
+        "record-filter-mutations.json"
       ]
     },
     {
       "id": "p12",
       "manifests": [
-        "function-recurring.json",
-        "runtimes.json"
+        "record-upserts.json",
+        "runtime-keys.json"
       ]
     },
     {
       "id": "p13",
       "manifests": [
-        "record-upserts.json",
-        "site-logs.json"
+        "runtimes.json"
       ]
     },
     {
       "id": "p14",
       "manifests": [
-        "site-static.json"
+        "site-logs.json"
       ]
     },
     {
       "id": "p15",
+      "manifests": [
+        "site-static.json"
+      ]
+    },
+    {
+      "id": "p16",
       "manifests": [
         "worker-runtime.json"
       ]
@@ -422,6 +428,7 @@
         "deployment-duplicates.json",
         "deployment-mutations.json",
         "deployment-uploads.json",
+        "legacy-deployment-downloads.json",
         "native-build-cleanup.json",
         "native-build-results.json",
         "native-build-uploads.json"
@@ -439,6 +446,7 @@
         "deployment-duplicates.json",
         "deployment-mutations.json",
         "deployment-uploads.json",
+        "legacy-deployment-downloads.json",
         "native-build-cleanup.json",
         "native-build-results.json",
         "native-build-uploads.json"
@@ -1267,14 +1275,17 @@
         "deployment-duplicates.json",
         "deployment-mutations.json",
         "deployment-uploads.json",
+        "legacy-deployment-downloads.json",
         "native-build-cleanup.json",
         "native-build-results.json",
         "native-build-uploads.json"
-      ]
+      ],
+      "after": "deployment-uploads.json"
     },
     "deployment-duplicates.json": {
       "writes": [
-        "parity-compute-a"
+        "parity-compute-a",
+        "parity-compute-b"
       ],
       "reads": [],
       "conflicts": [
@@ -1375,13 +1386,12 @@
     },
     "function-events.json": {
       "writes": [
-        "parity-event-a/auth",
-        "parity-event-a/db/event-db/event-items"
-      ],
-      "reads": [
         "parity-event-a",
+        "parity-event-a/auth",
+        "parity-event-a/db/event-db/event-items",
         "parity-event-b"
       ],
+      "reads": [],
       "conflicts": []
     },
     "function-executions.json": {
@@ -1410,11 +1420,11 @@
       ]
     },
     "function-recurring.json": {
-      "writes": [],
-      "reads": [
+      "writes": [
         "parity-proxy-a",
         "parity-proxy-b"
       ],
+      "reads": [],
       "conflicts": [
         "compute-runtime-api.json",
         "compute-runtime-metadata.json",
@@ -1426,6 +1436,7 @@
         "proxy-compute-mutations.json",
         "proxy-rules.json",
         "runtime-keys.json",
+        "runtimes.json",
         "site-logs.json",
         "site-preview.json",
         "site-static.json",
@@ -1496,13 +1507,16 @@
       "conflicts": []
     },
     "legacy-deployment-downloads.json": {
-      "writes": [],
-      "reads": [
+      "writes": [
         "parity-compute-a"
       ],
+      "reads": [],
       "conflicts": [
         "compute-activation.json",
+        "compute-catalog.json",
+        "compute-descriptors.json",
         "compute-mutations.json",
+        "deployment-downloads.json",
         "deployment-duplicates.json",
         "deployment-mutations.json",
         "deployment-uploads.json",
@@ -1609,7 +1623,8 @@
         "legacy-deployment-downloads.json",
         "native-build-cleanup.json",
         "native-build-uploads.json"
-      ]
+      ],
+      "after": "native-build-uploads.json"
     },
     "native-build-uploads.json": {
       "writes": [
@@ -2124,7 +2139,8 @@
     },
     "runtime-keys.json": {
       "writes": [
-        "parity-proxy-a"
+        "parity-proxy-a",
+        "parity-proxy-b"
       ],
       "reads": [
         "parity-proxy-a/auth",
@@ -2160,6 +2176,7 @@
         "compute-variables.json",
         "function-async.json",
         "function-executions.json",
+        "function-recurring.json",
         "function-sync.json",
         "project-variables.json",
         "proxy-compute-mutations.json",
