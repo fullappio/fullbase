@@ -108,8 +108,33 @@ function getTanstackStartCloudOptions() {
   }
 }
 
+/**
+ * CONSOLE_SPA=true: client-only build for Cloudflare Workers static assets
+ * (`wrangler.console.toml`). The SSR bundle exceeds the Worker size limit, so
+ * only the SPA shell is prerendered, as `index.html`, with the runtime config
+ * of the build environment stamped in by `runtimeConfigMiddleware`.
+ */
+function getTanstackStartSpaOptions() {
+  return {
+    spa: {
+      enabled: true,
+      maskPath: '/',
+      prerender: { outputPath: '/index', crawlLinks: false },
+    },
+    // Without a filter, TanStack prerenders every static route; keep the shell only.
+    prerender: {
+      enabled: true,
+      crawlLinks: false,
+      failOnError: true,
+      filter: ({ path }: { path: string }) => path === '/',
+    },
+    pages: [],
+  }
+}
+
 export default defineConfig(async () => {
   const isSitesBuild = process.env.FOR_SITES === 'true'
+  const isSpaBuild = process.env.CONSOLE_SPA === 'true'
   // Source-map upload is a build-time concern, gated only on the auth token.
   // The runtime Sentry DSN is injected via runtime config (see runtime-config.ts).
   const sentryPlugins = process.env.SENTRY_AUTH_TOKEN
@@ -135,9 +160,11 @@ export default defineConfig(async () => {
       tailwindcss(),
       tanstackStart({
         router: { basepath: '/' },
-        ...(isSitesBuild
-          ? getTanstackStartSitesOptions()
-          : getTanstackStartCloudOptions()),
+        ...(isSpaBuild
+          ? getTanstackStartSpaOptions()
+          : isSitesBuild
+            ? getTanstackStartSitesOptions()
+            : getTanstackStartCloudOptions()),
       }),
       devtoolsJson(),
       viteReact(),

@@ -1,0 +1,17 @@
+# Console as a static SPA on Cloudflare Workers (assets only, no Worker script).
+#
+# Build and deploy with scripts/cloudflare-spa.sh, which runs the CONSOLE_SPA
+# Vite build into dist/client first. The SSR server is not deployed: its bundle
+# exceeds the Worker size limit, and the console routes already render client-side.
+# account_id is not tracked; Wrangler takes CLOUDFLARE_ACCOUNT_ID or the login's
+# only account. The Bun server and Docker image are unaffected by this file.
+name = "fullboard-console"
+compatibility_date = "2026-11-19"
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "./dist/client"
+# Unknown paths serve index.html (the SPA shell) with status 200; the client router
+# then resolves the route, as on the Bun server's SSR fallback.
+not_found_handling = "single-page-application"
