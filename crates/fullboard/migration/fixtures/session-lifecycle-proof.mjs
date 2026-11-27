@@ -515,10 +515,10 @@ try {
   });
   const clearedPrimary = logout.cookies.find((line) => line.startsWith(`a_session_${project}=`));
   const clearedLegacy = logout.cookies.find((line) => line.startsWith(`a_session_${project}_legacy=`));
-  assert.match(clearedPrimary, new RegExp(`^a_session_${project}=;`));
+  assert.match(clearedPrimary, new RegExp(`^a_session_${project}=deleted;`));
   assert.match(clearedPrimary, /; Max-Age=0/);
   assert.match(clearedPrimary, /; SameSite=None/);
-  assert.match(clearedLegacy, new RegExp(`^a_session_${project}_legacy=;`));
+  assert.match(clearedLegacy, new RegExp(`^a_session_${project}_legacy=deleted;`));
   assert.match(clearedLegacy, /; Max-Age=0/);
   await request("GET", "/account", { cookie: cookie(project, decodeURIComponent(primary)), status: 401 });
   await request("GET", "/account", { headers: { "x-appwrite-session": decodeURIComponent(primary) }, status: 401 });

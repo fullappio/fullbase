@@ -314,19 +314,25 @@ pub(crate) fn append_cookie_pair(
     // plain HTTP where `Secure` is omitted. Only the primary cookie carries it;
     // the legacy cookie is sent without a SameSite attribute.
     let domain = cookie_domain(request);
-    // Clearing a cookie uses the reference's one-hour-ago expiry, alongside
-    // `Max-Age=0`, so clock-skewed clients still drop it.
-    let expires_at_ms = if credential.is_none() { Date::now().as_millis() as i64 - 3_600_000 } else { expires_at_ms };
-    let expiry = chrono::DateTime::from_timestamp_millis(expires_at_ms)
-        .ok_or_else(|| worker::Error::RustError("invalid cookie expiration".into()))?
-        .format("%a, %d %b %Y %H:%M:%S GMT")
-        .to_string();
-    let value = utf8_percent_encode(credential.unwrap_or(""), NON_ALPHANUMERIC);
-    let max_age = if credential.is_none() { "; Max-Age=0" } else { "" };
-    let attributes = format!("; Path=/{domain}; Expires={expiry}{max_age}; HttpOnly{transport}");
+    let attributes = match credential {
+        Some(credential) => {
+            let expiry = chrono::DateTime::from_timestamp_millis(expires_at_ms)
+                .ok_or_else(|| worker::Error::RustError("invalid cookie expiration".into()))?
+                .format("%a, %d %b %Y %H:%M:%S GMT")
+                .to_string();
+            let value = utf8_percent_encode(credential, NON_ALPHANUMERIC);
+            format!("={value}; Path=/{domain}; Expires={expiry}; HttpOnly{transport}")
+        }
+        // A cleared cookie is what the reference's Swoole response writes for an
+        // empty value, like PHP's `setcookie()`: the value `deleted`, the epoch
+        // expiry and `Max-Age=0`, whatever expiry the caller passed.
+        None => {
+            format!("=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/{domain}; HttpOnly{transport}")
+        }
+    };
     let headers = response.headers_mut();
-    headers.append("Set-Cookie", &format!("{name}_legacy={value}{attributes}"))?;
-    headers.append("Set-Cookie", &format!("{name}={value}{attributes}; SameSite=None"))
+    headers.append("Set-Cookie", &format!("{name}_legacy{attributes}"))?;
+    headers.append("Set-Cookie", &format!("{name}{attributes}; SameSite=None"))
 }
 
 /// The `Domain` attribute of the reference session cookies: the request hostname

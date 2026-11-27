@@ -544,7 +544,7 @@ try {
     .run();
   const deleted = await request("DELETE", `/account/sessions/${issued.body.$id}`, { sessionCookie: issuedCookie, status: 204 });
   const cleared = deleted.cookies.find((line) => line.startsWith(`a_session_${projectA}=`));
-  assert.match(cleared, /^a_session_parity-oauth-refresh-a=;/);
+  assert.match(cleared, /^a_session_parity-oauth-refresh-a=deleted;/);
   assert.match(cleared, /Max-Age=0/);
   assert.equal(deleted.headers.get("x-fallback-cookies"), "[]");
   assert.equal(await leaseCount(projectA, issued.body.$id), 0, "deleting the session cascades its lease");

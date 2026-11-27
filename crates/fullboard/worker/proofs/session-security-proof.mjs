@@ -388,10 +388,10 @@ try {
   const expiredPrimary = cookieLine(expired.cookies, primaryName);
   const expiredLegacy = cookieLine(expired.cookies, legacyName);
   for (const line of [expiredPrimary, expiredLegacy]) {
-    assert.match(line, /^a_session_[^=]+=;/);
+    assert.match(line, /^a_session_[^=]+=deleted;/);
     assert.match(line, /; Max-Age=0/);
     assert.match(line, /; HttpOnly/);
-    const expires = Date.parse(line.match(/; Expires=([^;]+)/)?.[1] ?? "");
+    const expires = Date.parse(line.match(/; expires=([^;]+)/i)?.[1] ?? "");
     assert.ok(expires < Date.now(), "the clearing cookie expires in the past");
   }
   assert.match(expiredPrimary, /; SameSite=None/);
@@ -511,8 +511,8 @@ try {
     session: `${deviceCookie(project, switchDevice)}; ${cookie(project, rotatedPrimary)}`,
     status: 204,
   });
-  assert.match(cookieLine(deviceRemoved.cookies, primaryName), /^a_session_[^=]+=;/);
-  assert.match(cookieLine(deviceRemoved.cookies, `a_device_${project}`), /^a_device_[^=]+=;/);
+  assert.match(cookieLine(deviceRemoved.cookies, primaryName), /^a_session_[^=]+=deleted;/);
+  assert.match(cookieLine(deviceRemoved.cookies, `a_device_${project}`), /^a_device_[^=]+=deleted;/);
   await call("GET", "/account", { session: cookie(project, rotatedPrimary), status: 401 });
   await call("GET", "/account", { session: cookie(project, switchA.credential), status: 401 });
   assert.equal(
