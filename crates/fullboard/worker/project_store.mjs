@@ -318,6 +318,108 @@ async function adopt(env, project) {
   remember(project, "store");
 }
 
+// ---- Change capture and replica application -------------------------------
+
+const CHANGELOG_KEPT = 50_000;
+
+/** Ordinary tables a replica mirrors: not FTS virtual or shadow tables, not the store's own. */
+function replicatedTables(sql) {
+  // The store's own tables start with `_`; SQLite's start with `sqlite_`.
+  const tables = sql
+    .exec("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 1) <> '_' AND substr(name, 1, 7) <> 'sqlite_' AND name <> 'd1_migrations'")
+    .toArray();
+  const virtual = tables.filter((table) => /^CREATE VIRTUAL/i.test(table.sql ?? "")).map((table) => table.name);
+  const names = tables
+    .map((table) => table.name)
+    .filter((name) => !virtual.includes(name) && !virtual.some((parent) => name.startsWith(`${parent}_`)))
+    .sort();
+  // Parents before children: a replica's first copy commits table by table,
+  // and foreign keys are always enforced in a Durable Object.
+  const parents = new Map(names.map((name) => [name, []]));
+  for (const key of sql
+    .exec("SELECT m.name AS child, f.\"table\" AS parent FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table'")
+    .toArray()) {
+    if (parents.has(key.child) && parents.has(key.parent) && key.parent !== key.child) parents.get(key.child).push(key.parent);
+  }
+  const ordered = [];
+  const visiting = new Set();
+  const visit = (name) => {
+    if (ordered.includes(name) || visiting.has(name)) return;
+    visiting.add(name);
+    for (const parent of parents.get(name)) visit(parent);
+    visiting.delete(name);
+    ordered.push(name);
+  };
+  for (const name of names) visit(name);
+  return ordered;
+}
+
+function virtualTables(sql) {
+  return sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL%'").toArray().map((row) => row.name);
+}
+
+/** Primary: every row change of a mirrored table is noted in `_changelog`. */
+function installChangeCapture(sql) {
+  for (const table of replicatedTables(sql)) {
+    const quoted = table.replace(/'/g, "''");
+    sql.exec(`CREATE TRIGGER IF NOT EXISTS "_cc_${table}_i" AFTER INSERT ON "${table}" BEGIN INSERT INTO _changelog (tbl, rid) VALUES ('${quoted}', NEW.rowid); END`);
+    sql.exec(`CREATE TRIGGER IF NOT EXISTS "_cc_${table}_u" AFTER UPDATE ON "${table}" BEGIN INSERT INTO _changelog (tbl, rid) VALUES ('${quoted}', OLD.rowid); INSERT INTO _changelog (tbl, rid) SELECT '${quoted}', NEW.rowid WHERE NEW.rowid <> OLD.rowid; END`);
+    sql.exec(`CREATE TRIGGER IF NOT EXISTS "_cc_${table}_d" AFTER DELETE ON "${table}" BEGIN INSERT INTO _changelog (tbl, rid) VALUES ('${quoted}', OLD.rowid); END`);
+  }
+}
+
+/**
+ * Replica: keep only the triggers that maintain full-text indexes (their
+ * shadow tables cannot be written directly); every other trigger's effect
+ * arrives with the primary's rows.
+ */
+function stripReplicaTriggers(sql) {
+  const virtual = virtualTables(sql);
+  for (const { name, sql: body } of sql.exec("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").toArray()) {
+    const maintainsSearch = virtual.some((table) => new RegExp(`\\b${table}\\b`).test(body ?? ""));
+    if (!maintainsSearch) sql.exec(`DROP TRIGGER IF EXISTS "${name}"`);
+  }
+}
+
+function lastChange(sql) {
+  return sql.exec("SELECT coalesce(max(seq), 0) AS seq FROM _changelog").one().seq || sql.exec("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = '_changelog'), 0) AS seq").one().seq;
+}
+
+/** The current state of every row changed in (from, to]: a row, or null when deleted. */
+function changeSet(sql, from, to) {
+  const touched = sql.exec("SELECT tbl, rid, max(seq) AS seq FROM _changelog WHERE seq > ? AND seq <= ? GROUP BY tbl, rid ORDER BY seq", from, to).toArray();
+  const rows = touched.map(({ tbl, rid }) => ({ tbl, rid, row: sql.exec(`SELECT * FROM "${tbl}" WHERE rowid = ?`, rid).toArray()[0] ?? null }));
+  return { from: from + 1, to, rows };
+}
+
+/** Make a replica's rows equal to the shipped state: deletes first, then updates or inserts by rowid. */
+function applyRows(storage, sql, rows) {
+  const columns = new Map();
+  const insertable = (table) => {
+    if (!columns.has(table)) {
+      const list = sql.exec(`SELECT name, type, hidden FROM pragma_table_xinfo('${table}')`).toArray().filter((column) => column.hidden === 0);
+      columns.set(table, { names: new Set(list.map((column) => column.name)), blobs: new Set(list.filter((column) => /BLOB/i.test(column.type)).map((column) => column.name)) });
+    }
+    return columns.get(table);
+  };
+  storage.transactionSync(() => {
+    sql.exec("PRAGMA defer_foreign_keys = ON");
+    for (const { tbl, rid, row } of rows) if (row === null) sql.exec(`DELETE FROM "${tbl}" WHERE rowid = ?`, rid);
+    for (const { tbl, rid, row } of rows) {
+      if (row === null) continue;
+      const { names, blobs } = insertable(tbl);
+      const keys = Object.keys(row).filter((key) => names.has(key));
+      const values = keys.map((key) => (blobs.has(key) && Array.isArray(row[key]) ? new Uint8Array(row[key]).buffer : row[key]));
+      const exists = sql.exec(`SELECT 1 FROM "${tbl}" WHERE rowid = ?`, rid).toArray().length > 0;
+      if (exists) {
+        if (keys.length > 0) sql.exec(`UPDATE "${tbl}" SET ${keys.map((key) => `"${key}" = ?`).join(", ")} WHERE rowid = ?`, ...values, rid);
+      } else {
+        sql.exec(`INSERT INTO "${tbl}" (rowid${keys.map((key) => `, "${key}"`).join("")}) VALUES (?${keys.map(() => ", ?").join("")})`, rid, ...values);
+      }
+    }
+  });
+}
+
 /**
  * The store's `EVENTS` binding. A store's outbox ids, schema jobs and function
  * executions exist only in its own SQLite, so its asynchronous work cannot go
@@ -393,7 +495,13 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         this.sql.exec(
           "CREATE TABLE IF NOT EXISTS _store_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL, due_at_ms INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)",
         );
+        this.sql.exec("CREATE TABLE IF NOT EXISTS _replica_state (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), applied_seq INTEGER NOT NULL)");
+        this.sql.exec("CREATE TABLE IF NOT EXISTS _changelog (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, rid INTEGER NOT NULL)");
+        this.sql.exec("CREATE TABLE IF NOT EXISTS _replication (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), shipped_seq INTEGER NOT NULL)");
+        if (this.isReplica()) stripReplicaTriggers(this.sql);
+        else installChangeCapture(this.sql);
       });
+      this.replicating = Promise.resolve();
       this.shared = env.PLATFORM;
       this.consoleFingerprint = null;
       const bindings = {
@@ -439,8 +547,154 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
     /** Statements in order; `transactional` runs them as one D1 batch (all or none). */
     async runSql(project, statements, transactional) {
       this.learn(project);
+      const before = lastChange(this.sql);
       const run = () => statements.map(({ query, params }) => new D1PreparedStatement(this.env.PLATFORM, query, params).execute());
-      return transactional ? this.storage.transactionSync(run) : run();
+      const results = transactional ? this.storage.transactionSync(run) : run();
+      // Synchronous replication: the caller sees its write on every replica.
+      if (lastChange(this.sql) !== before) await this.replicate();
+      return results;
+    }
+
+    // ---- Read replicas (docs/per-project-storage.md §7) ---------------------
+
+    isReplica() {
+      return this.sql.exec("SELECT count(*) AS n FROM _replica_state").one().n > 0;
+    }
+
+    replicaCount() {
+      const configured = Number(this.env._APP_STORE_READ_REPLICAS ?? 0);
+      return Number.isInteger(configured) && configured > 0 ? Math.min(configured, 32) : 0;
+    }
+
+    replicaStub(index) {
+      return this.env.PROJECT_STORE.get(this.env.PROJECT_STORE.idFromName(`${this.project}#r${index}`));
+    }
+
+    /**
+     * Ship every row changed since the last shipment to every replica, in order;
+     * a replica behind (new, restarted, missed a shipment) pulls what it lacks.
+     * Shipments are chained, so a later write never overtakes an earlier one.
+     */
+    replicate() {
+      const run = this.replicating.then(async () => {
+        const count = this.replicaCount();
+        const shipped = this.sql.exec("SELECT shipped_seq FROM _replication").toArray()[0]?.shipped_seq ?? 0;
+        const last = lastChange(this.sql);
+        if (count === 0 || !this.project) {
+          this.sql.exec("DELETE FROM _changelog WHERE seq <= ?", last);
+          return;
+        }
+        if (last <= shipped) return;
+        const changes = changeSet(this.sql, shipped, last);
+        await Promise.all(
+          Array.from({ length: count }, (_, index) =>
+            this.replicaStub(index)
+              .applyChanges(this.project, changes)
+              .catch((error) => console.error(`Replica ${index} of ${this.project}: ${error}`)),
+          ),
+        );
+        this.sql.exec("INSERT INTO _replication (singleton, shipped_seq) VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET shipped_seq = excluded.shipped_seq", last);
+        // A replica further behind than the kept log takes a full copy instead.
+        this.sql.exec("DELETE FROM _changelog WHERE seq <= ?", last - CHANGELOG_KEPT);
+      });
+      this.replicating = run.catch(() => undefined);
+      return run;
+    }
+
+    /** For a replica catching up: the rows changed after `seq`, or null when the log no longer reaches back. */
+    async changesSince(project, seq) {
+      this.learn(project);
+      const oldest = this.sql.exec("SELECT min(seq) AS seq FROM _changelog").one().seq;
+      const last = lastChange(this.sql);
+      if (last <= seq) return { from: seq + 1, to: seq, rows: [] };
+      if (oldest === null || oldest > seq + 1) return null;
+      return changeSet(this.sql, seq, last);
+    }
+
+    /** For a new replica: one page of one table, after `rowid`, and the log position. */
+    async snapshotPage(project, tableIndex, afterRowid) {
+      this.learn(project);
+      const tables = replicatedTables(this.sql);
+      if (tableIndex >= tables.length) return { done: true, seq: lastChange(this.sql) };
+      const table = tables[tableIndex];
+      const rows = this.sql.exec(`SELECT rowid AS __rowid, * FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT 500`, afterRowid).toArray();
+      return { done: false, table, rows, seq: lastChange(this.sql) };
+    }
+
+    /** Apply a primary's shipment (replica side). */
+    async applyChanges(project, changes) {
+      this.learn(project);
+      await this.ensureReplica();
+      const applied = this.appliedSeq();
+      if (changes.to <= applied) return;
+      if (changes.from > applied + 1) return this.catchUp();
+      applyRows(this.storage, this.sql, changes.rows);
+      this.sql.exec("UPDATE _replica_state SET applied_seq = ?", changes.to);
+    }
+
+    /** Read statements on a replica. */
+    async readSql(project, statements) {
+      this.learn(project);
+      await this.ensureReplica();
+      return statements.map(({ query, params }) => new D1PreparedStatement(this.env.PLATFORM, query, params).execute());
+    }
+
+    appliedSeq() {
+      return this.sql.exec("SELECT applied_seq FROM _replica_state").toArray()[0]?.applied_seq ?? -1;
+    }
+
+    primaryStub() {
+      return this.env.PROJECT_STORE.get(this.env.PROJECT_STORE.idFromName(this.project));
+    }
+
+    /** A replica copies the primary once, then only follows its shipments. */
+    ensureReplica() {
+      if (this.replicaReady) return this.replicaReady;
+      this.replicaReady = (async () => {
+        if (this.isReplica() && this.appliedSeq() >= 0) return;
+        stripReplicaTriggers(this.sql);
+        await this.fullCopy();
+      })().catch((error) => {
+        this.replicaReady = null;
+        throw error;
+      });
+      return this.replicaReady;
+    }
+
+    async fullCopy() {
+      const primary = this.primaryStub();
+      this.storage.transactionSync(() => {
+        this.sql.exec("PRAGMA defer_foreign_keys = ON");
+        for (const table of replicatedTables(this.sql).reverse()) this.sql.exec(`DELETE FROM "${table}"`);
+        this.sql.exec("DELETE FROM _replica_state");
+        this.sql.exec("INSERT INTO _replica_state (singleton, applied_seq) VALUES (1, -1)");
+      });
+      let start = null;
+      for (let tableIndex = 0, after = 0; ; ) {
+        const page = await primary.snapshotPage(this.project, tableIndex, after);
+        if (start === null) start = page.seq;
+        if (page.done) break;
+        if (page.rows.length === 0) {
+          tableIndex += 1;
+          after = 0;
+          continue;
+        }
+        after = page.rows[page.rows.length - 1].__rowid;
+        applyRows(this.storage, this.sql, page.rows.map((row) => {
+          const rid = row.__rowid;
+          delete row.__rowid;
+          return { tbl: page.table, rid, row };
+        }));
+      }
+      this.sql.exec("UPDATE _replica_state SET applied_seq = ?", start);
+      await this.catchUp();
+    }
+
+    async catchUp() {
+      const changes = await this.primaryStub().changesSince(this.project, this.appliedSeq());
+      if (changes === null) return this.fullCopy();
+      if (changes.rows.length > 0) applyRows(this.storage, this.sql, changes.rows);
+      if (changes.to > this.appliedSeq()) this.sql.exec("UPDATE _replica_state SET applied_seq = ?", changes.to);
     }
 
     async runExec(project, query) {
@@ -924,6 +1178,30 @@ async function migrateStep(env, deadline) {
 // project's SQLite but spends a statement's time per call instead of a whole
 // request's handler time.
 
+let rpcErrorsLogged = 0;
+
+/**
+ * A store call that fails: a saturated object (its request queue is full)
+ * becomes the D1 overload error the Rust code answers with 503 and
+ * `Retry-After`; anything else keeps its message. The first failures of an
+ * isolate are logged, so production shows the cause behind a 5xx.
+ */
+async function storeCall(call) {
+  try {
+    return await call();
+  } catch (error) {
+    const message = String(error?.message ?? error);
+    if (rpcErrorsLogged < 20) {
+      rpcErrorsLogged += 1;
+      console.error(`Store RPC failed: ${message.slice(0, 300)}`);
+    }
+    if (/overloaded|too many requests|queue/i.test(message) && !/constraint/i.test(message)) {
+      throw new Error(`D1 DB is overloaded (project store): ${message}`);
+    }
+    throw error;
+  }
+}
+
 class RemoteStatement {
   constructor(database, query, params = []) {
     this.database = database;
@@ -940,7 +1218,10 @@ class RemoteStatement {
   }
 
   async execute() {
-    const [result] = await this.database.stub.runSql(this.database.project, [this.wire()], false);
+    const { stub, readStub, project } = this.database;
+    const [result] = await storeCall(() =>
+      readStub && readOnly(this.query) ? readStub.readSql(project, [this.wire()]) : stub.runSql(project, [this.wire()], false),
+    );
     return result;
   }
 
@@ -969,10 +1250,20 @@ class RemoteStatement {
 }
 
 /** The D1 surface the Rust code uses, executed by the project's store object. */
+/**
+ * A statement a read replica may run: a SELECT (or WITH … SELECT) naming no
+ * write keyword. Anything else, including a write inside a GET request (an
+ * access record, a list-cache entry), goes to the primary.
+ */
+function readOnly(query) {
+  return /^\s*(SELECT|WITH)\b/i.test(query) && !/\b(INSERT|UPDATE|DELETE|REPLACE|UPSERT|CREATE|DROP|ALTER|PRAGMA)\b/i.test(query);
+}
+
 export class RemoteD1 {
-  constructor(stub, project) {
+  constructor(stub, project, readStub = null) {
     this.stub = stub;
     this.project = project;
+    this.readStub = readStub;
   }
 
   prepare(query) {
@@ -981,7 +1272,11 @@ export class RemoteD1 {
 
   /** One RPC, one transaction in the store: all statements or none, like D1. */
   async batch(statements) {
-    return this.stub.runSql(this.project, statements.map((statement) => statement.wire()), true);
+    const wired = statements.map((statement) => statement.wire());
+    if (this.readStub && statements.every((statement) => readOnly(statement.query))) {
+      return storeCall(() => this.readStub.readSql(this.project, wired));
+    }
+    return storeCall(() => this.stub.runSql(this.project, wired, true));
   }
 
   async exec(query) {
@@ -1057,8 +1352,13 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
     request.headers.get("x-appwrite-mode") === "admin" ||
     url.searchParams.get("mode") === "admin";
   if (consoleRequest) await stub.refreshConsoleFor(project);
+  // Reads of a GET request go to a read replica when the project has some
+  // (`_APP_STORE_READ_REPLICAS`); writes and console requests stay on the primary.
+  const replicas = Number(env._APP_STORE_READ_REPLICAS ?? 0);
+  const reading = (request.method === "GET" || request.method === "HEAD") && !consoleRequest && Number.isInteger(replicas) && replicas > 0;
+  const readStub = reading ? env.PROJECT_STORE.get(env.PROJECT_STORE.idFromName(`${project}#r${Math.floor(Math.random() * Math.min(replicas, 32))}`)) : null;
   const bound = Object.create(env, {
-    PLATFORM: { value: new RemoteD1(stub, project) },
+    PLATFORM: { value: new RemoteD1(stub, project, readStub) },
     EVENTS: { value: new RemoteQueue(stub, project) },
     REALTIME: { value: new RemoteRealtime(stub) },
   });

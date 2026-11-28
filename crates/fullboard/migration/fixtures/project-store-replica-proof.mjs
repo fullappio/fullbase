@@ -1,0 +1,175 @@
+// Per-project storage, read replicas (docs/per-project-storage.md §7).
+//
+// With `_APP_STORE_READ_REPLICAS=2`, the read statements of a store project's
+// GET requests run on one of two replica objects that follow the primary by
+// synchronous row shipment. Through the real `entry.mjs`:
+//   - every write is visible to the very next read (20 write-then-read rounds),
+//     including updates and deletes;
+//   - a fulltext search and a list-cache GET (whose cache write goes to the
+//     primary) answer correctly from a replica;
+//   - both replicas hold exactly the primary's rows, so they did serve and
+//     follow the project.
+//
+// Prerequisites: a built Worker bundle.
+//
+// Command:
+//   node crates/fullboard/migration/fixtures/project-store-replica-proof.mjs \
+//     crates/fullboard/worker/build /tmp/fullboard-project-store-replica
+import assert from "node:assert/strict";
+import { mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { migrate } from "./worker-harness.mjs";
+
+const require = createRequire(new URL("../../worker/package.json", import.meta.url));
+const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
+const here = dirname(fileURLToPath(import.meta.url));
+const workerDir = resolve(here, "../../worker");
+const [bundleArg, stateArg] = process.argv.slice(2);
+if (!bundleArg || !stateArg) {
+  throw new Error("Usage: node project-store-replica-proof.mjs <worker bundle directory> <state directory>");
+}
+const bundle = resolve(bundleArg);
+const state = resolve(stateArg);
+rmSync(state, { recursive: true, force: true });
+
+// The deployed layout: entry.mjs next to project_store.mjs, store_migrations.mjs,
+// migrations/ and build/ (index.js, index_bg.wasm, worker/shim.mjs).
+const root = resolve(state, "modules");
+mkdirSync(resolve(root, "build/worker"), { recursive: true });
+for (const name of ["entry.mjs", "project_store.mjs", "store_migrations.mjs", "migrations"]) {
+  symlinkSync(resolve(workerDir, name), resolve(root, name));
+}
+for (const name of ["index.js", "index_bg.wasm"]) symlinkSync(resolve(bundle, name), resolve(root, "build", name));
+symlinkSync(resolve(bundle, "worker/shim.mjs"), resolve(root, "build/worker/shim.mjs"));
+
+const apiHost = "api.store.example.com";
+const password = "Store-routing-pass-1234";
+const runtime = new Miniflare(
+  convertV4MiniflareOptions({
+    host: "127.0.0.1",
+    port: 0,
+    modules: [
+      { type: "ESModule", path: resolve(root, "entry.mjs") },
+      { type: "ESModule", path: resolve(root, "project_store.mjs") },
+      { type: "ESModule", path: resolve(root, "store_migrations.mjs") },
+      { type: "ESModule", path: resolve(root, "build/index.js") },
+      { type: "ESModule", path: resolve(root, "build/worker/shim.mjs") },
+      { type: "CompiledWasm", path: resolve(root, "build/index_bg.wasm") },
+      ...readdirSync(resolve(workerDir, "migrations"))
+        .filter((name) => name.endsWith(".sql"))
+        .map((name) => ({ type: "Text", path: resolve(root, "migrations", name) })),
+    ],
+    modulesRoot: root,
+    compatibilityDate: "2026-11-19",
+    compatibilityFlags: ["enable_ctx_exports"],
+    d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000000" },
+    resourcePersistencePath: resolve(state, "persist"),
+    queueProducers: { EVENTS: "store-routing-events" },
+    queueConsumers: { "store-routing-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
+    durableObjects: {
+      REALTIME: { className: "Realtime", useSQLite: true },
+      MQTT: { className: "MqttBroker", useSQLite: true },
+      PROJECT_STORE: { className: "ProjectStore", useSQLite: true },
+    },
+    r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS", "AVATARS"],
+    bindings: {
+      APP_LOCALE: "en",
+      APP_STORAGE_ANTIVIRUS: "disabled",
+      APP_STORAGE_SIGNATURE: "local",
+      _APP_OPENSSL_KEY_V1: "d".repeat(64),
+      _APP_CONSOLE_WHITELIST_ROOT: "disabled",
+      _APP_DOMAIN: apiHost,
+      _APP_OPTIONS_ABUSE: "disabled",
+      _APP_PROJECT_STORAGE: "store",
+      _APP_STORE_READ_REPLICAS: "2",
+    },
+  }),
+);
+
+const scenarios = [];
+const passed = (id) => scenarios.push({ id: `project-store-replica-proof:${id}`, status: "passed" });
+
+try {
+  const db = await runtime.getD1Database("PLATFORM");
+  await migrate(db, resolve(workerDir, "migrations"));
+  const request = async (path, { method = "GET", project = "console", headers = {}, body } = {}) => {
+    const merged = { "x-appwrite-project": project, ...headers };
+    if (body !== undefined) merged["content-type"] = "application/json";
+    const response = await runtime.dispatchFetch(`http://${apiHost}${path}`, { method, headers: merged, body: body === undefined ? undefined : JSON.stringify(body), redirect: "manual" });
+    const text = await response.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {}
+    return { status: response.status, json, text, headers: response.headers };
+  };
+  const expect = (response, status, label) => {
+    assert.equal(response.status, status, `${label}: ${response.text.slice(0, 500)}`);
+    return response.json;
+  };
+  expect(await request("/v1/account", { method: "POST", body: { userId: "owner", email: "owner@example.com", password, name: "Owner" } }), 201, "sign-up");
+  const login = await request("/v1/account/sessions/email", { method: "POST", body: { email: "owner@example.com", password } });
+  const cookie = (login.headers.get("set-cookie") ?? "").match(/a_session_console=[^;]+/)?.[0];
+  expect(await request("/v1/teams", { method: "POST", headers: { cookie }, body: { teamId: "org", name: "Org" } }), 201, "organization");
+  expect(await request("/v1/projects", { method: "POST", headers: { cookie }, body: { projectId: "replicated", name: "Replicated", teamId: "org", region: "default" } }), 201, "project");
+  const key = expect(
+    await request("/v1/projects/replicated/keys", {
+      method: "POST",
+      headers: { cookie },
+      body: { keyId: "unique()", name: "server", scopes: ["databases.read", "databases.write", "tables.read", "tables.write", "columns.read", "columns.write", "indexes.read", "indexes.write", "rows.read", "rows.write", "users.read", "users.write"] },
+    }),
+    201,
+    "key",
+  );
+  const api = (path, options = {}) => request(`/v1${path}`, { project: "replicated", ...options, headers: { "x-appwrite-key": key.secret, ...(options.headers ?? {}) } });
+  expect(await api("/tablesdb", { method: "POST", body: { databaseId: "db", name: "DB" } }), 201, "database");
+  expect(await api("/tablesdb/db/tables", { method: "POST", body: { tableId: "t", name: "T", permissions: ['read("any")'] } }), 201, "table");
+  expect(await api("/tablesdb/db/tables/t/columns/varchar", { method: "POST", body: { key: "title", size: 64, required: true } }), 202, "column");
+  expect(await api("/tablesdb/db/tables/t/columns/integer", { method: "POST", body: { key: "n", required: false } }), 202, "column");
+  expect(await api("/tablesdb/db/tables/t/indexes", { method: "POST", body: { key: "search", type: "fulltext", columns: ["title"] } }), 202, "fulltext");
+  passed("schema_through_the_primary");
+
+  for (let i = 0; i < 20; i += 1) {
+    expect(await api("/tablesdb/db/tables/t/rows", { method: "POST", body: { rowId: `r${i}`, data: { title: `row number ${i}`, n: i } } }), 201, `write ${i}`);
+    const read = expect(await api(`/tablesdb/db/tables/t/rows/r${i}`), 200, `read after write ${i}`);
+    assert.equal(read.n, i);
+    const list = expect(await api("/tablesdb/db/tables/t/rows"), 200, `list after write ${i}`);
+    assert.equal(list.total, i + 1, `list ${i} saw ${list.total} rows`);
+  }
+  passed("every_write_visible_to_the_next_read");
+
+  expect(await api("/tablesdb/db/tables/t/rows/r3", { method: "PATCH", body: { data: { title: "updated needle" } } }), 200, "update");
+  assert.equal(expect(await api("/tablesdb/db/tables/t/rows/r3"), 200, "read update").title, "updated needle");
+  expect(await api("/tablesdb/db/tables/t/rows/r4", { method: "DELETE" }), 204, "delete");
+  expect(await api("/tablesdb/db/tables/t/rows/r4"), 404, "read after delete");
+  passed("updates_and_deletes_visible_at_once");
+
+  const search = expect(await api("/tablesdb/db/tables/t/rows?queries[]=" + encodeURIComponent(JSON.stringify({ method: "search", attribute: "title", values: ["needle"] }))), 200, "search");
+  assert.equal(search.total, 1);
+  assert.equal(search.rows[0].$id, "r3");
+  const first = await api("/tablesdb/db/tables/t/rows?ttl=60");
+  const second = await api("/tablesdb/db/tables/t/rows?ttl=60");
+  assert.equal(first.status, 200);
+  assert.equal(second.headers.get("x-appwrite-cache"), "hit", "the cached list was not served");
+  passed("search_and_list_cache_from_replicas");
+
+  // Both replicas mirror the primary exactly.
+  const namespace = await runtime.getDurableObjectNamespace("PROJECT_STORE");
+  const count = (stub, method) =>
+    method === "read"
+      ? stub.readSql("replicated", [{ query: "SELECT count(*) AS n, group_concat(id) AS ids FROM (SELECT id FROM platform_data_records ORDER BY id)", params: [] }])
+      : stub.runSql("replicated", [{ query: "SELECT count(*) AS n, group_concat(id) AS ids FROM (SELECT id FROM platform_data_records ORDER BY id)", params: [] }], false);
+  const primary = (await count(namespace.get(namespace.idFromName("replicated")), "write"))[0].results[0];
+  for (const index of [0, 1]) {
+    const replica = (await count(namespace.get(namespace.idFromName(`replicated#r${index}`)), "read"))[0].results[0];
+    assert.deepEqual(replica, primary, `replica ${index} differs from the primary`);
+  }
+  assert.equal(primary.n, 19);
+  passed("replicas_mirror_the_primary");
+
+  console.log(JSON.stringify({ suite: "project-store-replica-proof", scope: "candidate", status: "passed", scenarios }));
+} finally {
+  await runtime.dispose();
+}
