@@ -353,7 +353,7 @@ async fn create(
     let results = db.batch(vec![insert, job, outbox]).await?;
     let payload = results.get(2).and_then(|result| result.results::<Event>().ok()).and_then(|mut rows| rows.pop());
     let Some(payload) = payload else { return duplicate_index(key) };
-    events::announce_schema(env, token).await;
+    events::announce_schema(env, token, true).await;
     Ok(http::json_response(&serde_json::from_str::<Value>(&payload.payload)?)?.with_status(202))
 }
 
@@ -451,7 +451,7 @@ async fn delete(
     if event.is_none() {
         return index_missing(key);
     }
-    events::announce_schema(env, token).await;
+    events::announce_schema(env, token, false).await;
     Ok(Response::empty()?.with_status(204))
 }
 

@@ -132,7 +132,7 @@ const before = snapshot(db);
 // 3. Apply the rebuild. Only the outbox table definition may change; its own
 //    indexes, every dependent trigger, table and row are preserved. 0130 is a
 //    one-shot drop-and-rebuild: indexes that later migrations add to the
-//    outbox (`0137` delivered, `0145` audit) are dropped by the rebuild and are
+//    outbox (`0137` delivered, `0145` audit, `0202` project claim) are dropped by the rebuild and are
 //    the documented hazard (see `docs/migration-lint.md`). Re-apply those two
 //    migrations afterwards and the schema converges to a fresh apply.
 db.exec(readFileSync(resolve(migrations, migration), "utf8"));
@@ -144,7 +144,7 @@ const lost = before
   .sort();
 assert.deepEqual(
   lost,
-  ["index:platform_outbox_audit", "index:platform_outbox_delivered"],
+  ["index:platform_outbox_audit", "index:platform_outbox_delivered", "index:platform_outbox_project_pending"],
   `the rebuild lost undocumented schema objects: ${lost.join(", ")}`,
 );
 assert.deepEqual(
@@ -197,10 +197,13 @@ assert.equal(scalar(db, "SELECT event_outbox_id FROM platform_function_execution
 assert.equal(scalar(db, "SELECT event_outbox_id FROM platform_function_jobs WHERE execution_id='e1'"), 2);
 assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 
-// 0137 is not replayable (its ALTER TABLE ADD COLUMN statements are not
-// idempotent), so recreate the two index definitions it and 0145 add to the
-// outbox. The schema then converges to a database migrated from scratch.
+// 0137 and 0202 are not replayable (their ALTER TABLE ADD COLUMN statements
+// are not idempotent), so recreate what they and 0145 add to the outbox: two
+// sweep indexes, 0202's publish-claim column and its project index. The schema
+// then converges to a database migrated from scratch.
 db.exec(`
+    ALTER TABLE platform_outbox ADD COLUMN published_at_ms INTEGER;
+    CREATE INDEX platform_outbox_project_pending ON platform_outbox (project_id, id) WHERE dispatched_at IS NULL;
     CREATE INDEX platform_outbox_delivered ON platform_outbox (dispatched_at, id)
     WHERE dispatched_at IS NOT NULL;
     CREATE INDEX IF NOT EXISTS platform_outbox_audit

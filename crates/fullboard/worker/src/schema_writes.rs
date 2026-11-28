@@ -1038,7 +1038,7 @@ impl Mutation<'_> {
         let Some(event) = event else {
             return self.concurrent_change().await;
         };
-        events::announce_schema(env, token).await;
+        events::announce_schema(env, token, action == "create").await;
         if action == "delete" {
             Ok(Response::empty()?.with_status(204))
         } else {

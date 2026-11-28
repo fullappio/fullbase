@@ -318,7 +318,14 @@ async fn publish_schema_pending(env: &Env) -> Result<()> {
 /// the time of a request instead of waiting behind the event queue (LIM-96).
 /// A change still pending, or a failed round, goes to the queue; the Cron
 /// republishes any job left in `platform_schema_jobs`.
-pub async fn announce_schema(env: &Env, id: String) {
+pub async fn announce_schema(env: &Env, id: String, apply_now: bool) {
+    // Only a creation is applied at once. A delete or update stays asynchronous
+    // like the reference worker: removing a column also removes its indexes,
+    // and the reference still answers the index's own delete while that runs.
+    if !apply_now {
+        requeue_schema(env, id).await;
+        return;
+    }
     let applied = async { crate::schema_writes::apply(&env.d1("PLATFORM")?, &id).await }.await;
     match applied {
         Ok(false) => return,
