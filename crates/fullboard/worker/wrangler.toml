@@ -123,6 +123,15 @@ class_name = "ProjectRealtime"
 tag = "project-realtime-v1"
 new_sqlite_classes = ["ProjectRealtime"]
 
+# Session consistency bookmarks (docs/per-project-storage.md §7).
+[[durable_objects.bindings]]
+name = "STORE_BOOKMARKS"
+class_name = "StoreBookmarks"
+
+[[migrations]]
+tag = "store-bookmarks-v1"
+new_sqlite_classes = ["StoreBookmarks"]
+
 # project_store.mjs applies the D1 migrations to each store: bundle them as text.
 [[rules]]
 type = "Text"

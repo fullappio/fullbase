@@ -8,6 +8,7 @@ import {
   projectRealtimeClass,
   projectStoreClass,
   runInWorker,
+  storeBookmarksClass,
   storeTarget,
 } from "./project_store.mjs";
 import storeMigrations from "./store_migrations.mjs";
@@ -18,6 +19,8 @@ export { MqttBroker, Realtime };
 export const ProjectStore = projectStoreClass(RustWorker, storeMigrations, Realtime, DurableObject);
 // Each store project's realtime sockets, off the store's single writer.
 export const ProjectRealtime = projectRealtimeClass(Realtime, DurableObject);
+// Session consistency: each client's last write position, per project.
+export const StoreBookmarks = storeBookmarksClass(DurableObject);
 
 export class AppwriteApi extends RustWorker {
   constructor(ctx, env) {

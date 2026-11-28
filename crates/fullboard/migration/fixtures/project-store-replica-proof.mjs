@@ -17,7 +17,9 @@
 //     write that has answered;
 //   - the replica count follows the read load (`_APP_STORE_REPLICAS_MIN`,
 //     `_APP_STORE_REPLICA_TARGET_RPS`): a read burst adds a replica, idleness
-//     retires it, and a retired replica refuses reads.
+//     retires it, and a retired replica refuses reads;
+//   - under session consistency, writes do not wait for slow replicas and a
+//     client's next reads see its own writes (its bookmark).
 //
 // Prerequisites: a built Worker bundle.
 //
@@ -81,6 +83,7 @@ const options = {
     MQTT: { className: "MqttBroker", useSQLite: true },
     PROJECT_STORE: { className: "ProjectStore", useSQLite: true },
     PROJECT_REALTIME: { className: "ProjectRealtime", useSQLite: true },
+    STORE_BOOKMARKS: { className: "StoreBookmarks", useSQLite: true },
   },
   r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS", "AVATARS"],
   bindings: {
@@ -266,6 +269,30 @@ try {
   assert.equal(renewal.lease, undefined, "the retired replica got a lease");
   for (let i = 0; i < 10; i += 1) expect(await api("/tablesdb/db/tables/t/rows/r1"), 200, `read after scaling down ${i}`);
   passed("replica_count_follows_the_read_load");
+
+  // Session consistency (`_APP_STORE_CONSISTENCY = session`, Cloudflare D1's
+  // read-replication model): with every replica applying shipments 600 ms
+  // late, a write answers without waiting for them, and the same client's
+  // next reads, which name its bookmark, still see it at once.
+  await runtime.setOptions(
+    convertV4MiniflareOptions({
+      ...options,
+      // A 5 s lease keeps a lagging replica serving, and the bookmark objects do
+      // not fall back to the primary's position: only the bookmark makes it catch up.
+      bindings: { ...options.bindings, _APP_STORE_CONSISTENCY: "session", _APP_STORE_FAULT_APPLY_DELAY_MS: "600", _APP_STORE_REPLICA_LEASE_MS: "5000", _APP_STORE_BOOKMARK_MEMORY_MS: "0" },
+    }),
+  );
+  for (let i = 0; i < 5; i += 1) {
+    const started = Date.now();
+    expect(await api("/tablesdb/db/tables/t/rows", { method: "POST", body: { rowId: `session${i}`, data: { title: `session ${i}` } } }), 201, `session write ${i}`);
+    const took = Date.now() - started;
+    assert.ok(took < 600, `a session write waited ${took} ms for replicas that apply 600 ms late`);
+    const own = expect(await api(`/tablesdb/db/tables/t/rows/session${i}`), 200, `the client reads its own write ${i}`);
+    assert.equal(own.title, `session ${i}`);
+    const listed = expect(await api(`/tablesdb/db/tables/t/rows?queries[]=${encodeURIComponent(JSON.stringify({ method: "startsWith", attribute: "$id", values: ["session"] }))}`), 200, `list ${i}`);
+    assert.equal(listed.total, i + 1, `the client's list saw ${listed.total} of its ${i + 1} writes`);
+  }
+  passed("session_writes_skip_replicas_and_clients_read_their_own_writes");
 
   console.log(JSON.stringify({ suite: "project-store-replica-proof", scope: "candidate", status: "passed", scenarios }));
 } finally {

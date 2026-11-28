@@ -360,6 +360,16 @@ const SCALE_DOWN_AFTER_MS = 60_000;
 // Replicas kept above the measured read rate, so a rising load is met while new replicas copy.
 const SCALE_HEADROOM = 1.5;
 
+/**
+ * `_APP_STORE_CONSISTENCY`: `strict` (default) makes every read see every
+ * answered write; `session` is Cloudflare D1's read-replication model, where a
+ * client always sees its own writes (a bookmark per client, `StoreBookmarks`)
+ * and other clients' writes once shipped, and writes never wait for replicas.
+ */
+function sessionConsistency(env) {
+  return String(env._APP_STORE_CONSISTENCY ?? "strict") === "session";
+}
+
 /** How long the read load must stay low before replicas are retired (`_APP_STORE_SCALE_DOWN_AFTER_MS`). */
 function scaleDownAfter(env) {
   const configured = Number(env._APP_STORE_SCALE_DOWN_AFTER_MS ?? SCALE_DOWN_AFTER_MS);
@@ -937,6 +947,14 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         this.sql.exec("DELETE FROM _changelog WHERE seq <= ? AND seq < ?", last - CHANGELOG_KEPT, last);
       }
       this.rescale();
+      // Session consistency (`_APP_STORE_CONSISTENCY = session`): a write does not
+      // wait for its replicas; each client's reads name its own last write.
+      if (sessionConsistency(this.env)) {
+        for (let index = 0; index < count; index += 1) {
+          this.shipTo(index, last).catch(() => undefined);
+        }
+        return;
+      }
       // Leases granted before these changes were committed; later grants include
       // them. A replica no longer shipped to (scaled down) is only waited out.
       const deadlines = Array.from({ length: count }, (_, index) => this.leaseDeadline(index));
@@ -1096,9 +1114,15 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       return this.renewing;
     }
 
+    /** The primary's current log position (a session read whose bookmark was forgotten). */
+    async position(project) {
+      this.learn(project);
+      return lastChange(this.sql);
+    }
+
     /**
      * Read statements on a replica, once it has applied the primary's log up
-     * to `minSeq` (the position the caller's writes, or its isolate's, reached).
+     * to `minSeq` (the request's own writes, or its client's bookmark).
      * A replica behind waits briefly for the shipment on its way, then pulls.
      */
     /**
@@ -1826,13 +1850,27 @@ export class RemoteD1 {
   }
 
   /**
-   * The log position this request's reads name: its own writes. Writes
-   * answered elsewhere need no position, since a replica reads only under a
-   * lease no answered write outlives; waiting for the isolate's latest write
-   * made every read under write load wait for the next shipment.
+   * The log position this request's reads name: its own writes and, under
+   * session consistency, its client's bookmark (fetched once, on the first
+   * replica read). Under strict consistency answered writes need no position:
+   * a replica reads only under a lease no answered write outlives.
    */
-  seen() {
-    return this.seq;
+  async seen() {
+    if (!this.bookmarks) return this.seq;
+    this.floor ??= (async () => {
+      const positions = await Promise.all(this.bookmarks.map(({ stub, keys }) => stub.position(keys)));
+      // A bookmark object restarted lately may have forgotten this client: read
+      // at the primary's position instead.
+      if (positions.some((seq) => seq === null)) return this.stub.position(this.project);
+      return Math.max(0, ...positions);
+    })();
+    return Math.max(this.seq, await this.floor);
+  }
+
+  /** Under session consistency, the request's writes become its client's bookmark before it answers. */
+  async rememberWrites() {
+    if (!this.bookmarks || this.seq === 0) return;
+    await Promise.all(this.bookmarks.map(({ stub, keys }) => stub.remember(keys, this.seq)));
   }
 
   async write(statements, transactional) {
@@ -1867,7 +1905,7 @@ export class RemoteD1 {
       if (attempt === 2) this.chosen = this.replicaAt(0);
       const { index, stub } = this.replica();
       try {
-        const { results, replicas } = await stub.readSql(this.project, statements, this.seen(), index, true);
+        const { results, replicas } = await stub.readSql(this.project, statements, await this.seen(), index, true);
         this.learnReplicas(replicas);
         return results;
       } catch (error) {
@@ -2061,6 +2099,85 @@ export function projectRealtimeClass(Realtime, Base = Object) {
 }
 
 
+// ---- Session bookmarks (docs/per-project-storage.md §7) ---------------------
+
+const BOOKMARK_OBJECTS = 32;
+const BOOKMARK_KEYS_KEPT = 200_000;
+
+/**
+ * A project's session bookmarks: for each client key (its address, and its key,
+ * session or JWT digest), the log position of its last write. Held in memory;
+ * an object that restarted lately answers `unknown` for a key it does not
+ * hold, and the Worker then reads at the primary's current position.
+ */
+export function storeBookmarksClass(Base = Object) {
+  return class StoreBookmarks extends Base {
+    constructor(ctx, env) {
+      super(ctx, env);
+      this.positions = new Map();
+      this.bornAt = Date.now();
+      const memory = Number(env._APP_STORE_BOOKMARK_MEMORY_MS ?? BOOKMARK_MEMORY_MS);
+      this.memoryMs = Number.isFinite(memory) && memory >= 0 ? memory : BOOKMARK_MEMORY_MS;
+    }
+
+    /** The highest position among `keys`, or null when one may have been forgotten. */
+    async position(keys) {
+      let best = 0;
+      let unknown = false;
+      for (const key of keys) {
+        const seq = this.positions.get(key);
+        if (seq === undefined) unknown ||= Date.now() - this.bornAt < this.memoryMs;
+        else best = Math.max(best, seq);
+      }
+      return unknown ? null : best;
+    }
+
+    async remember(keys, seq) {
+      for (const key of keys) {
+        const known = this.positions.get(key) ?? 0;
+        this.positions.delete(key);
+        this.positions.set(key, Math.max(seq, known));
+      }
+      // The oldest keys go first (insertion order); they only lose read-your-writes after
+      // they have not written for a long while.
+      while (this.positions.size > BOOKMARK_KEYS_KEPT) this.positions.delete(this.positions.keys().next().value);
+    }
+  };
+}
+
+// A bookmark forgotten by a restart can only belong to a write this recent
+// (`_APP_STORE_BOOKMARK_MEMORY_MS`; the replica proof sets 0 to test bookmarks alone).
+const BOOKMARK_MEMORY_MS = 15 * 60_000;
+
+async function digest(text) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return Array.from(bytes.slice(0, 12), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** A client's bookmark keys: its address, and the digest of its credential when it has one. */
+async function clientKeys(request, project) {
+  const keys = [`ip:${request.headers.get("cf-connecting-ip") ?? "local"}`];
+  const cookie = request.headers.get("cookie") ?? "";
+  const session = /(?:^|;\s*)a_session_[^=]*=([^;]+)/.exec(cookie)?.[1];
+  const credential =
+    request.headers.get("x-appwrite-key") ?? request.headers.get("x-appwrite-session") ?? request.headers.get("x-appwrite-jwt") ?? session;
+  if (credential) keys.push(`cred:${await digest(`${project}:${credential}`)}`);
+  return keys;
+}
+
+/** Each key's bookmark object; a client's keys may live in two of them. */
+function bookmarkGroups(env, project, keys) {
+  const groups = new Map();
+  for (const key of keys) {
+    let hash = 0;
+    for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+    const name = `${project}#b${hash % BOOKMARK_OBJECTS}`;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(key);
+  }
+  return [...groups].map(([name, group]) => ({ stub: env.STORE_BOOKMARKS.get(env.STORE_BOOKMARKS.idFromName(name)), keys: group }));
+}
+
 const touched = new Map();
 const TOUCH_INTERVAL_MS = 600_000;
 
@@ -2080,12 +2197,14 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
     url.searchParams.get("mode") === "admin";
   if (consoleRequest) await stub.refreshConsoleFor(project);
   // Every read-only statement goes to a read replica when the project has some
-  // (`_APP_STORE_READ_REPLICAS`), in any request. A replica answers only within
-  // its read lease, which no write outlives (`ProjectStore.replicate`), so a
-  // read sees every write that has answered, from any isolate; it also names
-  // the log position this request's own writes reached. Writes and mixed
-  // batches go to the primary.
+  // (`_APP_STORE_READ_REPLICAS`), in any request; writes and mixed batches go to
+  // the primary. Strict consistency: a replica answers only within its read
+  // lease, which no write outlives (`ProjectStore.replicate`), so a read sees
+  // every answered write. Session consistency: writes do not wait for
+  // replicas, and a read names its client's bookmark (its last write, kept in
+  // `StoreBookmarks`), so a client always sees its own writes.
   const database = new RemoteD1(stub, project, env);
+  if (sessionConsistency(env) && env.STORE_BOOKMARKS) database.bookmarks = bookmarkGroups(env, project, await clientKeys(request, project));
   const bound = Object.create(env, {
     // The store publishes its own outbox rows (`ProjectStore.publishOutbox`).
     _APP_STORE_PUBLISHES: { value: "store" },
@@ -2095,6 +2214,8 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
   });
   const started = Date.now();
   let response = await RustWorker.prototype.fetch.call({ env: bound, ctx }, request);
+  // The client's next request, on any isolate, reads at least up to these writes.
+  await database.rememberWrites();
   const last = touched.get(project) ?? 0;
   if (Date.now() - last > TOUCH_INTERVAL_MS) {
     touched.set(project, Date.now());
