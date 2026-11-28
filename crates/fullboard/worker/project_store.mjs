@@ -380,9 +380,10 @@ const QUEUE_NAME = "fullboard-events-store";
  * function of `env` returning it); the Worker forwards a project's requests
  * and realtime upgrades here.
  */
-export function projectStoreClass(RustWorker, migrations, Realtime = null) {
-  return class ProjectStore {
+export function projectStoreClass(RustWorker, migrations, Realtime = null, Base = Object) {
+  return class ProjectStore extends Base {
     constructor(ctx, env) {
+      super(ctx, env);
       this.ctx = ctx;
       this.storage = ctx.storage;
       this.sql = ctx.storage.sql;
@@ -426,6 +427,46 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null) {
         this.ctx.waitUntil(this.syncProject().catch((error) => console.error(`Store project sync failed: ${error}`)));
       }
       return response;
+    }
+
+    // ---- RPC from the Worker (`runInWorker`): the Worker runs the handlers and
+    // the object only executes its project's SQL and owns its queue and realtime.
+
+    learn(project) {
+      if (project && !this.project) this.project = project;
+    }
+
+    /** Statements in order; `transactional` runs them as one D1 batch (all or none). */
+    async runSql(project, statements, transactional) {
+      this.learn(project);
+      const run = () => statements.map(({ query, params }) => new D1PreparedStatement(this.env.PLATFORM, query, params).execute());
+      return transactional ? this.storage.transactionSync(run) : run();
+    }
+
+    async runExec(project, query) {
+      this.learn(project);
+      return this.env.PLATFORM.exec(query);
+    }
+
+    async enqueue(project, messages) {
+      this.learn(project);
+      const now = Date.now();
+      for (const message of messages) {
+        this.sql.exec("INSERT INTO _store_queue (body, due_at_ms) VALUES (?, ?)", JSON.stringify(message.body), now + (message.delaySeconds ?? 0) * 1000);
+      }
+      this.wake();
+    }
+
+    async refreshConsoleFor(project) {
+      this.learn(project);
+      await this.refreshConsole();
+    }
+
+    /** After a request: the minute alarm, and after a write the shared project row. */
+    async afterRequest(project, wrote) {
+      this.learn(project);
+      await this.ensureAlarm();
+      if (wrote) await this.syncProject();
     }
 
     /** A console session acting on this project: the console header or admin mode. */
@@ -634,7 +675,8 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null) {
 }
 
 // Every isolate's routing set must see a state change before the next step.
-const drainMs = (env) => routingTtl(env) + 10_000;
+// With routing caches off (`_APP_STORE_ROUTING_TTL_MS = 0`) nothing needs to drain.
+const drainMs = (env) => (routingTtl(env) === 0 ? 0 : routingTtl(env) + 10_000);
 const MIGRATION_CHUNK = 500;
 // Their subtrees are deleted first when D1 is cleaned, so the delete triggers'
 // events find no webhook or function to deliver to.
@@ -695,6 +737,24 @@ async function copyableTables(env) {
   return migrationPlan;
 }
 
+/**
+ * The indexes of `steps` ({ table, filter }) that hold rows of the project, in
+ * one statement: a move skips the empty tables (most of them) instead of
+ * reading each one.
+ */
+async function presentSteps(env, project, steps) {
+  const present = new Set();
+  // One row, one EXISTS column per table: D1 rejects long compound SELECTs, and
+  // a result keeps under its 100-column limit in chunks of 50.
+  for (let start = 0; start < steps.length; start += 50) {
+    const slice = steps.slice(start, start + 50);
+    const sql = `SELECT ${slice.map((step, offset) => `EXISTS (SELECT 1 FROM "${step.table}" WHERE ${step.filter}) AS s${start + offset}`).join(", ")}`;
+    const row = await env.PLATFORM.prepare(sql).bind(project).first();
+    for (const [name, value] of Object.entries(row ?? {})) if (value) present.add(Number(name.slice(1)));
+  }
+  return present;
+}
+
 /** The rows of a dependent table that belong to the project, through its parent. */
 function dependentFilter(dependent) {
   return `"${dependent.column}" IN (SELECT "${dependent.parentColumn}" FROM "${dependent.parent}" WHERE project_id = ?1)`;
@@ -721,10 +781,19 @@ function cleaningOrder({ ordered, parents }) {
 export async function migrateStores(env, budgetMs = 20_000) {
   if (!env.PROJECT_STORE) return;
   const deadline = Date.now() + budgetMs;
+  // Steps of the open moves, oldest first, until the budget is spent or every
+  // open move waits for its drain.
+  for (let steps = 0; steps < 1000 && Date.now() < deadline; steps += 1) {
+    if (!(await migrateStep(env, deadline))) return;
+  }
+}
+
+/** One step of the oldest open move; false when there is nothing to do now. */
+async function migrateStep(env, deadline) {
   const job = await env.PLATFORM.prepare(
     "SELECT * FROM platform_store_migrations WHERE state NOT IN ('done', 'failed') ORDER BY updated_at_ms LIMIT 1",
   ).first();
-  if (!job) return;
+  if (!job) return false;
   const project = job.project_id;
   const save = (fields) => {
     const names = Object.keys(fields);
@@ -749,15 +818,15 @@ export async function migrateStores(env, budgetMs = 20_000) {
       if (!row || row.storage !== "d1") throw new Error(`project ${project} is not a D1 project`);
       await save({ state: "draining", state_since_ms: now });
       remember(project, "migrating");
-      return;
+      return true;
     }
     if (job.state === "draining") {
-      if (now - job.state_since_ms < drainMs(env)) return;
+      if (now - job.state_since_ms < drainMs(env)) return false;
       const projectRow = (await env.PLATFORM.prepare("SELECT * FROM platform_projects WHERE id = ?1").bind(project).all()).results;
       const response = await store("/rows", { table: "platform_projects", rows: projectRow });
       if (!response.ok) throw new Error(`project row copy: ${response.status} ${await response.text()}`);
       await save({ state: "copying", state_since_ms: now, table_index: 0, cursor_rowid: 0 });
-      return;
+      return true;
     }
     const plan = await copyableTables(env);
     const tables = plan.ordered;
@@ -767,7 +836,13 @@ export async function migrateStores(env, budgetMs = 20_000) {
         ...tables.map((table) => ({ table, filter: "project_id = ?1" })),
         ...plan.dependents.map((dependent) => ({ table: dependent.table, filter: dependentFilter(dependent) })),
       ];
+      const present = await presentSteps(env, project, steps);
       while (index < steps.length && Date.now() < deadline) {
+        if (!present.has(index)) {
+          index += 1;
+          cursor = 0;
+          continue;
+        }
         const { table, filter } = steps[index];
         const rows = (
           await env.PLATFORM.prepare(`SELECT rowid AS __rowid, * FROM "${table}" WHERE ${filter} AND rowid > ?2 ORDER BY rowid LIMIT ${MIGRATION_CHUNK}`)
@@ -786,7 +861,7 @@ export async function migrateStores(env, budgetMs = 20_000) {
         }
         await save({ table_index: index, cursor_rowid: cursor, copied_rows: copied });
       }
-      if (index < steps.length) return;
+      if (index < steps.length) return true;
       const finalized = await store("/finalize");
       if (!finalized.ok) throw new Error(`finalize: ${finalized.status}`);
       await env.PLATFORM.batch([
@@ -794,12 +869,12 @@ export async function migrateStores(env, budgetMs = 20_000) {
         env.PLATFORM.prepare("UPDATE platform_store_migrations SET state = 'switching', state_since_ms = ?2, updated_at_ms = ?2 WHERE project_id = ?1").bind(project, Date.now()),
       ]);
       remember(project, "store");
-      return;
+      return true;
     }
     if (job.state === "switching") {
-      if (now - job.state_since_ms < drainMs(env)) return;
+      if (now - job.state_since_ms < drainMs(env)) return false;
       await save({ state: "cleaning", table_index: 0, cursor_rowid: 0 });
-      return;
+      return true;
     }
     if (job.state === "cleaning") {
       const order = [
@@ -807,7 +882,14 @@ export async function migrateStores(env, budgetMs = 20_000) {
         ...cleaningOrder(plan).map((table) => ({ table, filter: "project_id = ?1" })),
       ];
       let index = job.table_index;
+      const present = await presentSteps(env, project, order);
+      // Delete triggers can add outbox rows while the other tables are cleaned.
+      present.add(order.length - 1);
       while (index < order.length && Date.now() < deadline) {
+        if (!present.has(index)) {
+          index += 1;
+          continue;
+        }
         const { table, filter } = order[index];
         const result = await env.PLATFORM.prepare(
           `DELETE FROM "${table}" WHERE rowid IN (SELECT rowid FROM "${table}" WHERE ${filter} LIMIT ${MIGRATION_CHUNK})`,
@@ -818,7 +900,9 @@ export async function migrateStores(env, budgetMs = 20_000) {
         await save({ table_index: index });
       }
       if (index >= order.length) await save({ state: "done" });
+      return true;
     }
+    return false;
   } catch (error) {
     console.error(`Store migration of ${project} failed: ${error}`);
     if (job.state !== "switching" && job.state !== "cleaning") {
@@ -828,5 +912,162 @@ export async function migrateStores(env, budgetMs = 20_000) {
     } else {
       await save({ error: String(error).slice(0, 1000) });
     }
+    return false;
   }
+}
+
+// ---- Worker execution (docs/per-project-storage.md §6) ---------------------
+//
+// A store project's request runs the Rust handlers in the stateless Worker,
+// which Cloudflare scales out on its own; only its SQL reaches the project's
+// object, over Durable Object RPC. The object stays the single writer of the
+// project's SQLite but spends a statement's time per call instead of a whole
+// request's handler time.
+
+class RemoteStatement {
+  constructor(database, query, params = []) {
+    this.database = database;
+    this.query = query;
+    this.params = params;
+  }
+
+  bind(...values) {
+    return new RemoteStatement(this.database, this.query, values.map(bindable));
+  }
+
+  wire() {
+    return { query: this.query, params: this.params };
+  }
+
+  async execute() {
+    const [result] = await this.database.stub.runSql(this.database.project, [this.wire()], false);
+    return result;
+  }
+
+  async all() {
+    return this.execute();
+  }
+
+  async run() {
+    return this.execute();
+  }
+
+  async first(column) {
+    const [row] = (await this.execute()).results;
+    if (row === undefined) return null;
+    if (column === undefined || column === null) return row;
+    if (!(column in row)) throw new Error(`D1_COLUMN_NOTFOUND: Column not found (${column})`);
+    return row[column];
+  }
+
+  async raw(options = {}) {
+    const result = await this.execute();
+    const columns = result.results.length > 0 ? Object.keys(result.results[0]) : [];
+    const rows = result.results.map((row) => columns.map((column) => row[column]));
+    return options.columnNames ? [columns, ...rows] : rows;
+  }
+}
+
+/** The D1 surface the Rust code uses, executed by the project's store object. */
+export class RemoteD1 {
+  constructor(stub, project) {
+    this.stub = stub;
+    this.project = project;
+  }
+
+  prepare(query) {
+    return new RemoteStatement(this, query);
+  }
+
+  /** One RPC, one transaction in the store: all statements or none, like D1. */
+  async batch(statements) {
+    return this.stub.runSql(this.project, statements.map((statement) => statement.wire()), true);
+  }
+
+  async exec(query) {
+    return this.stub.runExec(this.project, query);
+  }
+
+  async dump() {
+    throw new Error("D1 dump is not available for a project store");
+  }
+
+  withSession() {
+    return this;
+  }
+}
+Object.defineProperty(RemoteD1, "name", { value: "D1Database" });
+
+/** `EVENTS` for a store project: messages go to the store's own queue. */
+export class RemoteQueue {
+  constructor(stub, project) {
+    this.stub = stub;
+    this.project = project;
+  }
+
+  async send(body, options = {}) {
+    return this.sendBatch([{ body, ...options }]);
+  }
+
+  async sendBatch(messages, options = {}) {
+    await this.stub.enqueue(
+      this.project,
+      messages.map((message) => ({ body: message.body, delaySeconds: message.delaySeconds ?? options.delaySeconds ?? 0 })),
+    );
+  }
+}
+Object.defineProperty(RemoteQueue, "name", { value: "WorkerQueue" });
+
+/** `REALTIME` for a store project: the store object serves its realtime. */
+export class RemoteRealtime {
+  constructor(stub) {
+    this.stub = stub;
+  }
+
+  idFromName(name) {
+    return { name, toString: () => name };
+  }
+
+  idFromString(id) {
+    return { name: id, toString: () => id };
+  }
+
+  get() {
+    return { fetch: (input, init) => this.stub.fetch(input instanceof Request ? input : new Request(input, init)) };
+  }
+}
+Object.defineProperty(RemoteRealtime, "name", { value: "DurableObjectNamespace" });
+
+
+const touched = new Map();
+const TOUCH_INTERVAL_MS = 600_000;
+
+/**
+ * Serve a store project's request in the Worker. Realtime upgrades and
+ * internal calls still go to the object, which owns the sockets; a console
+ * request first refreshes the object's console projection.
+ */
+export async function runInWorker(RustWorker, env, ctx, project, request) {
+  const url = new URL(request.url);
+  const upgrade = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+  if (upgrade || String(env._APP_STORE_EXECUTION ?? "worker") === "object") return forwardToStore(env, project, request);
+  const stub = storeStub(env, project);
+  const consoleRequest =
+    request.headers.get("x-appwrite-project") === "console" ||
+    request.headers.get("x-appwrite-mode") === "admin" ||
+    url.searchParams.get("mode") === "admin";
+  if (consoleRequest) await stub.refreshConsoleFor(project);
+  const bound = Object.create(env, {
+    PLATFORM: { value: new RemoteD1(stub, project) },
+    EVENTS: { value: new RemoteQueue(stub, project) },
+    REALTIME: { value: new RemoteRealtime(stub) },
+  });
+  const response = await RustWorker.prototype.fetch.call({ env: bound, ctx }, request);
+  const wrote = response.status < 300 && request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS";
+  const last = touched.get(project) ?? 0;
+  if (wrote || Date.now() - last > TOUCH_INTERVAL_MS) {
+    touched.set(project, Date.now());
+    ctx.waitUntil(stub.afterRequest(project, wrote).catch((error) => console.error(`Store follow-up failed: ${error}`)));
+  }
+  return response;
 }

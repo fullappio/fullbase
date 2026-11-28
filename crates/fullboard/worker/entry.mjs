@@ -1,12 +1,12 @@
-import { WorkerEntrypoint } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import RustWorker, { MqttBroker, Realtime } from "./build/worker/shim.mjs";
 import {
   afterShared,
-  forwardToStore,
   internalHost,
   migrateStores,
   migratingResponse,
   projectStoreClass,
+  runInWorker,
   storeTarget,
 } from "./project_store.mjs";
 import storeMigrations from "./store_migrations.mjs";
@@ -14,7 +14,7 @@ import storeMigrations from "./store_migrations.mjs";
 export { MqttBroker, Realtime };
 
 // One SQLite Durable Object per `store` project (docs/per-project-storage.md).
-export const ProjectStore = projectStoreClass(RustWorker, storeMigrations, Realtime);
+export const ProjectStore = projectStoreClass(RustWorker, storeMigrations, Realtime, DurableObject);
 
 export class AppwriteApi extends RustWorker {
   constructor(ctx, env) {
@@ -33,7 +33,7 @@ export class AppwriteApi extends RustWorker {
     if (internalHost(request)) return new Response("Not found", { status: 404 });
     const target = await storeTarget(request, this.env);
     if (target?.state === "migrating") return migratingResponse();
-    if (target) return forwardToStore(this.env, target.project, request);
+    if (target) return runInWorker(RustWorker, this.env, this.ctx, target.project, request);
     return afterShared(this.env, request, await super.fetch(request));
   }
 

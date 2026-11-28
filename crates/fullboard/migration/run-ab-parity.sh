@@ -59,6 +59,11 @@
 #                                 <out>/candidate-state.
 #   --only NAME[,NAME...]         Run only these manifests (filename or unique
 #                                 stem; repeatable).
+#   --candidate-stores            Move every seeded candidate project into its
+#                                 own ProjectStore (docs/per-project-storage.md)
+#                                 before the manifests run, and create new
+#                                 projects in stores, so the comparison runs
+#                                 against per-project storage instead of D1.
 #   --partitions FILE             Run the manifests in the groups of FILE
 #                                 (`ab-partitions.json`), each group against a
 #                                 freshly seeded reference and candidate, and
@@ -205,6 +210,7 @@ PROGRAMS_FILE="${FULLBOARD_PARITY_PROGRAMS:-$SCRIPT_DIR/ab-programs.json}"
 INSTALL_REFERENCE_PROGRAM="$SCRIPT_DIR/install-reference.php"
 REFERENCE_RESET="reseed"
 SKIP_CANDIDATE_BUILD=0
+CANDIDATE_STORES=0
 PARTITIONS_SCRIPT="$MIGRATION_DIR/ab-partitions.mjs"
 PARITY_KEY="${FULLBOARD_PARITY_OPENSSL_KEY:-}"
 REFERENCE_HTTPS_PORT=8443
@@ -1861,6 +1867,9 @@ boot_candidate() {
   # specification lists depend on them (Runtimes/XList.php, Frameworks/XList.php,
   # Compute/Base.php getPlanSpecifications()).
   local -a compute_vars=()
+  if [ "$CANDIDATE_STORES" -eq 1 ]; then
+    compute_vars+=(--var _APP_PROJECT_STORAGE:store --var _APP_STORE_ROUTING_TTL_MS:0)
+  fi
   local name value
   for name in _APP_FUNCTIONS_RUNTIMES _APP_SITES_RUNTIMES _APP_COMPUTE_CPUS _APP_COMPUTE_MEMORY; do
     value=$(reference_dotenv "$name")
@@ -2339,6 +2348,30 @@ prepare_partition_candidate() {
   CANDIDATE_STATE_ABS="$state"
 }
 
+# --candidate-stores: queue every seeded project (not the console) for a move
+# into its ProjectStore before the candidate boots, then fire the Worker's Cron
+# until every move is done. A move that fails aborts the partition.
+queue_candidate_stores() {
+  run_wrangler d1 execute "$CANDIDATE_DATABASE" --local --persist-to "$CANDIDATE_STATE_ABS" --config "$WRANGLER_CONFIG" \
+    --command "INSERT INTO platform_store_migrations (project_id) SELECT id FROM platform_projects WHERE id <> 'console' AND storage = 'd1'" \
+    >>"$LOG_DIR/candidate-stores.log" 2>&1 \
+    || partition_abort "queueing the store moves failed; see $(log_path candidate-stores.log)"
+}
+
+move_candidate_stores() {
+  local attempt open failed
+  for attempt in $(seq 1 600); do
+    curl -fsS -o /dev/null --max-time 120 "$CANDIDATE_URL/__scheduled?cron=*+*+*+*+*" >>"$LOG_DIR/candidate-stores.log" 2>&1 || true
+    open=$(run_wrangler d1 execute "$CANDIDATE_DATABASE" --local --persist-to "$CANDIDATE_STATE_ABS" --config "$WRANGLER_CONFIG" --json \
+      --command "SELECT count(*) AS n FROM platform_store_migrations WHERE state NOT IN ('done', 'failed')" 2>>"$LOG_DIR/candidate-stores.log" | jq -r '.[0].results[0].n' 2>/dev/null)
+    [ "$open" = "0" ] && break
+  done
+  failed=$(run_wrangler d1 execute "$CANDIDATE_DATABASE" --local --persist-to "$CANDIDATE_STATE_ABS" --config "$WRANGLER_CONFIG" --json \
+    --command "SELECT count(*) AS n FROM platform_store_migrations WHERE state <> 'done'" 2>>"$LOG_DIR/candidate-stores.log" | jq -r '.[0].results[0].n' 2>/dev/null)
+  [ "$failed" = "0" ] || partition_abort "$failed project move(s) into stores did not finish; see $(log_path candidate-stores.log)"
+  note "stores: every seeded candidate project moved into its ProjectStore"
+}
+
 run_partitioned() {
   local index id golden failed=0 status count total domain
   local reference_start reference_end candidate_end manifests_end
@@ -2401,7 +2434,9 @@ run_partitioned() {
 
     prepare_partition_candidate "$golden"
     install_programs "${group[@]}"
+    [ "$CANDIDATE_STORES" -eq 1 ] && queue_candidate_stores
     boot_candidate
+    [ "$CANDIDATE_STORES" -eq 1 ] && move_candidate_stores
     candidate_end=$(now_ms)
 
     ABORT_STAGE="run-campaign"
@@ -3053,6 +3088,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --candidate-state=*)
       CANDIDATE_STATE="${1#--candidate-state=}"
+      shift
+      ;;
+    --candidate-stores)
+      CANDIDATE_STORES=1
       shift
       ;;
     --only)

@@ -82,7 +82,8 @@ const runtime = new Miniflare(
       _APP_CONSOLE_WHITELIST_ROOT: "disabled",
       _APP_DOMAIN: apiHost,
       _APP_OPTIONS_ABUSE: "disabled",
-      _APP_STORE_ROUTING_TTL_MS: "0",
+      // 1 ms: routing reads stay fresh while the move keeps a real (10 s) drain window.
+      _APP_STORE_ROUTING_TTL_MS: "1",
     },
   }),
 );
