@@ -41,6 +41,11 @@
 > - **Limite assumée :** ~614 req/s et ~230 écritures/s par table pour un seul projet ; le
 >   découpage des tables a été proposé et décliné par le propriétaire (LIM-94).
 >
+> **Migration déclarée terminée par le propriétaire le 28 novembre 2026.** Trois points restent
+> hors périmètre par décision : le découpage des tables (décliné), le mode de cohérence
+> « session » et l'ajustement automatique des répliques (codés et prouvés, désactivés car moins
+> performants à la mesure).
+>
 > Le reste de ce document est un instantané antérieur (25 novembre) conservé pour l'historique.
 
 Instantané de la branche `work/migration-rust-cloudflare`, HEAD `2bef6fc8cd`, au
