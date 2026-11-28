@@ -193,7 +193,7 @@ pass(`0142 adds ${expectedIndexes.length} access paths without an identical pre-
 // ---------------------------------------------------------------------------
 const records = `SELECT response FROM (
     SELECT r.id AS cursor_key, r.response, r.mutation_token,
-           coalesce(r.source_sequence, r.rowid) AS sequence, 1 AS eligible
+           r.source_sequence AS sequence, 1 AS eligible
     FROM platform_data_records r
     JOIN platform_collection_catalog c
       ON c.project_id = r.project_id AND c.database_id = r.database_id AND c.id = r.collection_id
@@ -302,7 +302,7 @@ const membershipsUser = `SELECT response FROM (
   ) WHERE eligible ORDER BY sequence ASC, cursor_key ASC LIMIT 25 OFFSET 0`;
 
 const listRoutes = [
-  { name: "list.records", sql: records, table: "platform_data_records", index: /sqlite_autoindex_platform_data_records_1/ },
+  { name: "list.records", sql: records, table: "platform_data_records", index: /platform_record_order/ },
   { name: "list.files", sql: files, table: "platform_storage_files", index: /sqlite_autoindex_platform_storage_files_2/ },
   { name: "list.users", sql: users, table: "platform_users", index: /sqlite_autoindex_platform_users_1/ },
   { name: "list.sessions.account", sql: sessions, table: "platform_sessions", index: /platform_sessions_user_created/ },
@@ -330,8 +330,19 @@ for (const route of listRoutes) {
 }
 pass(`the ${listRoutes.length} hot list routes seek an index with no table scan`);
 
-// A page ordered by `coalesce(source_sequence, rowid)` still sorts the page;
-// that is a bounded sort, not a scan. Prove the cursor sort cannot be indexed.
+// A record page walks `platform_record_order` in order: `source_sequence` is
+// the sequence of every row (0205), so the page reads its rows and stops,
+// instead of sorting the whole collection to keep 25.
+{
+  const plan = explain(db, records);
+  assert.ok(matches(plan, /^SEARCH r USING INDEX platform_record_order /), `list.records: not ordered by platform_record_order\n${plan.join("\n")}`);
+  assert.equal(plan.filter((line) => /TEMP B-TREE/.test(line)).length, 0, `list.records sorts the collection\n${plan.join("\n")}`);
+}
+pass("a record page is read in index order, without sorting the collection");
+
+// The other families' pages, ordered by `coalesce(source_sequence, rowid)`, sort
+// the rows of their prefix (not a table scan, but a cost that grows with the
+// prefix). Prove the cursor sort cannot be indexed.
 assert.throws(
   () => db.exec("CREATE INDEX probe_cursor ON platform_data_records (project_id, coalesce(source_sequence, rowid))"),
   /no such column: rowid/,

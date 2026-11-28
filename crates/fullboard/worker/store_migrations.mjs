@@ -138,6 +138,7 @@ import m131 from "./migrations/0201_variable_secret_value_default.sql";
 import m132 from "./migrations/0202_outbox_publish_claim.sql";
 import m133 from "./migrations/0203_project_storage.sql";
 import m134 from "./migrations/0204_store_migrations.sql";
+import m135 from "./migrations/0205_record_sequence_backfill.sql";
 
 export default [
   { name: "0001_platform.sql", sql: m0 },
@@ -275,4 +276,5 @@ export default [
   { name: "0202_outbox_publish_claim.sql", sql: m132 },
   { name: "0203_project_storage.sql", sql: m133 },
   { name: "0204_store_migrations.sql", sql: m134 },
+  { name: "0205_record_sequence_backfill.sql", sql: m135 },
 ];

@@ -79,12 +79,15 @@ fn record_event_namespace(family: Family) -> &'static str {
     }
 }
 
+/// A collection's readable records. `sequence` is `source_sequence`, which
+/// every row carries (0205), so a page walks `platform_record_order` in
+/// order instead of sorting the whole collection.
 pub(crate) fn records(family: Family) -> String {
     let types = family.allowed_types();
     let authorized = privileged_gate();
     format!(
         r#"
-    SELECT r.id AS cursor_key, r.response, r.mutation_token, coalesce(r.source_sequence, r.rowid) AS sequence, 1 AS eligible
+    SELECT r.id AS cursor_key, r.response, r.mutation_token, r.source_sequence AS sequence, 1 AS eligible
     FROM platform_data_records r
     JOIN platform_collection_catalog c
       ON c.project_id = r.project_id AND c.database_id = r.database_id AND c.id = r.collection_id

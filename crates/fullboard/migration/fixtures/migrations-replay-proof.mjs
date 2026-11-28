@@ -82,12 +82,12 @@ const sources = migrationFiles.map((file) => ({ file, sql: readFileSync(resolve(
 }
 
 const EXPECTED = {
-  migrations: 135,
+  migrations: 136,
   plainTables: 156,
   ftsTables: 13,
   shadowTables: 64,
   views: 22,
-  triggers: 183,
+  triggers: 184,
   indexes: 228,
 };
 
