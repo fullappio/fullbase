@@ -610,6 +610,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         else installChangeCapture(this.sql);
       });
       this.replicating = Promise.resolve();
+      this.outboxCursor = 0;
       this.shared = env.PLATFORM;
       this.consoleFingerprint = null;
       const bindings = {
@@ -666,6 +667,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       const before = lastChange(this.sql);
       const run = () => statements.map(({ query, params }) => new D1PreparedStatement(this.env.PLATFORM, query, params).execute());
       const results = transactional ? this.storage.transactionSync(run) : run();
+      this.publishOutbox();
       if (!this.alarmEnsured) {
         this.alarmEnsured = true;
         this.ctx.waitUntil(this.ensureAlarm());
@@ -679,6 +681,40 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         await this.replicate();
       }
       return results;
+    }
+
+    /**
+     * Claim the project's outbox rows nobody has published yet and queue one
+     * wake per row, as `events::publish_project` does after a Worker request:
+     * here it costs no round trip, and the Worker skips it for a store
+     * (`_APP_STORE_PUBLISHES`). Rows left over (more than a few hundred at
+     * once) are republished by the Cron recovery, as on D1.
+     */
+    publishOutbox() {
+      if (!this.project) return;
+      for (let round = 0; round < 5; round += 1) {
+        const now = Date.now();
+        const claimed = this.sql
+          .exec(
+            `UPDATE platform_outbox SET published_at_ms = ?2
+             WHERE id IN (SELECT id FROM platform_outbox
+                          WHERE project_id = ?1 AND id > ?3 AND dispatched_at IS NULL AND published_at_ms IS NULL
+                          ORDER BY id LIMIT 100)
+             RETURNING CAST(id AS TEXT) AS id`,
+            this.project,
+            now,
+            this.outboxCursor,
+          )
+          .toArray();
+        // Outbox ids only grow (AUTOINCREMENT, one writer), so the next claim
+        // starts after this one instead of walking the queued backlog again.
+        for (const { id } of claimed) this.outboxCursor = Math.max(this.outboxCursor, Number(id));
+        for (const { id } of claimed) {
+          this.sql.exec("INSERT INTO _store_queue (body, due_at_ms) VALUES (?, ?)", JSON.stringify({ id, schema: false }), now);
+        }
+        if (claimed.length > 0) this.wake();
+        if (claimed.length < 100) return;
+      }
     }
 
     // ---- Read replicas (docs/per-project-storage.md §7) ---------------------
@@ -903,6 +939,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         await this.storage.deleteAlarm();
         await this.storage.deleteAll();
         this.replicaRole = false;
+        this.outboxCursor = 0;
         return new Response(null, { status: 204 });
       }
       return new Response("Not found", { status: 404 });
@@ -1535,6 +1572,8 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
   const readStub = reading ? env.PROJECT_STORE.get(env.PROJECT_STORE.idFromName(`${project}#r${Math.floor(Math.random() * Math.min(replicas, 32))}`)) : null;
   const database = new RemoteD1(stub, project, readStub);
   const bound = Object.create(env, {
+    // The store publishes its own outbox rows (`ProjectStore.publishOutbox`).
+    _APP_STORE_PUBLISHES: { value: "store" },
     PLATFORM: { value: database },
     EVENTS: { value: new RemoteQueue(stub, project) },
     REALTIME: { value: new RemoteRealtime(stub) },
