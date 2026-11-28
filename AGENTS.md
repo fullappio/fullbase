@@ -331,3 +331,21 @@ an existing audit to match new code; add the new evidence and cite it.
   belong on mabzawork.
 - Several agents may edit this tree concurrently. Re-read a file before editing it, keep diffs
   scoped, and do not reformat unrelated code.
+
+## Skills de l’agent
+
+### Suivi des tickets
+
+Issues GitHub de `mabzadev/fullboard`, via `gh` (dépôt à créer et à brancher en `origin`). Voir `docs/agents/issue-tracker.md`.
+
+### Étiquettes de triage
+
+Les cinq rôles canoniques, chaque étiquette portant son nom (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). Voir `docs/agents/triage-labels.md`.
+
+### Documentation du domaine
+
+Contexte unique : `CONTEXT.md` et `docs/adr/` à la racine. Voir `docs/agents/domain.md`.
+
+### Journal d’amélioration
+
+Lorsqu’une discussion révèle une friction, une idée non mise en œuvre ou une piste écartée, capturez-la immédiatement sous `.agents/feedback/` au format décrit dans son README — ne corrigez rien en silence. `/improve-mabza` intègre les entrées ouvertes.

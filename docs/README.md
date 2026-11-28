@@ -198,3 +198,8 @@ Repository-wide guidance that predates the migration lives in [`AGENTS.md`](../A
 [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`rfc/monorepo.md`](../rfc/monorepo.md). The
 delivery decision, reference commit and campaign plan are in
 [`rfc/migration-rust-cloudflare.md`](../rfc/migration-rust-cloudflare.md).
+
+Agent-skill configuration (issue tracker, triage labels, domain-doc layout) is in
+[`docs/agents/`](agents/), and the improvement journal is in
+[`.agents/feedback/`](../.agents/feedback/README.md); see the “Skills de l’agent” section of
+`AGENTS.md`.
