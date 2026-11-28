@@ -7,8 +7,9 @@
 // update, upsert, delete, a transaction, users, a bucket with a file — is played
 // against a project stored in the shared D1 and against a project stored in its
 // own object, and every status and body must match once ids and timestamps are
-// normalized. It also proves isolation: the store project leaves no row in D1,
-// and the D1 project none in the store.
+// normalized. A realtime socket on the store project receives its row events,
+// the store's outbox is dispatched by its own queue, and isolation holds: the
+// store project leaves no row in D1, and the D1 project none in the store.
 //
 // Prerequisites: a built Worker bundle (`worker-build ... --out-dir <bundle>`).
 //
@@ -46,7 +47,7 @@ writeFileSync(
   `import RustWorker, { MqttBroker, Realtime } from "./index.js";
 import { projectStoreClass } from "./project_store.mjs";
 export { MqttBroker, Realtime };
-const Base = projectStoreClass(RustWorker, (env) => JSON.parse(env.STORE_MIGRATIONS));
+const Base = projectStoreClass(RustWorker, (env) => JSON.parse(env.STORE_MIGRATIONS), Realtime);
 export class ProjectStore extends Base {
   async fetch(request) {
     if (new URL(request.url).pathname === "/__store/sql") {
@@ -241,6 +242,44 @@ try {
   }
   passed("files_round_trip_from_a_store");
 
+  // Realtime: a socket on the store project receives the row events its API
+  // writes, through the store's own Realtime instance and outbox.
+  {
+    const url = `${origin.replace(/^http/, "ws")}/v1/realtime?project=store-p&channels[]=rows`;
+    const socket = new WebSocket(url);
+    const frames = [];
+    socket.onmessage = (event) => frames.push(String(event.data));
+    const waitFor = async (predicate, what, timeout = 20_000) => {
+      const end = Date.now() + timeout;
+      while (Date.now() < end) {
+        if (frames.some(predicate)) return;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error(`${what}; frames: ${frames.join(" | ").slice(0, 600)}`);
+    };
+    await waitFor((frame) => frame.includes('"connected"'), "the store socket never connected");
+    const created = await call("store-p", "POST", "/tablesdb/db/tables/items/rows", { rowId: "live", data: { title: "Live", qty: 42 } });
+    assert.equal(created.status, 201, created.text);
+    await waitFor((frame) => frame.includes('"event"') && frame.includes('"live"'), "the row event never reached the store socket");
+    socket.close(1000, "done");
+  }
+  passed("realtime_events_flow_from_a_store");
+
+  // The store's outbox is dispatched by its own queue, not the shared consumer.
+  {
+    const end = Date.now() + 20_000;
+    let pending;
+    do {
+      pending = (await storeSql("SELECT count(*) AS n FROM platform_outbox WHERE dispatched_at IS NULL"))[0].n;
+      if (pending === 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    } while (Date.now() < end);
+    assert.equal(pending, 0, "store outbox rows were left undispatched");
+    const logged = (await storeSql("SELECT count(*) AS n FROM platform_event_log"))[0].n;
+    assert.ok(logged > 0, "the store logged no dispatched event");
+  }
+  passed("store_outbox_dispatched_by_its_own_queue");
+
   // Isolation: nothing of the store project reaches D1, and the reverse.
   const inD1 = await d1.prepare("SELECT count(*) AS n FROM platform_data_records WHERE project_id='store-p'").first("n");
   assert.equal(inD1, 0, "store rows leaked into D1");
@@ -249,7 +288,7 @@ try {
   const sharedInStore = await storeSql("SELECT count(*) AS n FROM platform_data_records WHERE project_id='shared-p'");
   assert.equal(sharedInStore[0].n, 0, "D1 rows reached the store");
   const storeRows = await storeSql("SELECT count(*) AS n FROM platform_data_records WHERE project_id='store-p'");
-  assert.equal(storeRows[0].n, 7, "the store keeps its rows");
+  assert.equal(storeRows[0].n, 8, "the store keeps its rows");
   passed("store_and_d1_are_isolated");
 
   console.log(JSON.stringify({ suite: "project-store-proof", scope: "candidate", status: "passed", scenarios }));

@@ -148,22 +148,173 @@ export function applyMigrations(storage, migrations) {
 }
 
 /**
- * The project's store. `RustWorker` is the wasm `fetch` entrypoint class and
- * `migrations` the schema (a list, or a function of `env` returning it); the
- * Worker forwards a project's requests here.
+ * The store's `EVENTS` binding. A store's outbox ids, schema jobs and function
+ * executions exist only in its own SQLite, so its asynchronous work cannot go
+ * through the shared queue (whose consumer reads D1). Messages are kept in
+ * `_store_queue` and run by the store through the same Rust `queue` handler,
+ * with the shared queue's retry policy (30 s delay, 5 attempts).
  */
-export function projectStoreClass(RustWorker, migrations) {
+class WorkerQueue {
+  constructor(store) {
+    this.store = store;
+  }
+
+  async send(body, options = {}) {
+    return this.sendBatch([{ body, ...options }]);
+  }
+
+  async sendBatch(messages, options = {}) {
+    const now = Date.now();
+    for (const message of messages) {
+      const delay = message.delaySeconds ?? options.delaySeconds ?? 0;
+      this.store.sql.exec("INSERT INTO _store_queue (body, due_at_ms) VALUES (?, ?)", JSON.stringify(message.body), now + delay * 1000);
+    }
+    this.store.wake();
+  }
+}
+Object.defineProperty(WorkerQueue, "name", { value: "WorkerQueue" });
+
+/**
+ * The store's `REALTIME` binding: the store serves its project's realtime
+ * sockets itself, so a pulse or a forwarded upgrade reaches the store's own
+ * `Realtime` instance instead of a separate object reading D1.
+ */
+class DurableObjectNamespace {
+  constructor(store) {
+    this.store = store;
+  }
+
+  idFromName(name) {
+    return { name, toString: () => name };
+  }
+
+  idFromString(id) {
+    return { name: id, toString: () => id };
+  }
+
+  get() {
+    return { fetch: (input, init) => this.store.realtimeFetch(input instanceof Request ? input : new Request(input, init)) };
+  }
+}
+Object.defineProperty(DurableObjectNamespace, "name", { value: "DurableObjectNamespace" });
+
+const RETRY_DELAY_MS = 30_000;
+const MAX_ATTEMPTS = 5;
+const QUEUE_NAME = "fullboard-events-store";
+
+/**
+ * The project's store. `RustWorker` is the wasm entrypoint class, `Realtime`
+ * the Rust realtime object class, and `migrations` the schema (a list, or a
+ * function of `env` returning it); the Worker forwards a project's requests
+ * and realtime upgrades here.
+ */
+export function projectStoreClass(RustWorker, migrations, Realtime = null) {
   return class ProjectStore {
     constructor(ctx, env) {
       this.ctx = ctx;
       this.storage = ctx.storage;
+      this.sql = ctx.storage.sql;
       const schema = typeof migrations === "function" ? migrations(env) : migrations;
-      ctx.blockConcurrencyWhile(async () => applyMigrations(this.storage, schema));
-      this.env = Object.create(env, { PLATFORM: { value: new D1Database(this.storage) } });
+      ctx.blockConcurrencyWhile(async () => {
+        applyMigrations(this.storage, schema);
+        this.sql.exec(
+          "CREATE TABLE IF NOT EXISTS _store_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL, due_at_ms INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)",
+        );
+      });
+      this.env = Object.create(env, {
+        PLATFORM: { value: new D1Database(this.storage) },
+        EVENTS: { value: new WorkerQueue(this) },
+        REALTIME: { value: new DurableObjectNamespace(this) },
+      });
+      this.realtime = Realtime ? new Realtime(ctx, this.env) : null;
+      this.draining = null;
     }
 
     async fetch(request) {
+      const upgrade = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+      if (upgrade || new URL(request.url).hostname === "realtime.internal") return this.realtimeFetch(request);
       return RustWorker.prototype.fetch.call({ env: this.env, ctx: this.ctx }, request);
+    }
+
+    realtimeFetch(request) {
+      if (!this.realtime) return new Response("Realtime is not served by this store", { status: 501 });
+      return this.realtime.fetch(request);
+    }
+
+    webSocketMessage(ws, message) {
+      return this.realtime?.webSocketMessage(ws, message);
+    }
+
+    webSocketClose(ws, code, reason, clean) {
+      return this.realtime?.webSocketClose(ws, code, reason, clean);
+    }
+
+    webSocketError(ws, error) {
+      return this.realtime?.webSocketError(ws, error);
+    }
+
+    async alarm(info) {
+      if (this.realtime?.alarm) await this.realtime.alarm(info);
+      await this.drain();
+    }
+
+    /** Run due messages now and keep an alarm for the next one. */
+    wake() {
+      this.ctx.waitUntil(this.drain());
+    }
+
+    async drain() {
+      if (this.draining) return this.draining;
+      this.draining = (async () => {
+        try {
+          for (;;) {
+            const due = this.sql.exec("SELECT id, body, attempts FROM _store_queue WHERE due_at_ms <= ? ORDER BY id LIMIT 20", Date.now()).toArray();
+            if (due.length === 0) break;
+            await this.runBatch(due);
+          }
+          const next = this.sql.exec("SELECT min(due_at_ms) AS at FROM _store_queue").one().at;
+          if (next !== null) {
+            const current = await this.storage.getAlarm();
+            if (current === null || next < current) await this.storage.setAlarm(next);
+          }
+        } finally {
+          this.draining = null;
+        }
+      })();
+      return this.draining;
+    }
+
+    /** One batch through the Rust consumer, settling each row as it acks or retries. */
+    async runBatch(rows) {
+      const outcome = new Map(rows.map((row) => [row.id, "retry"]));
+      const messages = rows.map((row) => ({
+        id: String(row.id),
+        timestamp: new Date(),
+        body: JSON.parse(row.body),
+        attempts: row.attempts + 1,
+        ack: () => outcome.set(row.id, "ack"),
+        retry: () => outcome.set(row.id, "retry"),
+      }));
+      const batch = {
+        queue: QUEUE_NAME,
+        messages,
+        ackAll: () => rows.forEach((row) => outcome.set(row.id, "ack")),
+        retryAll: () => rows.forEach((row) => outcome.set(row.id, "retry")),
+      };
+      try {
+        await RustWorker.prototype.queue.call({ env: this.env, ctx: this.ctx }, batch);
+      } catch (error) {
+        console.error(`Store queue batch failed: ${error}`);
+      }
+      const now = Date.now();
+      for (const row of rows) {
+        if (outcome.get(row.id) === "ack" || row.attempts + 1 >= MAX_ATTEMPTS) {
+          if (outcome.get(row.id) !== "ack") console.error(`Store queue message ${row.id} dropped after ${MAX_ATTEMPTS} attempts`);
+          this.sql.exec("DELETE FROM _store_queue WHERE id = ?", row.id);
+        } else {
+          this.sql.exec("UPDATE _store_queue SET attempts = attempts + 1, due_at_ms = ? WHERE id = ?", now + RETRY_DELAY_MS, row.id);
+        }
+      }
     }
   };
 }
