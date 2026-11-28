@@ -193,6 +193,20 @@ commit. "Error-free to" is the last 30-second step under 0.1 % errors.
 | `9fee38da2a` | record pages read in index order (0205) | ~465 req/s (same primary bound) |
 | `6f94c97940` | replicas scaled 4 → 16 with the read load | ~366 req/s: the ramp doubles each minute and replicas came in 1–2 minutes late |
 
+Session consistency (`_APP_STORE_CONSISTENCY = session`, Cloudflare D1's read-replication model,
+owner decision of 2026-11-28), same ramp with 32 API clients:
+
+| Commit | Change | Error-free to |
+|---|---|---|
+| `0363035955` | writes do not wait for replicas; per-client bookmarks | ~394 req/s; a write's primary call fell from ~220 ms to ~45 ms |
+| `920533f26d` | shipments coalesced every 50 ms; behind replicas pull | ~173 req/s, with 401s after sign-in again |
+
+Session consistency did not raise the mix's ceiling: with writes no longer waiting, replicas
+were behind their clients' bookmarks more often, and the pulls and fallbacks went back to the
+single primary. Production was set back to strict consistency with 16 replicas
+(`_APP_STORE_CONSISTENCY = strict`, `_APP_STORE_REPLICAS_MIN = 16`); the session code stays,
+off, with its proofs (`project-store-replica-proof.mjs`).
+
 Other measurements on the same deployments:
 
 - writes alone (`rows.create`, 150 concurrent clients): **~230 a second, no error**, bounded by
