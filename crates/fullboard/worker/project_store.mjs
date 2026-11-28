@@ -172,30 +172,39 @@ function insertRows(sql, table, rows, conflict = "") {
   }
 }
 
-let storeSet = null;
-let storeSetAt = 0;
+// project id -> { state: "d1" | "store" | "migrating", at }.
+const storeSet = new Map();
+const UNKNOWN_TTL_MS = 5_000;
 
-/**
- * The store projects (`store`) and the projects being moved into one
- * (`migrating`, answering 503), read from D1 at most once a minute per isolate.
- */
 function routingTtl(env) {
   const configured = Number(env._APP_STORE_ROUTING_TTL_MS);
   return Number.isFinite(configured) && configured >= 0 ? configured : STORE_SET_TTL_MS;
 }
 
-async function storeProjects(env) {
-  if (storeSet && Date.now() - storeSetAt < routingTtl(env)) return storeSet;
-  const [stores, moving] = await env.PLATFORM.batch([
-    env.PLATFORM.prepare("SELECT id FROM platform_projects WHERE storage = 'store'"),
-    env.PLATFORM.prepare("SELECT project_id AS id FROM platform_store_migrations WHERE state IN ('draining', 'copying', 'switching')"),
-  ]);
-  storeSet = new Map([
-    ...(stores.results ?? []).map((row) => [row.id, "store"]),
-    ...(moving.results ?? []).map((row) => [row.id, "migrating"]),
-  ]);
-  storeSetAt = Date.now();
-  return storeSet;
+/**
+ * Where one project's requests go: `store`, `migrating` (503 while it moves) or
+ * `d1`, read from D1 once a minute per isolate and project. A per-project read
+ * (not a list of store projects) means a project adopted by its store on
+ * another isolate is never routed to D1 by a list read before it existed.
+ */
+async function projectStorage(env, project) {
+  const cached = storeSet.get(project);
+  if (cached && Date.now() - cached.at < (cached.known ? routingTtl(env) : Math.min(routingTtl(env), UNKNOWN_TTL_MS))) return cached.state;
+  const row = await env.PLATFORM.prepare(
+    `SELECT p.storage,
+            EXISTS (SELECT 1 FROM platform_store_migrations m
+                    WHERE m.project_id = p.id AND m.state IN ('draining', 'copying', 'switching')) AS moving
+     FROM platform_projects p WHERE p.id = ?1`,
+  )
+    .bind(project)
+    .first();
+  const state = !row ? "d1" : row.moving ? "migrating" : row.storage === "store" ? "store" : "d1";
+  storeSet.set(project, { state, known: Boolean(row), at: Date.now() });
+  return state;
+}
+
+function remember(project, state) {
+  storeSet.set(project, { state, known: true, at: Date.now() });
 }
 
 /**
@@ -221,9 +230,8 @@ export async function storeTarget(request, env) {
     project = decodeURIComponent(managed[1]);
   }
   if (!project || project === "console") return null;
-  const projects = await storeProjects(env);
-  const state = projects.get(project);
-  return state ? { project, state } : null;
+  const state = await projectStorage(env, project);
+  return state === "d1" ? null : { project, state };
 }
 
 /** The answer for a project that is being moved into its store. */
@@ -266,9 +274,9 @@ export async function afterShared(env, request, response) {
   const deleted = request.method === "DELETE" && url.pathname.match(/^\/v1\/(?:organization\/)?projects\/([^/]+)$/);
   if (deleted) {
     const project = decodeURIComponent(deleted[1]);
-    if ((await storeProjects(env)).get(project) === "store") {
+    if ((await projectStorage(env, project)) === "store") {
       await storeStub(env, project).fetch(new Request(`https://${INTERNAL_HOST}/wipe`, { method: "POST", headers: { "x-fullboard-store-project": project } }));
-      storeSet?.delete(project);
+      storeSet.delete(project);
     }
   }
   return response;
@@ -307,7 +315,7 @@ async function adopt(env, project) {
   if (!response.ok) throw new Error(`store adoption of ${project} failed: ${response.status} ${await response.text()}`);
   const deletions = Object.keys(payload.tables).map((name) => env.PLATFORM.prepare(`DELETE FROM "${name}" WHERE project_id = ?1`).bind(project));
   await env.PLATFORM.batch([env.PLATFORM.prepare("UPDATE platform_projects SET storage = 'store' WHERE id = ?1").bind(project), ...deletions]);
-  storeSet?.set(project, "store");
+  remember(project, "store");
 }
 
 /**
@@ -740,7 +748,7 @@ export async function migrateStores(env, budgetMs = 20_000) {
       const row = await env.PLATFORM.prepare("SELECT storage FROM platform_projects WHERE id = ?1").bind(project).first();
       if (!row || row.storage !== "d1") throw new Error(`project ${project} is not a D1 project`);
       await save({ state: "draining", state_since_ms: now });
-      storeSet?.set(project, "migrating");
+      remember(project, "migrating");
       return;
     }
     if (job.state === "draining") {
@@ -785,7 +793,7 @@ export async function migrateStores(env, budgetMs = 20_000) {
         env.PLATFORM.prepare("UPDATE platform_projects SET storage = 'store' WHERE id = ?1").bind(project),
         env.PLATFORM.prepare("UPDATE platform_store_migrations SET state = 'switching', state_since_ms = ?2, updated_at_ms = ?2 WHERE project_id = ?1").bind(project, Date.now()),
       ]);
-      storeSet?.set(project, "store");
+      remember(project, "store");
       return;
     }
     if (job.state === "switching") {
@@ -816,7 +824,7 @@ export async function migrateStores(env, budgetMs = 20_000) {
     if (job.state !== "switching" && job.state !== "cleaning") {
       await store("/wipe").catch(() => undefined);
       await save({ state: "failed", error: String(error).slice(0, 1000) });
-      storeSet?.delete(project);
+      storeSet.delete(project);
     } else {
       await save({ error: String(error).slice(0, 1000) });
     }

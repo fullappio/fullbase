@@ -600,20 +600,14 @@ const sweeps = [
     index: /platform_outbox_project_pending/,
   },
   {
-    // project_store.mjs `storeProjects`: the store projects, once a minute per isolate (0203).
-    name: "store.projects",
-    sql: `SELECT id FROM platform_projects WHERE storage = 'store'`,
+    // project_store.mjs `projectStorage`: one project's routing, once a minute per isolate (0203, 0204).
+    name: "store.project_storage",
+    sql: `SELECT p.storage,
+            EXISTS (SELECT 1 FROM platform_store_migrations m
+                    WHERE m.project_id = p.id AND m.state IN ('draining', 'copying', 'switching')) AS moving
+          FROM platform_projects p WHERE p.id = 'p'`,
     table: "platform_projects",
-    index: /platform_projects_storage/,
-    mode: "index-scan",
-  },
-  {
-    // project_store.mjs `storeProjects`: projects answering 503 while they move (0204).
-    name: "store.migrating",
-    sql: `SELECT project_id AS id FROM platform_store_migrations WHERE state IN ('draining', 'copying', 'switching')`,
-    table: "platform_store_migrations",
-    index: /platform_store_migrations_blocking/,
-    mode: "index-scan",
+    index: /sqlite_autoindex_platform_projects|PRIMARY KEY|INTEGER PRIMARY KEY|USING (COVERING )?INDEX/,
   },
   {
     // project_store.mjs `migrateStores`: the oldest unfinished move (0204).

@@ -125,7 +125,7 @@ try {
   const scopes = JSON.stringify([
     "databases.read", "databases.write", "tables.read", "tables.write", "columns.read", "columns.write",
     "indexes.read", "indexes.write", "rows.read", "rows.write", "users.read", "users.write",
-    "buckets.read", "buckets.write", "files.read", "files.write",
+    "buckets.read", "buckets.write", "files.read", "files.write", "project.read", "project.write", "rules.read", "rules.write",
   ]);
   const projectRow = "INSERT INTO platform_projects(id,rest_enabled,graphql_enabled,locale_enabled,account_enabled,services,auth_policy,project_metadata) VALUES(?1,1,1,1,1,'{}','{}','{}')";
   const keyRow = "INSERT INTO platform_project_keys(project_id,secret_digest,scopes,expires_at_ms,id,profile,ephemeral) VALUES(?1,?2,?3,NULL,'proof-key','{}',0)";
@@ -210,11 +210,19 @@ try {
     ["user create", "POST", "/users", { userId: "ada", email: "ada@example.com", password: "Store-proof-pass", name: "Ada" }],
     ["users list", "GET", "/users"],
     ["bucket create", "POST", "/storage/buckets", { bucketId: "files", name: "Files", fileSecurity: false, permissions: ['read("any")'] }],
+    ["variable create", "POST", "/project/variables", { variableId: "v1", key: "GREETING", value: "hi" }],
+    ["variables list", "GET", "/project/variables"],
+    ["proxy rules list", "GET", "/proxy/rules"],
   ];
 
+  const expectedStatus = { "variable create": 201, "variables list": 200, "proxy rules list": 200 };
   for (const [label, method, path, body] of steps) {
     const shared = await call("shared-p", method, path, body);
     const stored = await call("store-p", method, path, body);
+    if (expectedStatus[label]) {
+      assert.equal(shared.status, expectedStatus[label], `${label} on D1: ${shared.text.slice(0, 300)}`);
+      assert.equal(stored.status, expectedStatus[label], `${label} in the store: ${stored.text.slice(0, 300)}`);
+    }
     assert.equal(stored.status, shared.status, `${label}: status ${stored.status} in the store, ${shared.status} in D1: ${stored.text.slice(0, 400)}`);
     assert.deepEqual(normalize(stored.json, "store-p"), normalize(shared.json, "shared-p"), `${label}: bodies differ`);
   }
