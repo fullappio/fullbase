@@ -1118,14 +1118,14 @@ fn jwt_claims(env: &Env, token: &str) -> Option<JwtClaims> {
 /// project's service settings and a resolved project key. Entries live for
 /// [`cache::TTL_MS`]; any successful project or key write in this isolate clears
 /// the cache (`forget_all`, called from `lib.rs`), so a change is seen at once
-/// here and within the TTL by other isolates. Load tests on Cloudflare showed
+/// here and within the 10 s TTL by other isolates. Load tests on Cloudflare showed
 /// these two reads on every request as the first D1 bottleneck (LIM-94).
 pub(crate) mod cache {
     use std::{cell::RefCell, collections::HashMap};
 
     use super::{Project, ProjectKey};
 
-    pub(super) const TTL_MS: f64 = 3_000.0;
+    pub(super) const TTL_MS: f64 = 10_000.0;
     const MAX_ENTRIES: usize = 4_096;
 
     thread_local! {

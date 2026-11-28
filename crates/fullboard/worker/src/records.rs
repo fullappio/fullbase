@@ -417,9 +417,9 @@ impl<'a> Route<'a> {
                 _ => {}
             }
         }
-        let (columns, encrypted) = columns_and_encrypted(&db, &fixed[..3]).await?;
-        let indexes = fulltext_indexes(&db, &fixed[..3]).await?;
-        let catalog = Catalog::RecordList(&columns, &indexes, self.family);
+        let schema = read_schema(&db, &fixed[..3], parent.revision.as_deref()).await?;
+        let (columns, encrypted, indexes) = (&schema.columns, &schema.encrypted, &schema.indexes);
+        let catalog = Catalog::RecordList(columns, indexes, self.family);
         let mut source = records(self.family);
         let mut bindings = fixed.to_vec();
         let transaction_proof;
@@ -887,26 +887,69 @@ async fn inbound_one_way(db: &D1Database, project: &str, database: &str, collect
     Ok(rows.into_iter().map(|row| row.key).collect())
 }
 
-/// The declared indexes of a record collection. Only a read needs them, to
-/// scope `search` to the attributes a fulltext index covers.
-async fn fulltext_indexes(db: &D1Database, args: &[&str]) -> Result<Vec<RecordIndex>> {
-    let rows = db
-        .prepare(
+/// A collection's record columns, encrypted keys and fulltext indexes, as one
+/// read needs them.
+pub(crate) struct ReadSchema {
+    pub(crate) columns: Vec<RecordColumn>,
+    pub(crate) encrypted: BTreeSet<String>,
+    pub(crate) indexes: Vec<RecordIndex>,
+}
+
+thread_local! {
+    /// Per-isolate schema cache, keyed by the collection's schema revision
+    /// (`platform_schema_revision_*` triggers bump it on every attribute or index
+    /// change), so an entry can only be replaced, never stale. Load tests on
+    /// Cloudflare showed these two reads on every record request among the
+    /// largest D1 costs (LIM-94).
+    static READ_SCHEMAS: std::cell::RefCell<std::collections::HashMap<String, std::rc::Rc<ReadSchema>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// [`ReadSchema`] for `args = [project, database, collection]` at `revision`: from
+/// the isolate cache, or both definitions in one D1 round trip.
+async fn read_schema(db: &D1Database, args: &[&str], revision: Option<&str>) -> Result<std::rc::Rc<ReadSchema>> {
+    let cache_key = revision.map(|revision| format!("{}\u{0}{}\u{0}{}\u{0}{revision}", args[0], args[1], args[2]));
+    if let Some(key) = &cache_key
+        && let Some(schema) = READ_SCHEMAS.with(|cache| cache.borrow().get(key).cloned())
+    {
+        return Ok(schema);
+    }
+    let bindings = args.iter().copied().map(D1Type::Text).collect::<Vec<_>>();
+    let statement = |kind: &str| -> Result<worker::D1PreparedStatement> {
+        db.prepare(format!(
             "SELECT definition FROM platform_collection_schema
-             WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = 'index'",
-        )
-        .bind_refs(args.iter().copied().map(D1Type::Text).collect::<Vec<_>>().iter())?
-        .all()
-        .await?
-        .results::<Column>()?;
-    let mut indexes = Vec::with_capacity(rows.len());
-    for row in rows {
+             WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = '{kind}'"
+        ))
+        .bind_refs(bindings.iter())
+    };
+    let results = db.batch(vec![statement("attribute")?, statement("index")?]).await?;
+    let mut columns = Vec::new();
+    let mut encrypted = BTreeSet::new();
+    for row in results[0].results::<Column>()? {
+        let attribute = serde_json::from_str::<StoredAttribute>(&row.definition)?;
+        if attribute.encrypt || attribute.filters.iter().any(|filter| filter == "encrypt") {
+            encrypted.insert(attribute.key);
+        }
+        columns.push(serde_json::from_str(&row.definition)?);
+    }
+    let mut indexes = Vec::new();
+    for row in results[1].results::<Column>()? {
         let index = serde_json::from_str::<RecordIndex>(&row.definition)?;
         if index.fulltext() {
             indexes.push(index);
         }
     }
-    Ok(indexes)
+    let schema = std::rc::Rc::new(ReadSchema { columns, encrypted, indexes });
+    if let Some(key) = cache_key {
+        READ_SCHEMAS.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 2_048 {
+                cache.clear();
+            }
+            cache.insert(key, schema.clone());
+        });
+    }
+    Ok(schema)
 }
 
 fn key_version(env: &Env) -> u32 {
