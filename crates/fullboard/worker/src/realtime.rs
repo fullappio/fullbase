@@ -37,7 +37,13 @@ pub struct Realtime {
     state: State,
     env: Env,
     serial: Mutex<()>,
+    /// The project's realtime settings for [`SETTINGS_TTL_MS`]: every connect,
+    /// message and delivery read them from D1, which under load made a socket
+    /// upgrade wait up to a minute behind D1 (production k6 run, LIM-94).
+    settings: std::cell::RefCell<Option<(String, f64, Option<Project>)>>,
 }
+
+const SETTINGS_TTL_MS: f64 = 5_000.0;
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Identity {
@@ -127,7 +133,7 @@ impl Socket {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Project {
     id: String,
     hosts: String,
@@ -253,7 +259,7 @@ pub async fn pulse(env: &Env, project: &str) -> Result<()> {
 
 impl DurableObject for Realtime {
     fn new(state: State, env: Env) -> Self {
-        Self { state, env, serial: Mutex::new(()) }
+        Self { state, env, serial: Mutex::new(()), settings: std::cell::RefCell::new(None) }
     }
 
     async fn fetch(&self, request: Request) -> Result<Response> {
@@ -307,7 +313,7 @@ impl DurableObject for Realtime {
         };
         let publishes = matches!(frame.kind.as_str(), "presence" | "authentication");
         let db = self.env.d1("PLATFORM")?;
-        let Some(project) = settings(&db, &socket.project).await? else {
+        let Some(project) = self.project_settings(&db, &socket.project).await? else {
             return close_unauthorized(&ws);
         };
         let Some(viewer) = self.viewer(&db, &socket.project, &project, &socket).await? else {
@@ -357,6 +363,20 @@ impl DurableObject for Realtime {
 }
 
 impl Realtime {
+    /// [`settings`] through the object's short-lived copy.
+    async fn project_settings(&self, db: &D1Database, id: &str) -> Result<Option<Project>> {
+        let now = Date::now().as_millis() as f64;
+        if let Some((cached, expires, project)) = self.settings.borrow().as_ref()
+            && cached == id
+            && *expires > now
+        {
+            return Ok(project.clone());
+        }
+        let project = settings(db, id).await?;
+        *self.settings.borrow_mut() = Some((id.to_owned(), now + SETTINGS_TTL_MS, project.clone()));
+        Ok(project)
+    }
+
     async fn release_socket(&self, ws: &WebSocket) -> Result<()> {
         if let Some(socket) = ws.deserialize_attachment::<Socket>()? {
             self.state.storage().delete(&socket.id).await?;
@@ -373,7 +393,7 @@ impl Realtime {
     async fn connect_socket(&self, request: &Request) -> Result<Response> {
         let id = project_id(request)?;
         let db = self.env.d1("PLATFORM")?;
-        let Some(project) = settings(&db, &id).await? else {
+        let Some(project) = self.project_settings(&db, &id).await? else {
             return refuse(Error::policy("Missing or unknown project ID"));
         };
         let admin_mode = admin_requested(request)?;
@@ -623,7 +643,7 @@ impl Realtime {
             return Ok(());
         }
         let db = self.env.d1("PLATFORM")?;
-        let Some(project) = settings(&db, project_id).await? else {
+        let Some(project) = self.project_settings(&db, project_id).await? else {
             for ws in sockets {
                 let _ = close_unauthorized(&ws);
             }
