@@ -192,6 +192,7 @@ define(
     "project-platform-proof",
     "project-routes-proof",
     "presences-mqtt-proof",
+    "project-store-proof",
     "security-headers-proof",
     "users-admin-proof",
     "vcs-proof",
