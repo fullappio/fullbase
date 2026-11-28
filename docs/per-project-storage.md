@@ -1,7 +1,7 @@
 # Per-project storage — design (phase 2)
 
-**Status:** proposal, decided by the owner on 2026-11-28 ("both, in order": D1 optimizations
-first, then per-project storage). Nothing here is implemented yet.
+**Status:** decided by the owner on 2026-11-28 ("both, in order": D1 optimizations first,
+then per-project storage). Stage 1 is implemented and proven (§5); stage 2 is next.
 
 ## 1. Why
 
@@ -66,12 +66,22 @@ Per project, behind a flag in `platform_projects`:
 A project can move back by the reverse copy. Console and cross-project views (organization
 usage, project lists) read the shared tables and aggregate store summaries pushed on write.
 
+## 4b. Stage 2 decisions (from stage 1)
+
+| Problem found | Decision |
+|---|---|
+| Routing must not cost a D1 query per request | the store flag lives on `platform_projects`; the Worker keeps the set of store projects for 60 s per isolate, and a migration switches a project only after a 60 s drain |
+| `project::GRANTED` joins the console session, membership and team (shared) into store statements | before forwarding an admin-mode request, the Worker reads those rows from D1 in one batch and the store upserts them into its own copies, so the predicate runs unchanged; a missing row deletes the copy |
+| The store's outbox ids mean nothing to the queue consumer, which reads D1 | a store dispatches its own outbox from a Durable Object alarm through an exported Rust function, instead of the queue |
+| The `Realtime` object reads the outbox from D1 | for a store project the store object serves the realtime socket itself, extending the Rust `Realtime` class with the store binding |
+
 ## 5. Stages and evidence
 
 | Stage | Content | Exit evidence |
 |---|---|---|
 | 0 | D1 optimizations (done: per-batch outbox, publish claims, isolate caches, 503 on overload) | k6 ramp and soak, `production-tests.md` §5 |
-| 1 | Facade over `ctx.storage.sql`, `ProjectStore` class, routing, one project behind a flag | the whole local campaign and the A/B run with every partition's projects in stores |
+| 1 | **Done (`a9311c62b3`).** Facade over `ctx.storage.sql` and `ProjectStore` (`worker/project_store.mjs`): the 132 D1 migrations apply to a store unchanged, and the unchanged Rust handlers answer identically from a store | `project-store-proof.mjs`: TablesDB schema, rows, queries, upsert, delete, transaction, users, bucket and file match the D1 path; no row crosses stores |
+| 2 | Wiring in `entry.mjs` behind a per-project flag (below) | the whole local campaign and the A/B run with every partition's projects in stores |
 | 2 | Records family (TablesDB, legacy, DocumentsDB, VectorsDB, transactions) and its outbox/realtime | `database-*` proofs and manifests in stores; k6 ramp error-free well beyond 75 req/s per project |
 | 3 | Users, sessions, teams, storage, functions, messaging | full A/B in stores |
 | 4 | Migration tooling, rollback drill, retention and deletion in stores | backup/restore drill per store |
