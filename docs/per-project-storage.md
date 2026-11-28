@@ -1,7 +1,8 @@
 # Per-project storage — design (phase 2)
 
 **Status:** decided by the owner on 2026-11-28 ("both, in order": D1 optimizations first,
-then per-project storage). Stage 1 is implemented and proven (§5); stage 2 is next.
+then per-project storage). Stages 1 and 2 are implemented and proven, and stage 2 runs on
+Cloudflare for new projects whose id matches `_APP_PROJECT_STORAGE` (§5).
 
 ## 1. Why
 
@@ -81,7 +82,8 @@ usage, project lists) read the shared tables and aggregate store summaries pushe
 |---|---|---|
 | 0 | D1 optimizations (done: per-batch outbox, publish claims, isolate caches, 503 on overload) | k6 ramp and soak, `production-tests.md` §5 |
 | 1 | **Done (`a9311c62b3`).** Facade over `ctx.storage.sql` and `ProjectStore` (`worker/project_store.mjs`): the 132 D1 migrations apply to a store unchanged, and the unchanged Rust handlers answer identically from a store | `project-store-proof.mjs`: TablesDB schema, rows, queries, upsert, delete, transaction, users, bucket and file match the D1 path; no row crosses stores |
-| 2 | Wiring in `entry.mjs` behind a per-project flag (below) | the whole local campaign and the A/B run with every partition's projects in stores |
+| 2 | **Done (`25b94600ca`, deployed as `7dbe57a8`).** Routing in `entry.mjs`, adoption of new projects (`_APP_PROJECT_STORAGE` = `d1`, `store` or `prefix:<text>`), console projection, row sync, wipe on delete, store-local queue and realtime | `project-store-routing-proof.mjs` (7 scenarios through the real `entry.mjs`); k6 on Cloudflare: error-free to ~215 req/s on two stores versus ~59 on D1 (`production-tests.md` §5.5) |
+| 2b | Store gaps: Cron work per store (retention, schedules, webhook drain, scheduled messages), the runtime gateway binding inside a store, store-aware operator modes | a proof per Cron family in a store |
 | 2 | Records family (TablesDB, legacy, DocumentsDB, VectorsDB, transactions) and its outbox/realtime | `database-*` proofs and manifests in stores; k6 ramp error-free well beyond 75 req/s per project |
 | 3 | Users, sessions, teams, storage, functions, messaging | full A/B in stores |
 | 4 | Migration tooling, rollback drill, retention and deletion in stores | backup/restore drill per store |

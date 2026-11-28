@@ -120,3 +120,23 @@ The Workers tier was never the limit: every failure traced to the single D1 prim
 from ~58 to ~75 req/s and roughly tripled the successful throughput under overload, but a
 single shared SQLite cannot reach the owner's target. The owner chose to continue with
 per-project storage: [`per-project-storage.md`](per-project-storage.md).
+
+### 5.5 Per-project storage on Cloudflare (stage 2, `52ded75763`)
+
+Deployed as Worker `7dbe57a8` with `_APP_PROJECT_STORAGE = "prefix:prod-load-"`: only the
+two k6 tenants live in their own `ProjectStore` objects (D1 keeps their shared row and no
+data; the smoke project and the owner's projects stay on D1). The seed — TablesDB, legacy
+databases, DocumentsDB, files, users and a built function — ran entirely in the stores. Same
+k6 script and ramp as §5.1:
+
+| Storage | Error-free up to | At 290–320 req/s | p95 latency near the top |
+|---|---|---|---|
+| Shared D1 (`93a15ba4b6`) | ~59 req/s | 57–62 % errors (503) | 0.4–0.7 s |
+| **One store per project** | **~215 req/s** | 0.2–0.8 % errors | ~24 s (queueing) |
+
+The smoke profile passed with 0 failed requests and 514 realtime events from the stores. Each
+store serializes its project's requests, so a single object takes about 100–150 req/s of this
+mix before requests queue; the ceiling is now per project instead of platform-wide. The only
+failing requests in the ramp were `account.get/jwt/logout` 401s once more than ten sessions of
+the single test user were open at once: the reference session limit (10 per user) revoking
+the oldest, a property of the test, not of the store.
