@@ -114,6 +114,15 @@ class_name = "ProjectStore"
 tag = "project-store-v1"
 new_sqlite_classes = ["ProjectStore"]
 
+# Each store project's realtime sockets (docs/per-project-storage.md §7).
+[[durable_objects.bindings]]
+name = "PROJECT_REALTIME"
+class_name = "ProjectRealtime"
+
+[[migrations]]
+tag = "project-realtime-v1"
+new_sqlite_classes = ["ProjectRealtime"]
+
 # project_store.mjs applies the D1 migrations to each store: bundle them as text.
 [[rules]]
 type = "Text"

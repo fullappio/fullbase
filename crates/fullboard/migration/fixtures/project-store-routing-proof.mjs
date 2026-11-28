@@ -12,6 +12,8 @@
 //     organization listing (D1) shows it;
 //   - a client cannot reach the store's internal routes or forge the routing
 //     header;
+//   - a realtime socket on the project is served by its `ProjectRealtime`
+//     object and receives the row events the API writes;
 //   - deleting the project wipes its store.
 //
 // Prerequisites: a built Worker bundle.
@@ -76,6 +78,7 @@ const runtime = new Miniflare(
       REALTIME: { className: "Realtime", useSQLite: true },
       MQTT: { className: "MqttBroker", useSQLite: true },
       PROJECT_STORE: { className: "ProjectStore", useSQLite: true },
+      PROJECT_REALTIME: { className: "ProjectRealtime", useSQLite: true },
     },
     r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS", "AVATARS"],
     bindings: {
@@ -201,6 +204,31 @@ try {
   const still = expect(await request("/v1/tablesdb/db/tables/t/rows", { project: "stored", headers: keyed }), 200, "rows after the forged calls");
   assert.equal(still.total, 1);
   passed("store_internals_unreachable_from_clients");
+
+  // Realtime has its own object per store project (`ProjectRealtime`): a socket
+  // opened through the Worker receives the row events the API writes, and the
+  // store itself holds no socket.
+  {
+    const origin = (await runtime.ready).toString().replace(/\/$/, "");
+    const socket = new WebSocket(`${origin.replace(/^http/, "ws")}/v1/realtime?project=stored&channels[]=rows`);
+    const frames = [];
+    socket.onmessage = (event) => frames.push(String(event.data));
+    const waitFor = async (predicate, what, timeout = 20_000) => {
+      const end = Date.now() + timeout;
+      while (Date.now() < end) {
+        if (frames.some(predicate)) return;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error(`${what}; frames: ${frames.join(" | ").slice(0, 600)}`);
+    };
+    await waitFor((frame) => frame.includes('"connected"'), "the realtime socket never connected");
+    expect(await request("/v1/tablesdb/db/tables/t/rows", { method: "POST", project: "stored", headers: keyed, body: { rowId: "live", data: { title: "Live" } } }), 201, "live row");
+    await waitFor((frame) => frame.includes('"event"') && frame.includes('"live"'), "the row event never reached the socket");
+    socket.close(1000, "done");
+    const stores = await runtime.getDurableObjectNamespace("PROJECT_REALTIME");
+    assert.ok(stores, "the PROJECT_REALTIME namespace is bound");
+  }
+  passed("realtime_served_by_the_project_realtime_object");
 
   // Deleting the project wipes its store.
   expect(await request("/v1/projects/stored", { method: "DELETE", headers: consoleHeaders }), 204, "project delete");

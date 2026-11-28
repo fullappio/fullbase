@@ -657,7 +657,8 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       const bindings = {
         PLATFORM: { value: new D1Database(this.storage) },
         EVENTS: { value: new WorkerQueue(this) },
-        REALTIME: { value: new DurableObjectNamespace(this) },
+        // The project's realtime object when it has one, else this store serves it.
+        REALTIME: { value: env.PROJECT_REALTIME ? new RealtimeRoute(env.PROJECT_REALTIME) : new DurableObjectNamespace(this) },
       };
       // Functions call back into the API through the runtime gateway, like on D1.
       if (ctx.exports?.RuntimeGateway) {
@@ -1752,6 +1753,109 @@ export class RemoteRealtime {
 }
 Object.defineProperty(RemoteRealtime, "name", { value: "DurableObjectNamespace" });
 
+/**
+ * `REALTIME` for a store project when the project's realtime has its own
+ * object (`PROJECT_REALTIME`): the sockets, their per-event authorization and
+ * their storage leave the store's single writer, as `REALTIME` does on D1.
+ * Requests carry the project in the router-only header.
+ */
+export class RealtimeRoute {
+  constructor(namespace) {
+    this.namespace = namespace;
+  }
+
+  idFromName(name) {
+    return { name, toString: () => name };
+  }
+
+  idFromString(id) {
+    return { name: id, toString: () => id };
+  }
+
+  get(id) {
+    const project = id.name;
+    const stub = this.namespace.get(this.namespace.idFromName(project));
+    return {
+      fetch: (input, init) => {
+        const request = new Request(input instanceof Request ? input : new Request(input, init));
+        request.headers.set("x-fullboard-store-project", project);
+        return stub.fetch(request);
+      },
+    };
+  }
+}
+Object.defineProperty(RealtimeRoute, "name", { value: "DurableObjectNamespace" });
+
+/** The project's `REALTIME` binding: its own realtime object, or the store's (no `PROJECT_REALTIME`). */
+function realtimeBinding(env, stub) {
+  return env.PROJECT_REALTIME ? new RealtimeRoute(env.PROJECT_REALTIME) : new RemoteRealtime(stub);
+}
+
+const REALTIME_PROJECT_KEY = "__fullboard_project";
+
+/**
+ * A store project's realtime object: the Rust `Realtime` class with the
+ * project's store as `PLATFORM` (reads on a replica, writes and the event
+ * tables on the primary) and the store's queue as `EVENTS`.
+ */
+export function projectRealtimeClass(Realtime, Base = Object) {
+  return class ProjectRealtime extends Base {
+    constructor(ctx, env) {
+      super(ctx, env);
+      this.ctx = ctx;
+      this.baseEnv = env;
+      this.inner = null;
+      // A socket that wakes this object after hibernation finds its project here.
+      ctx.blockConcurrencyWhile(async () => {
+        const project = await ctx.storage.get(REALTIME_PROJECT_KEY);
+        if (project) this.bind(project);
+      });
+    }
+
+    bind(project) {
+      this.project = project;
+      const env = this.baseEnv;
+      const stub = storeStub(env, project);
+      const replicas = Number(env._APP_STORE_READ_REPLICAS ?? 0);
+      const readIndex = Number.isInteger(replicas) && replicas > 0 ? Math.floor(Math.random() * Math.min(replicas, 32)) : null;
+      const readStub = readIndex === null ? null : env.PROJECT_STORE.get(env.PROJECT_STORE.idFromName(`${project}#r${readIndex}`));
+      const bound = Object.create(env, {
+        _APP_STORE_PUBLISHES: { value: "store" },
+        PLATFORM: { value: new RemoteD1(stub, project, readStub, readIndex) },
+        EVENTS: { value: new RemoteQueue(stub, project) },
+        REALTIME: { value: new RealtimeRoute(env.PROJECT_REALTIME) },
+      });
+      this.inner = new Realtime(this.ctx, bound);
+    }
+
+    async fetch(request) {
+      if (!this.inner) {
+        const project = request.headers.get("x-fullboard-store-project");
+        if (!project) return new Response("Not found", { status: 404 });
+        await this.ctx.storage.put(REALTIME_PROJECT_KEY, project);
+        this.bind(project);
+      }
+      return this.inner.fetch(request);
+    }
+
+    async webSocketMessage(ws, message) {
+      return this.inner?.webSocketMessage(ws, message);
+    }
+
+    async webSocketClose(ws, code, reason, clean) {
+      return this.inner?.webSocketClose(ws, code, reason, clean);
+    }
+
+    async webSocketError(ws, error) {
+      return this.inner?.webSocketError(ws, error);
+    }
+
+    async alarm(info) {
+      return this.inner?.alarm?.(info);
+    }
+  };
+}
+
 
 const touched = new Map();
 const TOUCH_INTERVAL_MS = 600_000;
@@ -1764,7 +1868,7 @@ const TOUCH_INTERVAL_MS = 600_000;
 export async function runInWorker(RustWorker, env, ctx, project, request) {
   const url = new URL(request.url);
   const upgrade = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
-  if (upgrade || String(env._APP_STORE_EXECUTION ?? "worker") === "object") return forwardToStore(env, project, request);
+  if ((upgrade && !env.PROJECT_REALTIME) || String(env._APP_STORE_EXECUTION ?? "worker") === "object") return forwardToStore(env, project, request);
   const stub = storeStub(env, project);
   const consoleRequest =
     request.headers.get("x-appwrite-project") === "console" ||
@@ -1787,7 +1891,7 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
     _APP_STORE_PUBLISHES: { value: "store" },
     PLATFORM: { value: database },
     EVENTS: { value: new RemoteQueue(stub, project) },
-    REALTIME: { value: new RemoteRealtime(stub) },
+    REALTIME: { value: realtimeBinding(env, stub) },
   });
   const started = Date.now();
   let response = await RustWorker.prototype.fetch.call({ env: bound, ctx }, request);

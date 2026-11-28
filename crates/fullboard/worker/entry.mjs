@@ -5,6 +5,7 @@ import {
   internalHost,
   migrateStores,
   migratingResponse,
+  projectRealtimeClass,
   projectStoreClass,
   runInWorker,
   storeTarget,
@@ -15,6 +16,8 @@ export { MqttBroker, Realtime };
 
 // One SQLite Durable Object per `store` project (docs/per-project-storage.md).
 export const ProjectStore = projectStoreClass(RustWorker, storeMigrations, Realtime, DurableObject);
+// Each store project's realtime sockets, off the store's single writer.
+export const ProjectRealtime = projectRealtimeClass(Realtime, DurableObject);
 
 export class AppwriteApi extends RustWorker {
   constructor(ctx, env) {

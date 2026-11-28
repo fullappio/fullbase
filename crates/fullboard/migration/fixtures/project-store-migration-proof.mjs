@@ -72,6 +72,7 @@ const runtime = new Miniflare(
       REALTIME: { className: "Realtime", useSQLite: true },
       MQTT: { className: "MqttBroker", useSQLite: true },
       PROJECT_STORE: { className: "ProjectStore", useSQLite: true },
+      PROJECT_REALTIME: { className: "ProjectRealtime", useSQLite: true },
     },
     r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS", "AVATARS"],
     bindings: {
