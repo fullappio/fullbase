@@ -216,6 +216,13 @@ Replica proof on the final commit (`f20d7256a9`), screenshot
 `/tmp/opencode/k6-shots/replica-proof-final.png`: 11/11 scenarios, including replica scaling
 with the read load and both session-consistency scenarios (own writes, sign-in).
 
+The disabled modes also ran end to end in the Console, locally (Wrangler `--local`, candidate
+bundle `cf56f78aa5`, `apps/console/scripts/candidate-screens.sh` with
+`_APP_PROJECT_STORAGE = store`, `_APP_STORE_CONSISTENCY = session`, 1 to 4 replicas at 5 reads a
+second): 6/6 journeys, 33 screenshots in `/tmp/opencode/console-session/` (rows grid, file preview,
+realtime connected); the run created 6 `ProjectStore` objects (primary and replicas),
+3 `StoreBookmarks` and 3 `ProjectRealtime`.
+
 Session consistency did not raise the mix's ceiling: with writes no longer waiting, replicas
 were behind their clients' bookmarks more often, and the pulls and fallbacks went back to the
 single primary. Production was set back to strict consistency with 16 replicas
