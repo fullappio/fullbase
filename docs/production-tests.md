@@ -201,6 +201,12 @@ owner decision of 2026-11-28), same ramp with 32 API clients:
 | `0363035955` | writes do not wait for replicas; per-client bookmarks | ~394 req/s; a write's primary call fell from ~220 ms to ~45 ms |
 | `920533f26d` | shipments coalesced every 50 ms; behind replicas pull | ~173 req/s, with 401s after sign-in again |
 
+Back on strict consistency with 16 replicas, every change of the day deployed (`920533f26d`,
+production settings `79864bd9`): **error-free to ~614 req/s**, 0.05 % at ~637 and 0.30 % at
+~684 req/s, no 503. The only failures were 54 `account.logout` 401 and `account.jwt` 404 at the
+peak: every k6 auth client signs in as the same user, and the reference keeps at most 10 sessions
+per user, deleting the oldest. Report screenshot: `/tmp/opencode/k6-shots/k6-strict16-1646.png`.
+
 Session consistency did not raise the mix's ceiling: with writes no longer waiting, replicas
 were behind their clients' bookmarks more often, and the pulls and fallbacks went back to the
 single primary. Production was set back to strict consistency with 16 replicas
