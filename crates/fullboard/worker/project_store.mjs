@@ -333,6 +333,7 @@ class DurableObjectNamespace {
 }
 Object.defineProperty(DurableObjectNamespace, "name", { value: "DurableObjectNamespace" });
 
+const CRON_INTERVAL_MS = 60_000;
 const RETRY_DELAY_MS = 30_000;
 const MAX_ATTEMPTS = 5;
 const QUEUE_NAME = "fullboard-events-store";
@@ -358,11 +359,17 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null) {
       });
       this.shared = env.PLATFORM;
       this.consoleFingerprint = null;
-      this.env = Object.create(env, {
+      const bindings = {
         PLATFORM: { value: new D1Database(this.storage) },
         EVENTS: { value: new WorkerQueue(this) },
         REALTIME: { value: new DurableObjectNamespace(this) },
-      });
+      };
+      // Functions call back into the API through the runtime gateway, like on D1.
+      if (ctx.exports?.RuntimeGateway) {
+        bindings.APPWRITE_RUNTIME_GATEWAY = { value: (origin, project) => ctx.exports.RuntimeGateway({ props: { origin, project } }) };
+      }
+      this.env = Object.create(env, bindings);
+      this.lastCron = 0;
       this.realtime = Realtime ? new Realtime(ctx, this.env) : null;
       this.draining = null;
     }
@@ -378,6 +385,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null) {
       forwarded.headers.delete("x-fullboard-store-project");
       if (this.consoleRequest(forwarded, url)) await this.refreshConsole();
       const response = await RustWorker.prototype.fetch.call({ env: this.env, ctx: this.ctx }, forwarded);
+      this.ctx.waitUntil(this.ensureAlarm());
       if (response.status < 300 && request.method !== "GET" && request.method !== "HEAD") {
         this.ctx.waitUntil(this.syncProject().catch((error) => console.error(`Store project sync failed: ${error}`)));
       }
@@ -404,6 +412,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null) {
         return new Response(null, { status: 204 });
       }
       if (path === "/wipe" && request.method === "POST") {
+        await this.storage.deleteAlarm();
         await this.storage.deleteAll();
         return new Response(null, { status: 204 });
       }
@@ -477,6 +486,42 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null) {
     async alarm(info) {
       if (this.realtime?.alarm) await this.realtime.alarm(info);
       await this.drain();
+      await this.cron();
+      await this.scheduleAlarm();
+    }
+
+    /**
+     * The Cron matrix for this store, once a minute: the shared Cron Trigger only
+     * sees D1, so retention, schedules, webhook delivery, scheduled messages and
+     * the other periodic tasks of a store project run here, through the same
+     * Rust `scheduled` handler.
+     */
+    async cron() {
+      if (Date.now() - this.lastCron < CRON_INTERVAL_MS) return;
+      this.lastCron = Date.now();
+      try {
+        await RustWorker.prototype.scheduled.call(
+          { env: this.env, ctx: this.ctx },
+          { cron: "* * * * *", scheduledTime: this.lastCron, noRetry() {} },
+        );
+      } catch (error) {
+        console.error(`Store Cron failed: ${error}`);
+      }
+    }
+
+    /** One alarm serves realtime re-authentication, queued work and the Cron. */
+    async scheduleAlarm() {
+      const candidates = [this.lastCron + CRON_INTERVAL_MS];
+      const queued = this.sql.exec("SELECT min(due_at_ms) AS at FROM _store_queue").one().at;
+      if (queued !== null) candidates.push(queued);
+      const current = await this.storage.getAlarm();
+      if (current !== null && current > Date.now()) candidates.push(current);
+      await this.storage.setAlarm(Math.max(Date.now() + 1000, Math.min(...candidates)));
+    }
+
+    /** A store with a project keeps its minute alarm (Cron) running. */
+    async ensureAlarm() {
+      if ((await this.storage.getAlarm()) === null) await this.storage.setAlarm(Date.now() + CRON_INTERVAL_MS);
     }
 
     /** Run due messages now and keep an alarm for the next one. */

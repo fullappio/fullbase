@@ -50,6 +50,11 @@ export { MqttBroker, Realtime };
 const Base = projectStoreClass(RustWorker, (env) => JSON.parse(env.STORE_MIGRATIONS), Realtime);
 export class ProjectStore extends Base {
   async fetch(request) {
+    if (new URL(request.url).pathname === "/__store/cron") {
+      this.lastCron = 0;
+      await this.cron();
+      return new Response(null, { status: 204 });
+    }
     if (new URL(request.url).pathname === "/__store/sql") {
       const { sql, params } = await request.json();
       return Response.json(this.storage.sql.exec(sql, ...(params ?? [])).toArray());
@@ -279,6 +284,21 @@ try {
     assert.ok(logged > 0, "the store logged no dispatched event");
   }
   passed("store_outbox_dispatched_by_its_own_queue");
+
+  // The store runs the Cron matrix on its own data: an expired list-cache entry
+  // of the store project is pruned by the store's scheduled run.
+  {
+    const cached = await call("store-p", "GET", "/tablesdb/db/tables/items/rows?ttl=1");
+    assert.equal(cached.status, 200, cached.text);
+    const entries = (await storeSql("SELECT count(*) AS n FROM platform_list_cache"))[0].n;
+    assert.ok(entries > 0, "the list read did not populate the store's cache");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const cron = await runtime.dispatchFetch(`${origin}/__store/cron?project=store-p`, { method: "POST", headers: { "x-appwrite-project": "store-p" } });
+    assert.equal(cron.status, 204, await cron.text());
+    const left = (await storeSql("SELECT count(*) AS n FROM platform_list_cache"))[0].n;
+    assert.equal(left, 0, "the store's Cron run left expired cache entries");
+  }
+  passed("store_runs_the_cron_matrix_on_its_data");
 
   // Isolation: nothing of the store project reaches D1, and the reverse.
   const inD1 = await d1.prepare("SELECT count(*) AS n FROM platform_data_records WHERE project_id='store-p'").first("n");
