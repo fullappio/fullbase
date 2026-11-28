@@ -1,4 +1,7 @@
-use std::{cell::RefCell, collections::BTreeSet};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -40,6 +43,17 @@ pub struct Delivery {
 impl Delivery {
     /// Which durable source owns this wake. The queue body is only a hint: the
     /// named row is the source of truth and the Cron recovery path replays it.
+    /// A wake for one outbox row: no other job, and a numeric outbox id.
+    fn is_outbox_event(&self) -> bool {
+        !self.schema
+            && self.message_plan.is_none()
+            && self.build.is_none()
+            && self.function_schedule.is_none()
+            && self.function_project.is_none()
+            && !self.id.is_empty()
+            && self.id.bytes().all(|byte| byte.is_ascii_digit())
+    }
+
     fn kind(&self) -> &'static str {
         if self.message_plan.is_some() {
             "message_plan"
@@ -537,18 +551,27 @@ pub async fn consume(batch: MessageBatch<serde_json::Value>, env: Env, _context:
     // client is waiting for, and they must not queue behind an event burst.
     // Everything else runs a few at a time; each message is an independent
     // durable row, and D1 round trips, not D1 work, bound a sequential batch.
-    let (schema, rest): (Vec<_>, Vec<_>) = batch
-        .messages()?
-        .into_iter()
-        .partition(|message| message.body().get("schema").and_then(serde_json::Value::as_bool).unwrap_or(false));
-    messages = schema.len() + rest.len();
+    let all = batch.messages()?;
+    messages = all.len();
+    let mut schema = Vec::new();
+    let mut outbox = Vec::new();
+    let mut rest = Vec::new();
+    for message in &all {
+        match serde_json::from_value::<Delivery>(message.body().clone()) {
+            Ok(body) if body.schema => schema.push(message),
+            Ok(body) if body.is_outbox_event() => outbox.push((message, body.id)),
+            _ => rest.push(message),
+        }
+    }
     let signaled = RefCell::new(BTreeSet::new());
     let mut outcomes = Vec::with_capacity(messages);
-    for message in &schema {
+    for message in schema {
         outcomes.push(handle(&env, &db, &queue, message, &signaled).await);
     }
+    // Outbox events are settled together: one state read, one confirmation.
+    outcomes.extend(dispatch_outbox(&env, &db, &outbox, &signaled).await);
     outcomes.extend(
-        futures_util::stream::iter(rest.iter().map(|message| handle(&env, &db, &queue, message, &signaled)))
+        futures_util::stream::iter(rest.into_iter().map(|message| handle(&env, &db, &queue, message, &signaled)))
             .buffer_unordered(CONSUME_PARALLELISM)
             .collect::<Vec<_>>()
             .await,
@@ -574,6 +597,7 @@ pub async fn consume(batch: MessageBatch<serde_json::Value>, env: Env, _context:
 /// How many non-schema messages of a batch run at once.
 const CONSUME_PARALLELISM: usize = 6;
 
+#[derive(Clone, Copy)]
 enum Handled {
     Acked,
     Retried,
@@ -725,4 +749,125 @@ async fn handle_message(
         .bind_refs([&id_value])?;
     let confirmed = db.batch(vec![record, confirm]).await.map(|_| ());
     Ok(settle("a platform event confirmation", confirmed))
+}
+
+/// The durable state of each outbox row of a batch, and whether its project has
+/// any function subscribed to events (the only case that needs a function fan-out).
+#[derive(Deserialize)]
+struct OutboxBatchRow {
+    id: String,
+    project_id: String,
+    dispatched: u8,
+    logged: u8,
+    functions: u8,
+}
+
+/// Settle a batch's outbox wakes with two D1 round trips when no function
+/// listens: one state read for every row, one confirmation batch. Rows already
+/// dispatched or pruned are acked, rows logged but unconfirmed are confirmed,
+/// and the others get their function fan-out (only when the project has an
+/// event-triggered function) and one realtime pulse per project first. A
+/// failure retries only the messages it concerns.
+async fn dispatch_outbox(
+    env: &Env,
+    db: &D1Database,
+    items: &[(&worker::Message<serde_json::Value>, String)],
+    signaled: &RefCell<BTreeSet<String>>,
+) -> Vec<Handled> {
+    let mut outcomes = vec![Handled::Acked; items.len()];
+    if items.is_empty() {
+        return outcomes;
+    }
+    let retry = |index: usize, what: &str, error: &worker::Error, outcomes: &mut Vec<Handled>| {
+        failed(what, &safe_label(&items[index].0.id()), error);
+        items[index].0.retry();
+        outcomes[index] = Handled::Retried;
+    };
+    let ids = items.iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>();
+    let ids_json = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned());
+    let rows = async {
+        db.prepare(
+            "SELECT CAST(o.id AS TEXT) AS id, o.project_id, o.dispatched_at IS NOT NULL AS dispatched,
+                    EXISTS (SELECT 1 FROM platform_event_log l WHERE l.outbox_id = o.id) AS logged,
+                    EXISTS (SELECT 1 FROM platform_function_event_origins origin WHERE origin.outbox_id = o.id)
+                    AND EXISTS (SELECT 1 FROM platform_compute_resources r
+                                WHERE r.project_id = o.project_id AND r.kind = 'function'
+                                  AND json_array_length(r.document, '$.events') > 0) AS functions
+             FROM platform_outbox o WHERE o.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?1))",
+        )
+        .bind_refs([&D1Type::Text(&ids_json)])?
+        .all()
+        .await?
+        .results::<OutboxBatchRow>()
+    }
+    .await;
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(error) => {
+            for index in 0..items.len() {
+                retry(index, "the platform outbox state", &error, &mut outcomes);
+            }
+            return outcomes;
+        }
+    };
+    let state = rows.into_iter().map(|row| (row.id.clone(), row)).collect::<BTreeMap<_, _>>();
+    let mut confirm = Vec::new();
+    for (index, (message, id)) in items.iter().enumerate() {
+        let Some(row) = state.get(id) else {
+            // Retention or project deletion removed the row after it was
+            // published. There is nothing left to dispatch.
+            message.ack();
+            continue;
+        };
+        if row.dispatched != 0 {
+            message.ack();
+            continue;
+        }
+        if row.logged == 0 && row.functions != 0 {
+            if let Err(error) = event_dispatch::schedule(env, db, id).await {
+                retry(index, "function event deliveries", &error, &mut outcomes);
+                continue;
+            }
+        }
+        if row.logged == 0 && !signaled.borrow().contains(&row.project_id) {
+            if let Err(error) = crate::realtime::pulse(env, &row.project_id).await {
+                retry(index, "the realtime notification", &error, &mut outcomes);
+                continue;
+            }
+            signaled.borrow_mut().insert(row.project_id.clone());
+        }
+        confirm.push(index);
+    }
+    if confirm.is_empty() {
+        return outcomes;
+    }
+    let confirmed = confirm.iter().map(|&index| items[index].1.as_str()).collect::<Vec<_>>();
+    let confirmed_json = serde_json::to_string(&confirmed).unwrap_or_else(|_| "[]".to_owned());
+    let settled = async {
+        let id_list = D1Type::Text(&confirmed_json);
+        let record = db
+            .prepare(
+                "INSERT INTO platform_event_log (outbox_id, received_at)
+                 SELECT id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM platform_outbox
+                 WHERE id IN (SELECT CAST(value AS INTEGER) FROM json_each(?1))
+                 ON CONFLICT (outbox_id) DO NOTHING",
+            )
+            .bind_refs([&id_list])?;
+        let mark = db
+            .prepare(
+                "UPDATE platform_outbox
+                 SET dispatched_at = (SELECT received_at FROM platform_event_log WHERE outbox_id = platform_outbox.id)
+                 WHERE id IN (SELECT CAST(value AS INTEGER) FROM json_each(?1)) AND dispatched_at IS NULL",
+            )
+            .bind_refs([&id_list])?;
+        db.batch(vec![record, mark]).await.map(|_| ())
+    }
+    .await;
+    for index in confirm {
+        match &settled {
+            Ok(()) => items[index].0.ack(),
+            Err(error) => retry(index, "a platform event confirmation", error, &mut outcomes),
+        }
+    }
+    outcomes
 }
