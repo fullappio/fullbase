@@ -223,6 +223,12 @@ second): 6/6 journeys, 33 screenshots in `/tmp/opencode/console-session/` (rows 
 realtime connected); the run created 6 `ProjectStore` objects (primary and replicas),
 3 `StoreBookmarks` and 3 `ProjectRealtime`.
 
+Local load run of the same disabled modes (Wrangler `--local`, session consistency, 1 to 4
+replicas at 5 reads a second, TablesDB reads and writes from 8 API keys, 5 → 60 req/s): 8,961
+requests, **0 failed**, p95 349 ms, and every client read its own new row at once (1,162 / 1,162
+checks); the primary scaled to 4 active replicas, all at the same log position. Report screenshot
+`/tmp/opencode/k6-shots/local-session-load.png`.
+
 Session consistency did not raise the mix's ceiling: with writes no longer waiting, replicas
 were behind their clients' bookmarks more often, and the pulls and fallbacks went back to the
 single primary. Production was set back to strict consistency with 16 replicas
