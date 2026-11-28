@@ -1390,10 +1390,12 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
     request.headers.get("x-appwrite-mode") === "admin" ||
     url.searchParams.get("mode") === "admin";
   if (consoleRequest) await stub.refreshConsoleFor(project);
-  // Reads of a GET request go to a read replica when the project has some
-  // (`_APP_STORE_READ_REPLICAS`); writes and console requests stay on the primary.
+  // Every read-only statement goes to a read replica when the project has some
+  // (`_APP_STORE_READ_REPLICAS`), in any request: replication is synchronous,
+  // so a replica already holds every write that has answered, including this
+  // request's own. Writes and mixed batches go to the primary.
   const replicas = Number(env._APP_STORE_READ_REPLICAS ?? 0);
-  const reading = (request.method === "GET" || request.method === "HEAD") && !consoleRequest && Number.isInteger(replicas) && replicas > 0;
+  const reading = Number.isInteger(replicas) && replicas > 0;
   const readStub = reading ? env.PROJECT_STORE.get(env.PROJECT_STORE.idFromName(`${project}#r${Math.floor(Math.random() * Math.min(replicas, 32))}`)) : null;
   const bound = Object.create(env, {
     PLATFORM: { value: new RemoteD1(stub, project, readStub) },
