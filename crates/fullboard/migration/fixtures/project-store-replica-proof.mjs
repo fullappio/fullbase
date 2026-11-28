@@ -8,7 +8,9 @@
 //   - a fulltext search and a list-cache GET (whose cache write goes to the
 //     primary) answer correctly from a replica;
 //   - both replicas hold exactly the primary's rows, so they did serve and
-//     follow the project.
+//     follow the project;
+//   - the event pipeline's tables (outbox, delivery log, …) stay on the
+//     primary: no replica holds one of their rows.
 //
 // Prerequisites: a built Worker bundle.
 //
@@ -185,6 +187,17 @@ try {
   ]);
   assert.equal(schema[0].results[0].n, 0, "a replica table still declares a foreign key");
   passed("replicas_mirror_the_primary");
+
+  // The event pipeline's tables stay on the primary: every write above logged
+  // outbox rows there, and no replica holds or receives one.
+  const outbox = { query: "SELECT count(*) AS n FROM platform_outbox WHERE project_id = 'replicated'", params: [] };
+  const primaryOutbox = (await namespace.get(namespace.idFromName("replicated")).runSql("replicated", [outbox], false))[0].results[0].n;
+  assert.ok(primaryOutbox >= 20, `the primary logged ${primaryOutbox} outbox rows`);
+  for (const index of [0, 1]) {
+    const mirrored = (await namespace.get(namespace.idFromName(`replicated#r${index}`)).readSql("replicated", [outbox]))[0].results[0].n;
+    assert.equal(mirrored, 0, `replica ${index} holds ${mirrored} outbox rows`);
+  }
+  passed("event_pipeline_tables_stay_on_the_primary");
 
   console.log(JSON.stringify({ suite: "project-store-replica-proof", scope: "candidate", status: "passed", scenarios }));
 } finally {
