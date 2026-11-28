@@ -500,6 +500,9 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         this.sql.exec(
           "CREATE TABLE IF NOT EXISTS _store_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL, due_at_ms INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)",
         );
+        this.sql.exec("CREATE TABLE IF NOT EXISTS _store_meta (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), project TEXT NOT NULL)");
+        // A store woken by its alarm alone still knows its project.
+        this.project = this.sql.exec("SELECT project FROM _store_meta").toArray()[0]?.project;
         this.sql.exec("CREATE TABLE IF NOT EXISTS _replica_state (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), applied_seq INTEGER NOT NULL)");
         this.sql.exec("CREATE TABLE IF NOT EXISTS _changelog (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, rid INTEGER NOT NULL)");
         this.sql.exec("CREATE TABLE IF NOT EXISTS _replication (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), shipped_seq INTEGER NOT NULL)");
@@ -527,7 +530,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
     async fetch(request) {
       const url = new URL(request.url);
       const project = request.headers.get("x-fullboard-store-project");
-      if (project) this.project = project;
+      if (project) this.learn(project);
       if (url.hostname === INTERNAL_HOST) return this.internal(url.pathname, request);
       const upgrade = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
       if (upgrade || url.hostname === "realtime.internal") {
@@ -551,7 +554,10 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
     // the object only executes its project's SQL and owns its queue and realtime.
 
     learn(project) {
-      if (project && !this.project) this.project = project;
+      if (project && !this.project) {
+        this.project = project;
+        this.sql.exec("INSERT OR IGNORE INTO _store_meta (singleton, project) VALUES (1, ?)", project);
+      }
     }
 
     /** Statements in order; `transactional` runs them as one D1 batch (all or none). */
@@ -635,7 +641,12 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
     /** Apply a primary's shipment (replica side). */
     async applyChanges(project, changes) {
       this.learn(project);
-      await this.ensureReplica();
+      if (!this.isReplica() || this.appliedSeq() < 0) {
+        // A replica still copying is not waited for: its first read waits for
+        // the copy, which ends by catching up past this shipment.
+        this.ctx.waitUntil(this.ensureReplica().catch((error) => console.error(`Replica copy failed: ${error}`)));
+        return;
+      }
       const applied = this.appliedSeq();
       if (changes.to <= applied) return;
       if (changes.from > applied + 1) return this.catchUp();
@@ -897,7 +908,9 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
     }
 
     async drain() {
-      if (this.draining) return this.draining;
+      // A drain stuck for a minute is replaced, so the queue never stops for good.
+      if (this.draining && Date.now() - this.drainStarted < 60_000) return this.draining;
+      this.drainStarted = Date.now();
       this.draining = (async () => {
         try {
           for (;;) {
