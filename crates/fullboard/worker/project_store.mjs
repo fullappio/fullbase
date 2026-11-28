@@ -643,6 +643,9 @@ class DurableObjectNamespace {
 Object.defineProperty(DurableObjectNamespace, "name", { value: "DurableObjectNamespace" });
 
 const CRON_INTERVAL_MS = 60_000;
+// The store queue: wakes within this window share a drain, batches of this size.
+const DRAIN_COALESCE_MS = 50;
+const DRAIN_BATCH = 50;
 const RETRY_DELAY_MS = 30_000;
 const MAX_ATTEMPTS = 5;
 const QUEUE_NAME = "fullboard-events-store";
@@ -1392,9 +1395,21 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       if ((await this.storage.getAlarm()) === null) await this.storage.setAlarm(Date.now() + CRON_INTERVAL_MS);
     }
 
-    /** Run due messages now and keep an alarm for the next one. */
+    /**
+     * Run due messages shortly and keep an alarm for the next one. Wakes within
+     * `DRAIN_COALESCE_MS` share one drain, so under write load a batch carries
+     * many events instead of one: the consumer settles a batch with a fixed
+     * number of statements and one realtime pulse.
+     */
     wake() {
-      this.ctx.waitUntil(this.drain());
+      if (this.wakeTimer) return;
+      this.wakeTimer = true;
+      this.ctx.waitUntil(
+        new Promise((resolve) => setTimeout(resolve, DRAIN_COALESCE_MS)).then(() => {
+          this.wakeTimer = false;
+          return this.drain();
+        }),
+      );
     }
 
     async drain() {
@@ -1404,7 +1419,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       this.draining = (async () => {
         try {
           for (;;) {
-            const due = this.sql.exec("SELECT id, body, attempts FROM _store_queue WHERE due_at_ms <= ? ORDER BY id LIMIT 20", Date.now()).toArray();
+            const due = this.sql.exec(`SELECT id, body, attempts FROM _store_queue WHERE due_at_ms <= ? ORDER BY id LIMIT ${DRAIN_BATCH}`, Date.now()).toArray();
             if (due.length === 0) break;
             await this.runBatch(due);
             await this.replicate();
@@ -1780,11 +1795,6 @@ class RemoteStatement {
 // project -> the active replica count the store last reported to this isolate.
 const knownReplicas = new Map();
 
-// project -> the highest log position a write answered in this isolate. A
-// read names it, so a replica never answers from before a write this isolate
-// has already acknowledged (docs/per-project-storage.md §7).
-const knownSeq = new Map();
-
 /**
  * A statement a read replica may run: a SELECT (or WITH … SELECT) naming no
  * write keyword and no primary-only table. Anything else, including a write
@@ -1812,15 +1822,19 @@ export class RemoteD1 {
     this.seq = 0;
   }
 
-  /** The log position this request's reads need: its own writes, and any its isolate has seen. */
+  /**
+   * The log position this request's reads name: its own writes. Writes
+   * answered elsewhere need no position, since a replica reads only under a
+   * lease no answered write outlives; waiting for the isolate's latest write
+   * made every read under write load wait for the next shipment.
+   */
   seen() {
-    return Math.max(this.seq, knownSeq.get(this.project) ?? 0);
+    return this.seq;
   }
 
   async write(statements, transactional) {
     const { results, seq, replicas } = await this.stub.runSql(this.project, statements, transactional, true);
     this.seq = Math.max(this.seq, seq);
-    if (seq > (knownSeq.get(this.project) ?? 0)) knownSeq.set(this.project, seq);
     this.learnReplicas(replicas);
     return results;
   }
