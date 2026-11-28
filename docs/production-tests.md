@@ -140,3 +140,22 @@ mix before requests queue; the ceiling is now per project instead of platform-wi
 failing requests in the ramp were `account.get/jwt/logout` 401s once more than ten sessions of
 the single test user were open at once: the reference session limit (10 per user) revoking
 the oldest, a property of the test, not of the store.
+
+### 5.6 Moving an existing D1 project into its store on Cloudflare (stage 4, `34c1bbe0c6`)
+
+A project created on D1 was seeded with a TablesDB table of 1,200 rows and a fulltext index,
+a user and a file, then queued in `platform_store_migrations`. The production Cron moved it:
+
+| Time (UTC) | State | Requests for the project |
+|---|---|---|
+| 04:09 | `draining` | 503 `general_service_unavailable`, `Retry-After: 30` |
+| 04:11–04:17 | `copying` (5,330 rows) | 503 |
+| 04:17 | `switching` | 503 |
+| 04:19–04:22 | `cleaning`, then `done` | 200 from the store |
+
+A first deployment (`8c14bf833f`) stayed in `copying` without copying a row: planning the copy
+read each table's foreign keys separately, which exceeded a Cron step's budget on Cloudflare;
+`34c1bbe0c6` plans it in three statements and the queued move resumed where it was. After the
+move, the list, the fulltext search, the row, the user and the file's bytes answered byte for
+byte as before, a new row was written (201), and D1 kept the project's shared row (`storage =
+store`) and none of its data.

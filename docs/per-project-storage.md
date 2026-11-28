@@ -86,7 +86,8 @@ usage, project lists) read the shared tables and aggregate store summaries pushe
 | 2b | Store gaps: Cron work per store (retention, schedules, webhook drain, scheduled messages), the runtime gateway binding inside a store, store-aware operator modes | a proof per Cron family in a store |
 | 2 | Records family (TablesDB, legacy, DocumentsDB, VectorsDB, transactions) and its outbox/realtime | `database-*` proofs and manifests in stores; k6 ramp error-free well beyond 75 req/s per project |
 | 3 | Users, sessions, teams, storage, functions, messaging | full A/B in stores |
-| 4 | Migration tooling, rollback drill, retention and deletion in stores | backup/restore drill per store |
+| 4 | **Done (`8c14bf833f`, `34c1bbe0c6`).** Cron-driven, resumable move of an existing project (`platform_store_migrations`, 0204): 503 window, foreign-key ordered copy with dependents, switch, D1 cleanup; a failure before the switch wipes the store and leaves the project on D1 | `project-store-migration-proof.mjs`; a 5,330-row move on Cloudflare with identical reads (`production-tests.md` §5.6) |
+| 5 | Rollout: every new project in a store (`_APP_PROJECT_STORAGE = store`) and the existing projects queued; backup and restore per store | owner decision |
 
 Risks: Durable Object request limits per object (one hot project is still one object), storage
 size per object (10 GB), joins between shared and store tables that the lint must find, and
