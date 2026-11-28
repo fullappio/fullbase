@@ -265,8 +265,18 @@ try {
   const userOneB = { session: sessions[`${projectB}/writes-user-one`] };
   const sessionIp = "198.51.100.70";
 
+  // The counters use fixed 60 s windows aligned to the epoch (`account/abuse.rs`:
+  // expiry = (now / window + 1) * window). A burst that straddles a boundary
+  // restarts its counter half-way and the overflow request is let through, so
+  // each burst below starts with at least 50 s left in its window.
+  const freshWindow = async () => {
+    const left = 60_000 - (Date.now() % 60_000);
+    if (left < 50_000) await new Promise((resolve) => setTimeout(resolve, left + 50));
+  };
+
   // ---- allowed / refused --------------------------------------------------
 
+  await freshWindow();
   let last = null;
   for (let index = 0; index < limit; index += 1) {
     last = await createDocument(projectA, `session-${index}`, userOneA, sessionIp);
@@ -308,6 +318,7 @@ try {
   // ---- per IP for a guest -------------------------------------------------
 
   const guestIp = "198.51.100.80";
+  await freshWindow();
   for (let index = 0; index < limit; index += 1) {
     const guest = await createDocument(projectA, `guest-${index}`, {}, guestIp);
     assert.equal(guest.status, 201, `guest create ${index + 1} stays within the limit: ${guest.text}`);

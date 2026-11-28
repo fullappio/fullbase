@@ -138,17 +138,8 @@ async fn handle_request(mut request: Request, env: Env, context: Context) -> Res
     if let Some(warning) = &format.warning {
         response.headers_mut().set("X-Appwrite-Warning", warning)?;
     }
-    let mutating = matches!(request.method(), Method::Post | Method::Put | Method::Patch | Method::Delete);
-    // Project settings and keys are cached per isolate (`access::cache`); a write
-    // that can change them clears the cache so this isolate sees it at once.
-    if mutating && (200..300).contains(&response.status_code()) {
-        let path = request.path();
-        if path.starts_with("/v1/project") || path.starts_with("/v1/organization") || path.starts_with("/v1/console") {
-            access::cache::forget_all();
-        }
-    }
     if (200..300).contains(&response.status_code())
-        && mutating
+        && matches!(request.method(), Method::Post | Method::Put | Method::Patch | Method::Delete)
         && let Ok(project) = project::event_project(&request)
     {
         let path = request.path();

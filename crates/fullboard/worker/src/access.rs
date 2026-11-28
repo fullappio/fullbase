@@ -198,7 +198,7 @@ impl Scope {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 struct Project {
     rest_enabled: u8,
     graphql_enabled: u8,
@@ -207,7 +207,7 @@ struct Project {
     services: String,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 struct ProjectKey {
     scopes: String,
     expires_at_ms: Option<i64>,
@@ -675,21 +675,12 @@ async fn account_access(
 pub async fn require_project(request: &Request, env: &Env, scope: Scope, project: &str) -> Result<Access> {
     let headers = request.headers();
     let db = env.d1("PLATFORM")?;
-    let settings = match cache::project(project) {
-        Some(settings) => Some(settings),
-        None => {
-            let settings = db
-                .prepare("SELECT rest_enabled, graphql_enabled, locale_enabled, account_enabled, services FROM platform_projects WHERE id = ?1")
-                .bind_refs([&D1Type::Text(project)])?
-                .first::<Project>(None)
-                .await?;
-            if let Some(settings) = &settings {
-                cache::remember_project(project, settings);
-            }
-            settings
-        }
-    };
-    let Some(settings) = settings else {
+    let Some(settings) = db
+        .prepare("SELECT rest_enabled, graphql_enabled, locale_enabled, account_enabled, services FROM platform_projects WHERE id = ?1")
+        .bind_refs([&D1Type::Text(project)])?
+        .first::<Project>(None)
+        .await?
+    else {
         return Ok(Access::Denied(Denial::ProjectNotFound));
     };
     let path = request.path();
@@ -981,11 +972,8 @@ async fn resolve_key(
         _ => return Ok(Err(Denial::Unauthorized)),
     };
     let digest = format!("{:x}", Sha256::digest(secret.as_bytes()));
-    let cached = cache::key(project, &digest, sdk, ephemeral);
-    let key = if cached.is_some() {
-        cached
-    } else {
-        db.prepare(
+    let key = db
+        .prepare(
             "SELECT scopes,expires_at_ms,
          iif(id IS NOT NULL AND ephemeral=0 AND (
             coalesce(unixepoch(json_extract(profile,'$.accessedAt')),0)<unixepoch()-86400
@@ -995,11 +983,8 @@ async fn resolve_key(
         )
         .bind_refs([project, &digest, sdk, if ephemeral { "1" } else { "0" }].map(D1Type::Text).iter())?
         .first::<ProjectKey>(None)
-        .await?
-    };
+        .await?;
     let Some(key) = key else { return Ok(Err(Denial::Unauthorized)) };
-    // The first lookup records the access (`track`); a cached copy never does again.
-    cache::remember_key(project, &digest, sdk, ephemeral, &ProjectKey { track: 0, ..key.clone() });
     if project_header != project {
         return Ok(Err(Denial::ProjectHeaderRequired));
     }
@@ -1112,111 +1097,4 @@ fn jwt_claims(env: &Env, token: &str) -> Option<JwtClaims> {
         return None;
     }
     Some(claims)
-}
-
-/// A per-isolate cache of the two lookups every project request makes: the
-/// project's service settings and a resolved project key. Entries live for
-/// [`cache::TTL_MS`]; any successful project or key write in this isolate clears
-/// the cache (`forget_all`, called from `lib.rs`), so a change is seen at once
-/// here and within the 10 s TTL by other isolates. Load tests on Cloudflare showed
-/// these two reads on every request as the first D1 bottleneck (LIM-94).
-pub(crate) mod cache {
-    use std::{cell::RefCell, collections::HashMap};
-
-    use super::{Project, ProjectKey};
-
-    pub(super) const TTL_MS: f64 = 10_000.0;
-    const MAX_ENTRIES: usize = 4_096;
-
-    thread_local! {
-        static PROJECTS: RefCell<HashMap<String, (f64, Project)>> = RefCell::new(HashMap::new());
-        static KEYS: RefCell<HashMap<String, (f64, ProjectKey)>> = RefCell::new(HashMap::new());
-    }
-
-    #[cfg(not(test))]
-    fn now() -> f64 {
-        worker::Date::now().as_millis() as f64
-    }
-
-    /// Host unit tests have no JavaScript `Date`.
-    #[cfg(test)]
-    fn now() -> f64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
-    }
-
-    fn key_id(project: &str, digest: &str, sdk: &str, ephemeral: bool) -> String {
-        format!("{project}\u{0}{digest}\u{0}{sdk}\u{0}{ephemeral}")
-    }
-
-    fn get<T: Clone>(map: &RefCell<HashMap<String, (f64, T)>>, id: &str) -> Option<T> {
-        let mut map = map.borrow_mut();
-        match map.get(id) {
-            Some((expires, value)) if *expires > now() => Some(value.clone()),
-            Some(_) => {
-                map.remove(id);
-                None
-            }
-            None => None,
-        }
-    }
-
-    fn put<T>(map: &RefCell<HashMap<String, (f64, T)>>, id: String, value: T) {
-        let mut map = map.borrow_mut();
-        if map.len() >= MAX_ENTRIES {
-            map.clear();
-        }
-        map.insert(id, (now() + TTL_MS, value));
-    }
-
-    pub(super) fn project(id: &str) -> Option<Project> {
-        PROJECTS.with(|map| get(map, id))
-    }
-
-    pub(super) fn remember_project(id: &str, project: &Project) {
-        PROJECTS.with(|map| put(map, id.to_owned(), project.clone()));
-    }
-
-    pub(super) fn key(project: &str, digest: &str, sdk: &str, ephemeral: bool) -> Option<ProjectKey> {
-        KEYS.with(|map| get(map, &key_id(project, digest, sdk, ephemeral)))
-    }
-
-    pub(super) fn remember_key(project: &str, digest: &str, sdk: &str, ephemeral: bool, key: &ProjectKey) {
-        KEYS.with(|map| put(map, key_id(project, digest, sdk, ephemeral), key.clone()));
-    }
-
-    /// Drop every cached project and key: after a write that may change them.
-    pub(crate) fn forget_all() {
-        PROJECTS.with(|map| map.borrow_mut().clear());
-        KEYS.with(|map| map.borrow_mut().clear());
-    }
-}
-
-#[cfg(test)]
-mod cache_tests {
-    use super::{Project, ProjectKey, cache};
-
-    #[test]
-    fn cached_lookups_are_scoped_and_cleared_by_a_write() {
-        let settings = Project {
-            rest_enabled: 1,
-            graphql_enabled: 1,
-            locale_enabled: 1,
-            account_enabled: 1,
-            services: "{}".into(),
-        };
-        cache::remember_project("alpha", &settings);
-        assert!(cache::project("alpha").is_some());
-        assert!(cache::project("beta").is_none(), "another project is never served from alpha's entry");
-        let key = ProjectKey { scopes: "[\"users.read\"]".into(), expires_at_ms: None, track: 0 };
-        cache::remember_key("alpha", "digest", "", false, &key);
-        assert!(cache::key("alpha", "digest", "", false).is_some());
-        assert!(cache::key("beta", "digest", "", false).is_none(), "a key is cached per project");
-        assert!(cache::key("alpha", "digest", "", true).is_none(), "ephemeral lookups are separate");
-        assert!(cache::key("alpha", "other", "", false).is_none());
-        cache::forget_all();
-        assert!(cache::project("alpha").is_none());
-        assert!(cache::key("alpha", "digest", "", false).is_none());
-    }
 }
