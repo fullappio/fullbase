@@ -335,11 +335,14 @@ function replicatedTables(sql) {
     .sort();
   // Parents before children: a replica's first copy commits table by table,
   // and foreign keys are always enforced in a Durable Object.
+  // Foreign keys from the schema text: production SQLite refuses the
+  // `pragma_foreign_key_list` table function inside a Durable Object.
   const parents = new Map(names.map((name) => [name, []]));
-  for (const key of sql
-    .exec("SELECT m.name AS child, f.\"table\" AS parent FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table'")
-    .toArray()) {
-    if (parents.has(key.child) && parents.has(key.parent) && key.parent !== key.child) parents.get(key.child).push(key.parent);
+  for (const table of tables) {
+    if (!parents.has(table.name)) continue;
+    for (const match of (table.sql ?? "").matchAll(/REFERENCES\s+"?([A-Za-z0-9_]+)"?/gi)) {
+      if (parents.has(match[1]) && match[1] !== table.name) parents.get(table.name).push(match[1]);
+    }
   }
   const ordered = [];
   const visiting = new Set();
@@ -381,8 +384,10 @@ function stripReplicaTriggers(sql) {
   }
 }
 
+// The log keeps its newest entry when it is pruned, so its position never goes
+// back (production SQLite refuses reads of `sqlite_sequence`).
 function lastChange(sql) {
-  return sql.exec("SELECT coalesce(max(seq), 0) AS seq FROM _changelog").one().seq || sql.exec("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = '_changelog'), 0) AS seq").one().seq;
+  return sql.exec("SELECT coalesce(max(seq), 0) AS seq FROM _changelog").one().seq;
 }
 
 /** The current state of every row changed in (from, to]: a row, or null when deleted. */
@@ -581,7 +586,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         const shipped = this.sql.exec("SELECT shipped_seq FROM _replication").toArray()[0]?.shipped_seq ?? 0;
         const last = lastChange(this.sql);
         if (count === 0 || !this.project) {
-          this.sql.exec("DELETE FROM _changelog WHERE seq <= ?", last);
+          this.sql.exec("DELETE FROM _changelog WHERE seq < ?", last);
           return;
         }
         if (last <= shipped) return;
@@ -595,7 +600,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         );
         this.sql.exec("INSERT INTO _replication (singleton, shipped_seq) VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET shipped_seq = excluded.shipped_seq", last);
         // A replica further behind than the kept log takes a full copy instead.
-        this.sql.exec("DELETE FROM _changelog WHERE seq <= ?", last - CHANGELOG_KEPT);
+        this.sql.exec("DELETE FROM _changelog WHERE seq <= ? AND seq < ?", last - CHANGELOG_KEPT, last);
       });
       this.replicating = run.catch(() => undefined);
       return run;
