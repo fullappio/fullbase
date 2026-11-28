@@ -257,10 +257,11 @@ impl DurableObject for Realtime {
     }
 
     async fn fetch(&self, request: Request) -> Result<Response> {
-        let _lock = self.serial.lock().await;
         match (request.method(), request.path().as_str()) {
+            // `connect_socket` takes the serial lock itself, after its read-only checks.
             (Method::Get, URL) if upgrade(&request)? => self.connect_socket(&request).await,
             (Method::Post, PULSE) => {
+                let _lock = self.serial.lock().await;
                 self.deliver(&project_id(&request)?).await?;
                 Ok(Response::empty()?.with_status(204))
             }
@@ -333,9 +334,19 @@ impl DurableObject for Realtime {
         }
     }
 
-    async fn websocket_close(&self, ws: WebSocket, _code: usize, _reason: String, _clean: bool) -> Result<()> {
+    async fn websocket_close(&self, ws: WebSocket, code: usize, reason: String, _clean: bool) -> Result<()> {
         let _lock = self.serial.lock().await;
-        self.release_socket(&ws).await
+        self.release_socket(&ws).await?;
+        // Complete the closing handshake: echo the client's code, or 1000 when it
+        // sent none or a code a server may not send. Without the reply a client
+        // that closes cleanly sees an abnormal 1006 after its close timeout.
+        let code = match code {
+            1000..=1003 | 1007..=1014 | 3000..=4999 => code as u16,
+            _ => 1000,
+        };
+        // The runtime may already have answered the close frame; nothing is left to do then.
+        let _ = ws.close(Some(code), Some(reason));
+        Ok(())
     }
 
     async fn websocket_error(&self, ws: WebSocket, _error: worker::Error) -> Result<()> {
@@ -379,6 +390,10 @@ impl Realtime {
         if let Some(message) = rejected_origin(&self.env, &db, request, &id, &project, admin_mode).await? {
             return refuse_frame(1008, &message);
         }
+        // Everything above only reads D1. Connections wait for each other, and
+        // for event pulses, from here on only: the room limits, the delivery
+        // cursor and the accepted socket must be decided one at a time.
+        let _lock = self.serial.lock().await;
         let user_id = authentication.subscriber().to_owned();
         let guest = guest_key(request)?;
         let room = self.state.get_websockets();
