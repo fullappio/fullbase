@@ -212,6 +212,10 @@ each: error-free to ~449 req/s, then 503s while new replicas took their first co
 step of the ramp (load doubling each minute). Production keeps 16 replicas
 (`_APP_STORE_REPLICAS_MIN = 16`); autoscaling saves replica traffic at rest, not peak capacity.
 
+Replica proof on the final commit (`f20d7256a9`), screenshot
+`/tmp/opencode/k6-shots/replica-proof-final.png`: 11/11 scenarios, including replica scaling
+with the read load and both session-consistency scenarios (own writes, sign-in).
+
 Session consistency did not raise the mix's ceiling: with writes no longer waiting, replicas
 were behind their clients' bookmarks more often, and the pulls and fallbacks went back to the
 single primary. Production was set back to strict consistency with 16 replicas

@@ -142,6 +142,6 @@ API smoke **86/86** against `api.mabza.dev`; Console journeys 6/6 with 33 screen
 a password-recovery e-mail for the Console account was delivered by the minute Cron and counted
 by Cloudflare Email Sending (`sent: 1`): the token row reads `delivery_state = sent` after one
 attempt, and Cloudflare's stored message has `From: no-reply@mabza.dev`, `Subject: Password Reset
-for console`, sent 2026-11-28 20:44:07 UTC. Receipt in the owner's mailbox is for the owner to
-confirm.
+for console`, sent 2026-11-28 20:44:07 UTC. The owner confirmed it arrived in the inbox (not in
+spam).
 
