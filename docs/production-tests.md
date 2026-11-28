@@ -72,3 +72,51 @@ Recommended next steps, not done: let `publish_pending` drain more than 100 rows
 skip rows already in flight; give schema provisioning its own queue (or priority) so a tenant's
 event burst does not delay other tenants' columns; process a batch's messages concurrently;
 and answer 429/503 with `Retry-After` when D1 reports overload instead of a bare 500.
+
+## 5. k6 load campaign — 2026-11-28
+
+On the owner's request ("tests de charge complets avec les meilleurs outils open source"), the
+load was rerun with **k6 v2.4.0** (checksum verified) and a full-surface script,
+`crates/fullboard/migration/fixtures/load/k6-full.js`: 30 weighted operations over health,
+locale, avatars, TablesDB (list, equal/range queries, get, create, update, delete), legacy
+documents, DocumentsDB, storage (metadata, download, view, WebP preview, upload), users,
+teams, functions (list, sync execution), messaging, GraphQL; a client-auth scenario (email
+session, account, JWT, logout); and 20 realtime sockets counting the row events the workload
+writes. Two seeded tenants (1,000 rows, 200 documents, 21 files, 50 users, a ready function
+each), client in ZRH, D1 primary in WEUR. Evidence (untracked): `/tmp/opencode/k6-*`.
+
+### 5.1 Ramp (10 → 800 req/s in one-minute steps)
+
+| Worker | Changes | Error-free up to | First errors | Successful req/s once overloaded |
+|---|---|---|---|---|
+| `fea8ab9902` | outbox claims (0202), per-batch outbox settlement | ~58 req/s | 0.57 % at 59, 19 % at 70 | ~35 |
+| `c76739fe98` | + 3 s isolate cache of project settings and keys | ~59 req/s | 6.5 % at 69 | — |
+| `639643fcf9` | + record read schema cached per revision, one round trip; 10 s settings cache | **~75 req/s** | 1.9 % at 79, 5.8 % at 85 | **~120** |
+
+Above the ceiling every route fails fast with **503 `general_service_unavailable`** and
+`Retry-After: 2` (D1 overload), not 500.
+
+### 5.2 Soak (~70 req/s for 15 min) and spike (10 → 200 → 10 req/s)
+
+| Worker | Soak | Spike | After the spike (12 req/s) | Realtime |
+|---|---|---|---|---|
+| `4cb740a430` | 0 % for 6 min, then 0.2–4.4 %; 0.89 % overall | 61 % errors | 16 % errors for 2 min | 14,810 events; socket p95 25 s |
+| `591bb726b7` (5 consumers, realtime settings cached in the object) | **0 % for 11 min**, then 0.5–3.8 %; 0.71 % overall; rows.list p50 86 ms | 58–62 % errors | 15–16 % for 2 min | **46,399 events**; socket p95 12.8 s |
+
+### 5.3 Defects found by k6 and fixed
+
+| Defect | Fix |
+|---|---|
+| Every write republished up to 100 pending events of its project: a burst flooded the queue (114,547 outbox state reads in an hour), overloaded D1, and the Cron drained the backlog at 100 rows a minute | `0dfef73187`: publish claim (`published_at_ms`, migration 0202), Cron republishes stale claims only, up to 1,000 a tick |
+| The consumer spent about five D1 round trips per event, so a 1 req/s seed got 503s | `fea8ab9902`: one state read and one confirmation per batch; function fan-out only for projects with an event-triggered function |
+| A cleanly closed realtime socket ended in an abnormal 1006 after ~13 s | `2793ffbd3a`: `websocket_close` echoes the client's code |
+| Socket upgrades queued on the object's serial lock behind each other and behind event pulses (0.5–4 s, later up to 60 s) | `2793ffbd3a`: read-only checks before the lock; `591bb726b7`: project settings kept 5 s in the object |
+| Schema creations waited behind the event queue (columns 6–17 s) | `0dfef73187`: a creation is applied inline in its request; deletes and updates stay asynchronous like the reference (`4cb740a430`) |
+
+### 5.4 Conclusion
+
+The Workers tier was never the limit: every failure traced to the single D1 primary (about
+450–500 statements a second for this mix). The optimizations above raised the error-free rate
+from ~58 to ~75 req/s and roughly tripled the successful throughput under overload, but a
+single shared SQLite cannot reach the owner's target. The owner chose to continue with
+per-project storage: [`per-project-storage.md`](per-project-storage.md).
