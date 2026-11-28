@@ -1620,3 +1620,23 @@ all deliberate, none is an open candidate defect:
 The final candidate is `7cd29deb17`; its 145 frozen artifacts are byte-identical to the
 deployed freeze `3dcefc20ea` (only the migration lint and harness changed after it), so
 production runs exactly the validated bundle (`production-deployment.md`).
+
+## 23. After the load campaign and per-project storage — 2026-11-28
+
+Candidate `7e85fbed72` (Rust bundle `a31e849ad0583d3e`, unchanged since `93a15ba4b6`; the
+later commits change `entry.mjs`, `project_store.mjs`, migrations 0203–0204 and proofs). The
+candidate runs `entry.mjs` with every project on D1 (`_APP_PROJECT_STORAGE` unset), so the A/B
+run exercises the new router on its D1 path.
+
+| Lane | Result |
+|---|---|
+| A/B, full (`/tmp/opencode/ab-final2`) | 2,997 / 3,023, 23 failed, 3 blocked |
+| A/B, re-run of the three manifests with new differences (`proxy-compute-mutations`, `runtime-keys`, `database-schema-deletes`) | **61 / 61** |
+| Local proof campaign | **102 passed, 0 failed** (82 manual, 3 skipped), including `project-store-proof`, `project-store-routing-proof`, `project-store-migration-proof` |
+| Console screens (local) | **33 / 33** steps |
+
+The new differences in the full run were all on the reference side and passed on re-run:
+`runtime_key_*` (the reference runtime answered 500, so three dependent scenarios were
+blocked), `schema_delete_relation_one_to_many_repeat` (the reference's worker had already
+finished the first delete and answered 404), and a proxy rule's asynchronously written `logs`.
+`graphql_batch` passed in this run. The remaining differences are the deliberate ones of §22.
