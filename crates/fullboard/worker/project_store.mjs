@@ -370,6 +370,12 @@ function sessionConsistency(env) {
   return String(env._APP_STORE_CONSISTENCY ?? "strict") === "session";
 }
 
+/** How often a replica applies its received shipments under session consistency (`_APP_STORE_REPLICA_APPLY_MS`). */
+function applyInterval(env) {
+  const configured = Number(env._APP_STORE_REPLICA_APPLY_MS ?? 200);
+  return Number.isFinite(configured) && configured >= 0 ? Math.min(configured, 2_000) : 200;
+}
+
 /** How long the read load must stay low before replicas are retired (`_APP_STORE_SCALE_DOWN_AFTER_MS`). */
 function scaleDownAfter(env) {
   const configured = Number(env._APP_STORE_SCALE_DOWN_AFTER_MS ?? SCALE_DOWN_AFTER_MS);
@@ -1076,6 +1082,15 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         this.ctx.waitUntil(this.ensureReplica().catch((error) => console.error(`Replica copy failed: ${error}`)));
         return this.report(false);
       }
+      // Session consistency: no write waits for this acknowledgement, so the
+      // shipment is applied with the others of the next `applyInterval`. Each
+      // applied batch holds every answer until it is durable (output gate), so
+      // fewer, larger applies keep reads fast under write load.
+      if (sessionConsistency(this.env)) {
+        (this.pending ??= []).push({ changes, lease });
+        this.flushTimer ??= setTimeout(() => this.flushPending(), applyInterval(this.env));
+        return this.report(true);
+      }
       const applied = this.appliedSeq();
       if (changes.from > applied + 1) {
         await this.catchUp();
@@ -1089,6 +1104,40 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       // this replica now holds.
       this.takeLease(lease);
       return this.report(true);
+    }
+
+    /** Apply the shipments received since the last batch, in order, as one write. */
+    flushPending() {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+      const pending = this.pending ?? [];
+      this.pending = [];
+      if (pending.length === 0 || !this.isReplica() || this.appliedSeq() < 0) return;
+      const applied = this.appliedSeq();
+      const latest = new Map();
+      let to = applied;
+      let lease = 0;
+      let gap = false;
+      for (const { changes, lease: granted } of pending) {
+        if (changes.from > to + 1) {
+          gap = true;
+          break;
+        }
+        if (changes.to > to) {
+          // A row changed by several shipments keeps its latest state only.
+          for (const row of changes.rows) {
+            const key = `${row.tbl}\u0000${row.rid}`;
+            latest.delete(key);
+            latest.set(key, row);
+          }
+          to = changes.to;
+        }
+        lease = Math.max(lease, granted);
+      }
+      if (latest.size > 0) applyRows(this.storage, this.sql, [...latest.values()]);
+      if (to > applied) this.setApplied(to);
+      this.takeLease(lease);
+      if (gap) this.ctx.waitUntil(this.catchUp().catch((error) => console.error(`Replica catch-up failed: ${error}`)));
     }
 
     /** Reads served since the last report, for the primary's scaling. */
@@ -1135,6 +1184,8 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       if (Number.isInteger(index)) this.index = index;
       this.reads = (this.reads ?? 0) + 1;
       await this.ensureReplica();
+      // A read whose bookmark is in a received but unapplied shipment applies it now.
+      if (this.appliedSeq() < minSeq && this.pending?.length) this.flushPending();
       // `behindMs` (session consistency): a replica still behind the client's
       // bookmark after that long says so, and the Worker reads on the primary.
       if (this.appliedSeq() < minSeq && behindMs !== null) {
