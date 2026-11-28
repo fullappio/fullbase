@@ -357,6 +357,8 @@ const CHANGELOG_KEPT = 50_000;
 const SCALE_CHECK_MS = 2_000;
 const SCALE_WINDOW_MS = 10_000;
 const SCALE_DOWN_AFTER_MS = 60_000;
+// Replicas kept above the measured read rate, so a rising load is met while new replicas copy.
+const SCALE_HEADROOM = 1.5;
 
 /** How long the read load must stay low before replicas are retired (`_APP_STORE_SCALE_DOWN_AFTER_MS`). */
 function scaleDownAfter(env) {
@@ -379,6 +381,8 @@ function replicaLimits(env) {
 // end (docs/per-project-storage.md §7).
 const DEFAULT_LEASE_MS = 250;
 const LEASE_SKEW_MS = 50;
+// Rows per page of a new replica's first copy.
+const SNAPSHOT_PAGE_ROWS = 1_000;
 // Log entries in one shipment: a replica far behind takes several.
 const SHIPMENT_MAX_ENTRIES = 2_000;
 // How long a read waits for a shipment on its way before the replica pulls.
@@ -834,7 +838,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
 
     /**
      * Adjust the replica count to the read load: enough replicas for
-     * `_APP_STORE_REPLICA_TARGET_RPS` reads a second each (with 25 % headroom),
+     * `_APP_STORE_REPLICA_TARGET_RPS` reads a second each (with 50 % headroom),
      * between `_APP_STORE_REPLICAS_MIN` and the maximum. A new replica takes
      * its first copy before readers are told about it; the count goes down
      * only after a minute below it, and a retired replica is refused leases.
@@ -849,7 +853,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       scale.checkedAt = now;
       scale.reads = scale.reads.filter(([at]) => now - at <= SCALE_WINDOW_MS);
       const rate = scale.reads.reduce((sum, [, reads]) => sum + reads, 0) / (SCALE_WINDOW_MS / 1000);
-      const desired = Math.min(Math.max(Math.ceil((rate * 1.25) / target), min), max);
+      const desired = Math.min(Math.max(Math.ceil((rate * SCALE_HEADROOM) / target), min), max);
       if (desired > scale.shipping) scale.shipping = desired;
       let active = scale.active;
       if (desired > active) {
@@ -1015,11 +1019,21 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
     /** For a new replica: one page of one table, after `rowid`, and the log position. */
     async snapshotPage(project, tableIndex, afterRowid) {
       this.learn(project);
-      const tables = replicatedTables(this.sql);
-      if (tableIndex >= tables.length) return { done: true, seq: lastChange(this.sql) };
-      const table = tables[tableIndex];
-      const rows = this.sql.exec(`SELECT rowid AS __rowid, * FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT 500`, afterRowid).toArray();
-      return { done: false, table, rows, seq: lastChange(this.sql) };
+      const tables = this.mirroredTables();
+      const seq = lastChange(this.sql);
+      // Empty tables are skipped here: most of a store's tables are empty, and a
+      // call per table made a new replica's first copy cost the primary ~150 calls.
+      for (let index = tableIndex, after = afterRowid; index < tables.length; index += 1, after = 0) {
+        const rows = this.sql.exec(`SELECT rowid AS __rowid, * FROM "${tables[index]}" WHERE rowid > ? ORDER BY rowid LIMIT ${SNAPSHOT_PAGE_ROWS}`, after).toArray();
+        if (rows.length > 0) return { done: false, tableIndex: index, table: tables[index], rows, seq };
+      }
+      return { done: true, seq };
+    }
+
+    /** The mirrored tables in foreign-key order; the schema is fixed for an object's life. */
+    mirroredTables() {
+      this.mirrored ??= replicatedTables(this.sql);
+      return this.mirrored;
     }
 
     /** Apply a primary's shipment and take its lease (replica side). */
@@ -1148,7 +1162,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       const primary = this.primaryStub();
       this.storage.transactionSync(() => {
         this.sql.exec("PRAGMA defer_foreign_keys = ON");
-        for (const table of replicatedTables(this.sql).reverse()) this.sql.exec(`DELETE FROM "${table}"`);
+        for (const table of this.mirroredTables().reverse()) this.sql.exec(`DELETE FROM "${table}"`);
         this.sql.exec("DELETE FROM _replica_state");
         this.sql.exec("INSERT INTO _replica_state (singleton, applied_seq) VALUES (1, -1)");
       });
@@ -1157,11 +1171,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         const page = await primary.snapshotPage(this.project, tableIndex, after);
         if (start === null) start = page.seq;
         if (page.done) break;
-        if (page.rows.length === 0) {
-          tableIndex += 1;
-          after = 0;
-          continue;
-        }
+        tableIndex = page.tableIndex;
         after = page.rows[page.rows.length - 1].__rowid;
         applyRows(this.storage, this.sql, page.rows.map((row) => {
           const rid = row.__rowid;
