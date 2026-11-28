@@ -45,6 +45,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { storeModules } from "./worker-harness.mjs";
 
 const [workerDirectory, dataDirectory] = process.argv.slice(2);
 const workerRoot = existsSync(resolve(workerDirectory, "migrations")) ? workerDirectory : resolve(workerDirectory, "..");
@@ -72,6 +73,7 @@ function modules(bundle) {
   const build = direct ? resolve(bundle, "build") : bundle;
   return [
     { type: "ESModule", path: resolve(root, "entry.mjs") },
+    ...storeModules(root),
     { type: "ESModule", path: resolve(build, "worker/shim.mjs") },
     { type: "ESModule", path: resolve(build, "index.js") },
     { type: "CompiledWasm", path: resolve(build, "index_bg.wasm") },

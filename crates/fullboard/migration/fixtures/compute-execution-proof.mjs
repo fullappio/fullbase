@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { setTimeout as wait } from "node:timers/promises";
+import { storeModules } from "./worker-harness.mjs";
 
 const [workerDirectory, dataDirectory] = process.argv.slice(2);
 if (!workerDirectory || !dataDirectory) {
@@ -31,6 +32,7 @@ const runtime = new Miniflare(
     port: 0,
     modules: [
       { type: "ESModule", path: resolve(workerDirectory, "entry.mjs") },
+      ...storeModules(workerDirectory),
       { type: "ESModule", path: resolve(workerDirectory, "build/worker/shim.mjs") },
       { type: "ESModule", path: resolve(workerDirectory, "build/index.js") },
       { type: "CompiledWasm", path: resolve(workerDirectory, "build/index_bg.wasm") },

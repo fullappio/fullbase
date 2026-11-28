@@ -132,3 +132,19 @@ export function signJwt(claims, key, header = JWT_HEADER) {
 /** The base64 `{id, secret}` credential a session cookie or header carries. */
 export const sessionCredential = (userId, secret) =>
   Buffer.from(JSON.stringify({ id: userId, secret })).toString("base64");
+
+/**
+ * The modules `entry.mjs` imports besides the bundle: the per-project store
+ * (`project_store.mjs`), its migration list and the migrations as text, all
+ * under the Worker source directory `root` (docs/per-project-storage.md).
+ */
+export function storeModules(root) {
+  return [
+    { type: "ESModule", path: resolve(root, "project_store.mjs") },
+    { type: "ESModule", path: resolve(root, "store_migrations.mjs") },
+    ...readdirSync(resolve(root, "migrations"))
+      .filter((name) => name.endsWith(".sql"))
+      .sort()
+      .map((name) => ({ type: "Text", path: resolve(root, "migrations", name) })),
+  ];
+}
