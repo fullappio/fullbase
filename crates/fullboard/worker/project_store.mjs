@@ -372,16 +372,64 @@ function installChangeCapture(sql) {
 }
 
 /**
- * Replica: keep only the triggers that maintain full-text indexes (their
- * shadow tables cannot be written directly); every other trigger's effect
- * arrives with the primary's rows.
+ * Replica schema: a replica only mirrors a primary that enforces every
+ * constraint, and its first copy runs page by page while the primary keeps
+ * writing, so a child row can arrive before its parent. Foreign keys are
+ * always enforced in a Durable Object, so a replica's tables are rebuilt
+ * without them (indexes kept). Only the triggers that maintain full-text
+ * indexes stay (their shadow tables cannot be written directly); every other
+ * trigger's effect arrives with the primary's rows. Idempotent.
  */
-function stripReplicaTriggers(sql) {
+function prepareReplicaSchema(sql, storage) {
+  storage.transactionSync(() => {
+    sql.exec("PRAGMA defer_foreign_keys = ON");
+    rebuildReplicaSchema(sql);
+  });
+}
+
+function rebuildReplicaSchema(sql) {
   const virtual = virtualTables(sql);
+  const keepTriggers = [];
   for (const { name, sql: body } of sql.exec("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").toArray()) {
     const maintainsSearch = virtual.some((table) => new RegExp(`\\b${table}\\b`).test(body ?? ""));
-    if (!maintainsSearch) sql.exec(`DROP TRIGGER IF EXISTS "${name}"`);
+    if (maintainsSearch) keepTriggers.push(body);
+    sql.exec(`DROP TRIGGER IF EXISTS "${name}"`);
   }
+  const rebuild = replicatedTables(sql).filter((table) =>
+    /REFERENCES/i.test(sql.exec("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", table).one().sql ?? ""),
+  );
+  // A rename re-checks every view, so the views are set aside while tables are rebuilt.
+  const views = rebuild.length > 0 ? sql.exec("SELECT name, sql FROM sqlite_master WHERE type = 'view'").toArray() : [];
+  for (const { name } of views) sql.exec(`DROP VIEW IF EXISTS "${name}"`);
+  for (const table of rebuild) {
+    const create = sql.exec("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", table).one().sql ?? "";
+    const indexes = sql
+      .exec("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL", table)
+      .toArray()
+      .map((row) => row.sql);
+    const stripped = stripForeignKeys(create).replace(/^(\s*CREATE\s+TABLE\s+)("?)([A-Za-z0-9_]+)\2/i, `$1"${table}__replica"`);
+    // Generated columns are listed by SELECT * but cannot be inserted.
+    const columns = insertableColumns(sql, table)
+      .map((column) => `"${column.name}"`)
+      .join(", ");
+    sql.exec(`DROP TABLE IF EXISTS "${table}__replica"`);
+    sql.exec(stripped);
+    sql.exec(`INSERT INTO "${table}__replica" (${columns}) SELECT ${columns} FROM "${table}"`);
+    sql.exec(`DROP TABLE "${table}"`);
+    sql.exec(`ALTER TABLE "${table}__replica" RENAME TO "${table}"`);
+    for (const index of indexes) sql.exec(index);
+  }
+  for (const { sql: body } of views) sql.exec(body);
+  for (const body of keepTriggers) sql.exec(body);
+}
+
+/** A CREATE TABLE statement without its foreign-key clauses. */
+function stripForeignKeys(create) {
+  const action = String.raw`(?:\s+(?:ON\s+(?:DELETE|UPDATE)\s+(?:CASCADE|SET\s+NULL|SET\s+DEFAULT|RESTRICT|NO\s+ACTION)|MATCH\s+\w+|NOT\s+DEFERRABLE(?:\s+INITIALLY\s+(?:DEFERRED|IMMEDIATE))?|DEFERRABLE(?:\s+INITIALLY\s+(?:DEFERRED|IMMEDIATE))?))*`;
+  const reference = String.raw`REFERENCES\s+"?[A-Za-z0-9_]+"?\s*(?:\([^)]*\))?` + action;
+  return create
+    .replace(new RegExp(String.raw`,\s*(?:CONSTRAINT\s+\S+\s+)?FOREIGN\s+KEY\s*\([^)]*\)\s*` + reference, "gi"), "")
+    .replace(new RegExp(reference, "gi"), "");
 }
 
 // The log keeps its newest entry when it is pruned, so its position never goes
@@ -419,7 +467,7 @@ function applyRows(storage, sql, rows) {
       if (exists) {
         if (keys.length > 0) sql.exec(`UPDATE "${tbl}" SET ${keys.map((key) => `"${key}" = ?`).join(", ")} WHERE rowid = ?`, ...values, rid);
       } else {
-        sql.exec(`INSERT INTO "${tbl}" (rowid${keys.map((key) => `, "${key}"`).join("")}) VALUES (?${keys.map(() => ", ?").join("")})`, rid, ...values);
+        sql.exec(`INSERT OR REPLACE INTO "${tbl}" (rowid${keys.map((key) => `, "${key}"`).join("")}) VALUES (?${keys.map(() => ", ?").join("")})`, rid, ...values);
       }
     }
   });
@@ -506,7 +554,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         this.sql.exec("CREATE TABLE IF NOT EXISTS _replica_state (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), applied_seq INTEGER NOT NULL)");
         this.sql.exec("CREATE TABLE IF NOT EXISTS _changelog (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, rid INTEGER NOT NULL)");
         this.sql.exec("CREATE TABLE IF NOT EXISTS _replication (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), shipped_seq INTEGER NOT NULL)");
-        if (this.isReplica()) stripReplicaTriggers(this.sql);
+        if (this.isReplica()) prepareReplicaSchema(this.sql, this.storage);
         else installChangeCapture(this.sql);
       });
       this.replicating = Promise.resolve();
@@ -674,7 +722,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       if (this.replicaReady) return this.replicaReady;
       this.replicaReady = (async () => {
         if (this.isReplica() && this.appliedSeq() >= 0) return;
-        stripReplicaTriggers(this.sql);
+        prepareReplicaSchema(this.sql, this.storage);
         await this.fullCopy();
       })().catch((error) => {
         this.replicaReady = null;

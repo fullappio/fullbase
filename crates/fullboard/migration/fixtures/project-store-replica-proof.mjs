@@ -178,6 +178,12 @@ try {
     assert.deepEqual(replica, primary, `replica ${index} differs from the primary`);
   }
   assert.equal(primary.n, 19);
+  // A replica's tables carry no foreign keys: its first copy runs page by page
+  // while the primary keeps writing, so a child can arrive before its parent.
+  const schema = await namespace.get(namespace.idFromName("replicated#r0")).readSql("replicated", [
+    { query: "SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND sql LIKE '%REFERENCES%'", params: [] },
+  ]);
+  assert.equal(schema[0].results[0].n, 0, "a replica table still declares a foreign key");
   passed("replicas_mirror_the_primary");
 
   console.log(JSON.stringify({ suite: "project-store-replica-proof", scope: "candidate", status: "passed", scenarios }));
