@@ -19,7 +19,8 @@
 //     `_APP_STORE_REPLICA_TARGET_RPS`): a read burst adds a replica, idleness
 //     retires it, and a retired replica refuses reads;
 //   - under session consistency, writes do not wait for slow replicas and a
-//     client's next reads see its own writes (its bookmark).
+//     client's next reads see its own writes (its bookmark), including a
+//     client that just signed in, with its new session.
 //
 // Prerequisites: a built Worker bundle.
 //
@@ -293,6 +294,26 @@ try {
     assert.equal(listed.total, i + 1, `the client's list saw ${listed.total} of its ${i + 1} writes`);
   }
   passed("session_writes_skip_replicas_and_clients_read_their_own_writes");
+
+  // A client that signs in reads with its new session at once: the session's
+  // write is remembered under the credential the response issued.
+  expect(
+    await api("/users", { method: "POST", body: { userId: "sessionuser", email: "session.user@example.com", password: "Session-user-pass-1234", name: "Session User" } }),
+    201,
+    "session user",
+  );
+  for (let i = 0; i < 3; i += 1) {
+    const signIn = await request("/v1/account/sessions/email", { method: "POST", project: "replicated", body: { email: "session.user@example.com", password: "Session-user-pass-1234" } });
+    expect(signIn, 201, `sign-in ${i}`);
+    const cookie = (signIn.headers.get("set-cookie") ?? "").match(/a_session_replicated=[^;]+/)?.[0];
+    assert.ok(cookie, "the sign-in set a session cookie");
+    const account = expect(await request("/v1/account", { project: "replicated", headers: { cookie } }), 200, `account right after sign-in ${i}`);
+    assert.equal(account.$id, "sessionuser");
+    expect(await request("/v1/account/prefs", { method: "PATCH", project: "replicated", headers: { cookie }, body: { prefs: { round: i } } }), 200, `prefs ${i}`);
+    const prefs = expect(await request("/v1/account/prefs", { project: "replicated", headers: { cookie } }), 200, `prefs read ${i}`);
+    assert.equal(prefs.round, i, `the signed-in client read prefs ${JSON.stringify(prefs)} after writing round ${i}`);
+  }
+  passed("session_sign_in_reads_its_own_session_at_once");
 
   console.log(JSON.stringify({ suite: "project-store-replica-proof", scope: "candidate", status: "passed", scenarios }));
 } finally {

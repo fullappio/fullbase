@@ -8,7 +8,7 @@
 // summary and the CSV output break latency and failures down per route.
 //
 // Prerequisites: projects, keys and seed data created beforehand (the operator's
-// driver writes a JSON config: origin, tenants[{project,key,files,clientEmail,
+// driver writes a JSON config: origin, tenants[{project,key,keys?,files,clientEmail,
 // clientPassword}] with a TablesDB `k6/items` table, a legacy `legacy/notes`
 // collection, a DocumentsDB `docs/things` collection, a `files` bucket with a
 // `logo` PNG, users `u0..u49`, team `crew`, topic `news`, function `hello`).
@@ -105,7 +105,10 @@ export const options = {
 const tenantOf = () => config.tenants[Math.floor(Math.random() * config.tenants.length)];
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const rnd = (n) => Math.floor(Math.random() * n);
-const keyed = (t, extra = {}) => ({ "X-Appwrite-Project": t.project, "X-Appwrite-Key": t.key, ...extra });
+// Each VU acts as one of the tenant's clients (`keys`, one API key per client
+// group when the driver created several), as separate backends would.
+const keyOf = (t) => (t.keys?.length ? t.keys[__VU % t.keys.length] : t.key);
+const keyed = (t, extra = {}) => ({ "X-Appwrite-Project": t.project, "X-Appwrite-Key": keyOf(t), ...extra });
 const json = (t) => keyed(t, { "Content-Type": "application/json" });
 const q = (...queries) => queries.map((x) => `queries[]=${encodeURIComponent(JSON.stringify(x))}`).join("&");
 const unique = () => `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`.slice(0, 36);

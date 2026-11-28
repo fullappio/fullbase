@@ -1925,9 +1925,9 @@ export class RemoteD1 {
   }
 
   /** Under session consistency, the request's writes become its client's bookmark before it answers. */
-  async rememberWrites() {
-    if (!this.bookmarks || this.seq === 0) return;
-    await Promise.all(this.bookmarks.map(({ stub, keys }) => stub.remember(keys, this.seq)));
+  async rememberWrites(groups = this.bookmarks) {
+    if (!groups || this.seq === 0) return;
+    await Promise.all(groups.map(({ stub, keys }) => stub.remember(keys, this.seq)));
   }
 
   async write(statements, transactional) {
@@ -2216,15 +2216,42 @@ async function digest(text) {
   return Array.from(bytes.slice(0, 12), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** A client's bookmark keys: its address, and the digest of its credential when it has one. */
-async function clientKeys(request, project) {
-  const keys = [`ip:${request.headers.get("cf-connecting-ip") ?? "local"}`];
+/**
+ * A client's bookmark key: the digest of its credential (key, session or JWT),
+ * or its address when it sends none. Clients behind one address (an office, a
+ * load test) keep separate bookmarks once they hold credentials.
+ */
+async function clientKey(request, project) {
   const cookie = request.headers.get("cookie") ?? "";
   const session = /(?:^|;\s*)a_session_[^=]*=([^;]+)/.exec(cookie)?.[1];
   const credential =
     request.headers.get("x-appwrite-key") ?? request.headers.get("x-appwrite-session") ?? request.headers.get("x-appwrite-jwt") ?? session;
-  if (credential) keys.push(`cred:${await digest(`${project}:${credential}`)}`);
-  return keys;
+  return credential ? credentialKey(project, credential) : `ip:${request.headers.get("cf-connecting-ip") ?? "local"}`;
+}
+
+async function credentialKey(project, credential) {
+  return `cred:${await digest(`${project}:${credential}`)}`;
+}
+
+/**
+ * The keys a request's writes are remembered under: its own, its address
+ * (an anonymous request's next one may come with the session it created), and
+ * any credential it just issued (a session cookie or secret, a JWT), so a
+ * client that signs in reads its own writes with its new credential.
+ */
+async function writeKeys(request, response, project, own) {
+  const keys = new Set([own, `ip:${request.headers.get("cf-connecting-ip") ?? "local"}`]);
+  for (const cookie of response.headers.getSetCookie?.() ?? []) {
+    const issued = /^a_session_[^=]*=([^;]+)/.exec(cookie)?.[1];
+    if (issued) keys.add(await credentialKey(project, issued));
+  }
+  if (request.method === "POST" && response.status === 201 && /\/(?:sessions|jwts?|tokens)(?:\/|$)/.test(new URL(request.url).pathname)) {
+    try {
+      const body = await response.clone().json();
+      for (const issued of [body?.secret, body?.jwt]) if (typeof issued === "string" && issued) keys.add(await credentialKey(project, issued));
+    } catch {}
+  }
+  return [...keys];
 }
 
 /** Each key's bookmark object; a client's keys may live in two of them. */
@@ -2266,7 +2293,9 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
   // replicas, and a read names its client's bookmark (its last write, kept in
   // `StoreBookmarks`), so a client always sees its own writes.
   const database = new RemoteD1(stub, project, env);
-  if (sessionConsistency(env) && env.STORE_BOOKMARKS) database.bookmarks = bookmarkGroups(env, project, await clientKeys(request, project));
+  const session = sessionConsistency(env) && env.STORE_BOOKMARKS;
+  const ownKey = session ? await clientKey(request, project) : null;
+  if (session) database.bookmarks = bookmarkGroups(env, project, [ownKey]);
   const bound = Object.create(env, {
     // The store publishes its own outbox rows (`ProjectStore.publishOutbox`).
     _APP_STORE_PUBLISHES: { value: "store" },
@@ -2277,7 +2306,7 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
   const started = Date.now();
   let response = await RustWorker.prototype.fetch.call({ env: bound, ctx }, request);
   // The client's next request, on any isolate, reads at least up to these writes.
-  await database.rememberWrites();
+  if (session && database.seq > 0) await database.rememberWrites(bookmarkGroups(env, project, await writeKeys(request, response, project, ownKey)));
   const last = touched.get(project) ?? 0;
   if (Date.now() - last > TOUCH_INTERVAL_MS) {
     touched.set(project, Date.now());
