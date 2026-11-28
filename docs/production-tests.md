@@ -177,3 +177,32 @@ isolate was routed to D1 for up to a minute by isolates whose cached list of sto
 predated it, so its first key requests answered 401 (`/project/variables`, `/proxy/rules`).
 `953be2b2` routes each project by its own storage lookup (once a minute per isolate and
 project, 5 s for an unknown id).
+
+### 5.8 Raising one project's ceiling (2026-11-28, one tenant, 16 replicas at most)
+
+k6 ramp (`fixtures/load/k6-full.js`, `ramp`) on **one** store project; each row is a deployed
+commit. "Error-free to" is the last 30-second step under 0.1 % errors.
+
+| Commit | Change | Error-free to |
+|---|---|---|
+| `439d7cbff1` | read replicas, synchronous shipping in rounds | ~140 req/s |
+| `e0840f2736` | event tables stay on the primary; only changed columns applied | ~140 req/s (writes p50 2.6 s) |
+| `76daaf46` | one shipment chain per replica, bounded wait | ~320 req/s, but 401 right after a session (stale replica) |
+| `54d0f194ea` | read leases: linearizable replica reads | ~414 req/s, no stale read |
+| `38d8635a47` | realtime in its own object per project | **~541 req/s** |
+| `9fee38da2a` | record pages read in index order (0205) | ~465 req/s (same primary bound) |
+| `6f94c97940` | replicas scaled 4 → 16 with the read load | ~366 req/s: the ramp doubles each minute and replicas came in 1–2 minutes late |
+
+Other measurements on the same deployments:
+
+- writes alone (`rows.create`, 150 concurrent clients): **~230 a second, no error**, bounded by
+  the primary's durable commits, not its CPU (64 % busy);
+- the primary read ~1,400 rows per call before `7cf89776c4`: a record deletion's cascade
+  visited every record of the store (fixed, `sql-index-proof`);
+- a 25-row record page read 21,440 rows of an 8,000-row table before `9fee38da2a`, ~5,400 after
+  (the remaining 5,000 is the reference's capped `total`, `APP_LIMIT_COUNT`);
+- above the ceiling the store answers 503 with `Retry-After` (store errors now carry a D1 cause).
+
+The ceiling is the project's single primary (writes, the event queue consumer, shipping and lease
+renewals). Raising it further needs the writes split over several primaries (per-table sharding,
+`per-project-storage.md` §8).
