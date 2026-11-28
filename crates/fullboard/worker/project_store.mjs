@@ -530,11 +530,16 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       if (project) this.project = project;
       if (url.hostname === INTERNAL_HOST) return this.internal(url.pathname, request);
       const upgrade = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
-      if (upgrade || url.hostname === "realtime.internal") return this.realtimeFetch(request);
+      if (upgrade || url.hostname === "realtime.internal") {
+        const response = await this.realtimeFetch(request);
+        await this.replicate();
+        return response;
+      }
       const forwarded = new Request(request);
       forwarded.headers.delete("x-fullboard-store-project");
       if (this.consoleRequest(forwarded, url)) await this.refreshConsole();
       const response = await RustWorker.prototype.fetch.call({ env: this.env, ctx: this.ctx }, forwarded);
+      await this.replicate();
       this.ctx.waitUntil(this.ensureAlarm());
       if (response.status < 300 && request.method !== "GET" && request.method !== "HEAD") {
         this.ctx.waitUntil(this.syncProject().catch((error) => console.error(`Store project sync failed: ${error}`)));
@@ -582,6 +587,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
      */
     replicate() {
       const run = this.replicating.then(async () => {
+        if (this.isReplica()) return;
         const count = this.replicaCount();
         const shipped = this.sql.exec("SELECT shipped_seq FROM _replication").toArray()[0]?.shipped_seq ?? 0;
         const last = lastChange(this.sql);
@@ -719,6 +725,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
     async refreshConsoleFor(project) {
       this.learn(project);
       await this.refreshConsole();
+      await this.replicate();
     }
 
     /** After a request: the minute alarm, and after a write the shared project row. */
@@ -739,6 +746,12 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
 
     /** Requests only the Worker sends (`store.internal`): adoption and wipe. */
     async internal(path, request) {
+      const response = await this.internalRoute(path, request);
+      if (path !== "/wipe") await this.replicate();
+      return response;
+    }
+
+    async internalRoute(path, request) {
       if (path === "/adopt" && request.method === "POST") {
         const { project, tables } = await request.json();
         this.storage.transactionSync(() => {
@@ -819,20 +832,25 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       return this.realtime.fetch(request);
     }
 
-    webSocketMessage(ws, message) {
-      return this.realtime?.webSocketMessage(ws, message);
+    // Every entry point that may write ships its changes to the read replicas.
+    async webSocketMessage(ws, message) {
+      await this.realtime?.webSocketMessage(ws, message);
+      await this.replicate();
     }
 
-    webSocketClose(ws, code, reason, clean) {
-      return this.realtime?.webSocketClose(ws, code, reason, clean);
+    async webSocketClose(ws, code, reason, clean) {
+      await this.realtime?.webSocketClose(ws, code, reason, clean);
+      await this.replicate();
     }
 
-    webSocketError(ws, error) {
-      return this.realtime?.webSocketError(ws, error);
+    async webSocketError(ws, error) {
+      await this.realtime?.webSocketError(ws, error);
+      await this.replicate();
     }
 
     async alarm(info) {
       if (this.realtime?.alarm) await this.realtime.alarm(info);
+      await this.replicate();
       await this.drain();
       await this.cron();
       await this.scheduleAlarm();
@@ -855,6 +873,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       } catch (error) {
         console.error(`Store Cron failed: ${error}`);
       }
+      await this.replicate();
     }
 
     /** One alarm serves realtime re-authentication, queued work and the Cron. */
@@ -885,6 +904,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
             const due = this.sql.exec("SELECT id, body, attempts FROM _store_queue WHERE due_at_ms <= ? ORDER BY id LIMIT 20", Date.now()).toArray();
             if (due.length === 0) break;
             await this.runBatch(due);
+            await this.replicate();
           }
           const next = this.sql.exec("SELECT min(due_at_ms) AS at FROM _store_queue").one().at;
           if (next !== null) {

@@ -155,6 +155,17 @@ try {
   assert.equal(second.headers.get("x-appwrite-cache"), "hit", "the cached list was not served");
   passed("search_and_list_cache_from_replicas");
 
+  // Background work (the store's queue applies a column delete) reaches the replicas.
+  expect(await api("/tablesdb/db/tables/t/columns/n", { method: "DELETE" }), 204, "column delete");
+  let gone = false;
+  for (let attempt = 0; attempt < 100 && !gone; attempt += 1) {
+    const columns = expect(await api("/tablesdb/db/tables/t/columns"), 200, "columns");
+    gone = !columns.columns.some((column) => column.key === "n");
+    if (!gone) await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.ok(gone, "the queued column delete never reached the replicas");
+  passed("background_writes_reach_the_replicas");
+
   // Both replicas mirror the primary exactly.
   const namespace = await runtime.getDurableObjectNamespace("PROJECT_STORE");
   const count = (stub, method) =>
