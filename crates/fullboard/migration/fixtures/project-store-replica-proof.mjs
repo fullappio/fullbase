@@ -14,7 +14,10 @@
 //     primary: no replica holds one of their rows;
 //   - with replicas slower than their read lease (fault injection), a read
 //     sent straight to a replica, as from another isolate, still sees every
-//     write that has answered.
+//     write that has answered;
+//   - the replica count follows the read load (`_APP_STORE_REPLICAS_MIN`,
+//     `_APP_STORE_REPLICA_TARGET_RPS`): a read burst adds a replica, idleness
+//     retires it, and a retired replica refuses reads.
 //
 // Prerequisites: a built Worker bundle.
 //
@@ -223,6 +226,46 @@ try {
     }
   }
   passed("reads_from_any_isolate_see_every_answered_write");
+
+  // The replica count follows the read load: with at most two replicas, at
+  // least one, and five reads a second per replica, a burst of reads brings
+  // the second replica in (after its first copy), and once reads stop the
+  // count goes back to one. A read that lands on the retired replica is
+  // refused there and served by an active one.
+  await runtime.setOptions(
+    convertV4MiniflareOptions({
+      ...options,
+      bindings: { ...options.bindings, _APP_STORE_REPLICAS_MIN: "1", _APP_STORE_REPLICA_TARGET_RPS: "5", _APP_STORE_SCALE_DOWN_AFTER_MS: "2000" },
+    }),
+  );
+  const scaled = await runtime.getDurableObjectNamespace("PROJECT_STORE");
+  const primaryStore = () => scaled.get(scaled.idFromName("replicated"));
+  const activeNow = async () => (await primaryStore().runSql("replicated", [{ query: "SELECT 1", params: [] }], false, true)).replicas;
+  let peak = await activeNow();
+  const burstEnd = Date.now() + 14_000;
+  while (Date.now() < burstEnd) {
+    await Promise.all(Array.from({ length: 10 }, () => api("/tablesdb/db/tables/t/rows/r1")));
+    expect(await api("/tablesdb/db/tables/t/rows", { method: "POST", body: { rowId: `burst${Date.now()}`, data: { title: "burst" } } }), 201, "burst write");
+    peak = Math.max(peak, await activeNow());
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(peak, 2, `the read burst left ${peak} active replica(s)`);
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  let low = 2;
+  for (let attempt = 0; attempt < 20 && low !== 1; attempt += 1) {
+    expect(await api("/tablesdb/db/tables/t/rows", { method: "POST", body: { rowId: `calm${attempt}`, data: { title: "calm" } } }), 201, "calm write");
+    low = await activeNow();
+    await new Promise((resolve) => setTimeout(resolve, 2_100));
+  }
+  assert.equal(low, 1, `the idle project kept ${low} active replicas`);
+  // The retired replica's lease renewals are refused, naming the active count,
+  // so it cannot read again and writes stop waiting for it.
+  const renewal = await primaryStore().changesSince("replicated", 0, 1, { ready: true, reads: 0 });
+  assert.equal(renewal.retired, true, `the retired replica was offered ${JSON.stringify(renewal).slice(0, 200)}`);
+  assert.equal(renewal.replicas, 1, "the refusal names the active count");
+  assert.equal(renewal.lease, undefined, "the retired replica got a lease");
+  for (let i = 0; i < 10; i += 1) expect(await api("/tablesdb/db/tables/t/rows/r1"), 200, `read after scaling down ${i}`);
+  passed("replica_count_follows_the_read_load");
 
   console.log(JSON.stringify({ suite: "project-store-replica-proof", scope: "candidate", status: "passed", scenarios }));
 } finally {

@@ -2,7 +2,8 @@
 
 **Status:** decided by the owner on 2026-11-28 ("both, in order": D1 optimizations first,
 then per-project storage). Stages 1 to 5 are implemented and proven; on Cloudflare every new
-project gets its own store (§5).
+project gets its own store (§5), its requests run in the Worker (§6), and its reads are served
+by read replicas under leases, with realtime in its own object (§7). Measured ceilings: §8.
 
 ## 1. Why
 
@@ -92,3 +93,56 @@ usage, project lists) read the shared tables and aggregate store summaries pushe
 Risks: Durable Object request limits per object (one hot project is still one object), storage
 size per object (10 GB), joins between shared and store tables that the lint must find, and
 operational tooling (`fullboard-migration` operator modes read D1 today).
+
+## 6. Worker execution (2026-11-28)
+
+A store project's request runs the Rust handlers in the stateless Worker, which Cloudflare
+scales out on its own; only its SQL reaches the store, over Durable Object RPC (`runInWorker`,
+`RemoteD1`). The store stays the project's single writer but spends a statement's time per
+call instead of a request's handler time. `_APP_STORE_EXECUTION = object` restores the earlier
+mode (the store runs the handlers). A store claims and queues its own outbox rows in the call
+that wrote them (`publishOutbox`), so a write costs one call to the store, not three
+(`_APP_STORE_PUBLISHES`, set on the Worker's store binding only).
+
+## 7. Read replicas, leases and the realtime object (2026-11-28)
+
+`_APP_STORE_READ_REPLICAS = N` gives each store project N replica objects (`<project>#r<i>`).
+
+| Piece | Behaviour | Code |
+|---|---|---|
+| Change capture | triggers `_cc_<table>_{i,u,d}` log every changed row of a mirrored table in `_changelog` | `installChangeCapture` |
+| Primary-only tables | the event pipeline's tables (outbox, delivery log, function event origins and payloads, realtime ACL, delete plan) are not mirrored; a statement naming one runs on the primary. They were 8 of the 9 rows a row update shipped | `PRIMARY_ONLY_TABLES` |
+| Shipping | each replica has its own chain; a shipment carries the current state of each changed row, shared by replicas at the same position and bounded to 2,000 log entries | `replicate`, `shipTo`, `shipment` |
+| Applying | a replica writes only the columns that changed; its tables carry no foreign key (its first copy is paged while the primary writes) | `applyRows`, `rebuildReplicaSchema` |
+| Routing | every read-only statement of any request goes to a random replica; writes and mixed batches go to the primary | `readOnly`, `RemoteD1` |
+| Consistency | a shipment that reaches the primary's position grants a read lease (`_APP_STORE_REPLICA_LEASE_MS`, 1 s in production, 250 ms by default). A replica reads only within its lease less 50 ms and otherwise renews it from the primary, which also returns what it lacks. A write waits, per replica, for its shipment or for the end of the last lease granted before it, so a read from any isolate sees every write that has answered; a slow replica delays a write by at most one lease. A restarted primary treats every replica as leased for one lease. Reads also name the log position their own request reached | `grant`, `leaseDeadline`, `leased`, `renew` |
+| Scaling | `_APP_STORE_READ_REPLICAS` is the maximum. With `_APP_STORE_REPLICAS_MIN` below it, the primary counts the reads its replicas report (with each acknowledgement and renewal) and keeps enough replicas for `_APP_STORE_REPLICA_TARGET_RPS` reads a second each, with 25 % headroom: a new replica takes its first copy before readers are told about it, the count goes down after a minute below it (`_APP_STORE_SCALE_DOWN_AFTER_MS`), a retired replica is refused leases and refuses reads, and the Worker, which learns the active count from every answer, reads again on an active replica (replica 0 last). Production: 2 to 16 replicas, 100 reads a second each | `rescale`, `replicaLimits`, `RemoteD1.read` |
+| Realtime | a store project's sockets live in `ProjectRealtime` (`PROJECT_REALTIME`), the Rust `Realtime` class over the store (reads on a replica, writes and event tables on the primary), as `REALTIME` does on D1 | `projectRealtimeClass`, `RealtimeRoute` |
+
+Evidence: `project-store-replica-proof.mjs` (every write visible to the next read; replicas
+mirror the primary; event tables stay on the primary; with replicas slower than a lease, a read
+sent straight to a replica still sees every answered write, and the scenario fails when the
+write does not wait for leases; a read burst adds a replica and idleness retires it, whose
+renewals are then refused). `project-store-routing-proof.mjs` opens a socket through the
+real entry and receives a row event from `ProjectRealtime`.
+
+Diagnostics: `_APP_STORE_TIMING = enabled` adds `x-fullboard-store-timing` (calls, milliseconds
+and rows read on the primary and on the replica, before the response); `_APP_STORE_SQL_PROFILE
+= <rows>` logs the text of every store statement that reads at least that many rows (no bound
+values).
+
+## 8. Per-project ceilings on Cloudflare and what bounds them
+
+`production-tests.md` §5.8 has the runs. The k6 mix is about 72 % reads and 28 % writes, with
+a realtime socket, on one project with 16 replicas.
+
+| Bound | Measured | Cause |
+|---|---|---|
+| Error-free mix, one project | from ~140 req/s (morning) to ~541 req/s | each step in §5.8 |
+| Writes alone (rows.create, closed loop) | ~230 a second, no error | the primary's durable commit: every answer waits for its write to be confirmed, so a single writer's throughput is bounded even below full CPU |
+| Primary CPU per write in the mix | about 2–3 ms | SQL, change capture, shipping, the queue consumer (wasm) |
+| Reads | grow with replicas | each replica serves its share; its answers also wait for its own durable applies |
+
+What remains to raise one project's ceiling further: splitting a project's writes over several
+primaries (per-table sharding, owner decision of 2026-11-28). The replica count already follows
+the read load (§7).
