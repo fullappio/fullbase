@@ -7,7 +7,7 @@ First deployment of the frozen candidate to Cloudflare, approved by the owner.
 | Account | Mabza (`<account-id>`), Wrangler OAuth login (device grant) |
 | Candidate | `3dcefc20ea28d5f53ce1a53c8f6fb285063a1717`, frozen and verified (`candidate-freeze.md`) |
 | Bundle | `build/index_bg.wasm` SHA-256 `60fbacafbee45f78d87c6abcec3e6733fb2ba308110ae375f5cc8c0633bbff75` — deployed from the frozen candidate directory, not rebuilt |
-| URL | https://fullboard.mbza.workers.dev (`workers_dev = true`, no custom domain yet) |
+| URL | https://api.mabza.dev (custom domain since 2026-11-28); https://fullboard.mbza.workers.dev stays reachable |
 | Worker version | `b005ef0f-5c21-4160-9a0b-2a78ee00f87c` |
 | D1 | `fullboard-platform` (`<d1-database-id>`), 132 migrations applied remotely |
 | R2 | `fullboard-files`, `-functions`, `-sites`, `-builds`, `-avatars` |
@@ -25,10 +25,8 @@ bundle is uploaded as-is) and replaces the `-local` resource names and the place
 geolocation; `GET /v1/locale/countries` 200; guest `GET /v1/account` and `/v1/health/db` 401
 `general_unauthorized_scope`; HSTS, CORS and `X-Fallback-Cookies` exposure headers present.
 
-**Not configured yet (owner decisions):** `AUTH_EMAIL_FROM` (mail routes answer 503 until a
-verified Email Sending sender is set) and a custom domain. The console accepts one root
-account: the first sign-up on the public URL becomes the owner, so the owner should sign up
-immediately at https://fullboard-console.mbza.workers.dev/sign-up.
+**Configured on 2026-11-28 (owner decision):** `AUTH_EMAIL_FROM = no-reply@mabza.dev` and the
+custom domains; see "Custom domains and e-mail" below.
 
 **Rollback.** `wrangler rollback` to a previous version id from `wrangler deployments list
 --config wrangler.production.toml`; the D1 schema is forward-only (fix-forward migrations).
@@ -126,3 +124,21 @@ Run of 2026-11-27: 7/7 steps passed; screenshots and `report.md` in
 | 07 session cookie | the API cookie is sent from the Console origin (third-party cookies blocked); 401 for the unknown session, no `X-Fallback-Cookies` |
 
 This is candidate evidence on production, not a parity claim.
+
+## Custom domains and e-mail — 2026-11-28
+
+Owner decision: the account's `mabza.dev` zone carries the API, the Console and the auth e-mails.
+
+| Item | Setting |
+|---|---|
+| API | Worker custom domain `api.mabza.dev` → `fullboard` (also in the production config's `routes`); `fullboard.mbza.workers.dev` stays reachable |
+| Console | Worker custom domain `console.mabza.dev` → `fullboard-console`, rebuilt with `VITE_APPWRITE_ENDPOINT=https://api.mabza.dev/v1` |
+| API secrets | `_APP_DOMAIN=api.mabza.dev`, `_APP_CONSOLE_DOMAIN=console.mabza.dev`, `_APP_CONSOLE_URL=https://console.mabza.dev`, `_APP_CONSOLE_HOSTNAMES=console.mabza.dev,fullboard-console.mbza.workers.dev` |
+| E-mail | Cloudflare Email Service sending domain `mabza.dev` (DKIM `cf-bounce`, return path `cf-bounce.mabza.dev`, DMARC `p=reject`; DNS status without error); recipient mode `arbitrary`, 1,000 a day at start; `AUTH_EMAIL_FROM = no-reply@mabza.dev` on the existing `AUTH_EMAIL` binding |
+
+Checks after the change: CORS preflight from `https://console.mabza.dev` 204 with credentials;
+API smoke **86/86** against `api.mabza.dev`; Console journeys 6/6 with 33 screenshots on
+`console.mabza.dev` (realtime on `wss://api.mabza.dev`, `/tmp/opencode/prod-domain-2029/console/`);
+a password-recovery e-mail for the Console account was delivered by the minute Cron and counted
+by Cloudflare Email Sending (`sent: 1`).
+

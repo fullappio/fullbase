@@ -34,9 +34,12 @@
 >   33 captures (`/tmp/opencode/prod-final3-1709/console/`), rapports k6 en capture
 >   (`/tmp/opencode/k6-shots/`).
 > - **Migrations D1 :** 136 fichiers (0205 : séquence des lignes indexée).
-> - **Reste ouvert :** découpage des grosses tables sur plusieurs magasins pour dépasser
->   ~600 req/s sur un seul projet (non commencé) ; domaine personnalisé et envoi d'e-mails (non
->   configurés par décision).
+> - **Domaines et e-mails (28 novembre, décision du propriétaire) :** API `https://api.mabza.dev`,
+>   Console `https://console.mabza.dev`, e-mails depuis `no-reply@mabza.dev` (Cloudflare Email
+>   Service) ; fumée API 86/86, parcours Console 6/6 sur les nouveaux domaines, un e-mail de
+>   récupération envoyé ([`production-deployment.md`](production-deployment.md)).
+> - **Limite assumée :** ~614 req/s et ~230 écritures/s par table pour un seul projet ; le
+>   découpage des tables a été proposé et décliné par le propriétaire (LIM-94).
 >
 > Le reste de ce document est un instantané antérieur (25 novembre) conservé pour l'historique.
 
