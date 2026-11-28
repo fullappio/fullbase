@@ -26,6 +26,10 @@ function d1Row(row) {
   return row;
 }
 
+// `_APP_STORE_SQL_PROFILE=<rows>`: log every store statement that reads at
+// least that many rows (diagnostics; off by default).
+let profileRows = 0;
+
 class D1PreparedStatement {
   constructor(database, query, params = []) {
     this.database = database;
@@ -42,6 +46,9 @@ class D1PreparedStatement {
     const sql = this.database.sql;
     const cursor = sql.exec(this.query, ...this.params);
     const results = cursor.toArray().map(d1Row);
+    if (profileRows > 0 && cursor.rowsRead >= profileRows) {
+      console.log(JSON.stringify({ event: "store_sql", rows_read: cursor.rowsRead, rows_written: cursor.rowsWritten, query: this.query.replace(/\s+/g, " ").slice(0, 300) }));
+    }
     const status = sql.exec("SELECT changes() AS changes, last_insert_rowid() AS id").one();
     return {
       success: true,
@@ -597,6 +604,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       this.storage = ctx.storage;
       this.sql = ctx.storage.sql;
       const schema = typeof migrations === "function" ? migrations(env) : migrations;
+      profileRows = Math.max(0, Number(env._APP_STORE_SQL_PROFILE ?? 0) || 0);
       ctx.blockConcurrencyWhile(async () => {
         applyMigrations(this.storage, schema);
         this.sql.exec(
