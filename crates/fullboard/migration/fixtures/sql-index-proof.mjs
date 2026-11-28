@@ -600,6 +600,14 @@ const sweeps = [
     index: /platform_outbox_project_pending/,
   },
   {
+    // project_store.mjs `storeProjects`: the store projects, once a minute per isolate (0203).
+    name: "store.projects",
+    sql: `SELECT id FROM platform_projects WHERE storage = 'store'`,
+    table: "platform_projects",
+    index: /platform_projects_storage/,
+    mode: "index-scan",
+  },
+  {
     // events.rs `publish_pending`: the Cron recovery of unclaimed or stale claims.
     name: "events.publish_pending",
     sql: `UPDATE platform_outbox SET published_at_ms = 400000

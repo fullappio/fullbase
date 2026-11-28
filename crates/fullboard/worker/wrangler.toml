@@ -104,3 +104,18 @@ class_name = "MqttBroker"
 [[migrations]]
 tag = "mqtt-v1"
 new_sqlite_classes = ["MqttBroker"]
+
+# One SQLite Durable Object per `store` project (docs/per-project-storage.md).
+[[durable_objects.bindings]]
+name = "PROJECT_STORE"
+class_name = "ProjectStore"
+
+[[migrations]]
+tag = "project-store-v1"
+new_sqlite_classes = ["ProjectStore"]
+
+# project_store.mjs applies the D1 migrations to each store: bundle them as text.
+[[rules]]
+type = "Text"
+globs = ["migrations/*.sql"]
+fallthrough = true

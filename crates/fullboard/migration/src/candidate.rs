@@ -22,7 +22,9 @@ const VERSION: u32 = 1;
 const REQUIRED: &[&str] = &[
     "Cargo.lock",
     "entry.mjs",
+    "project_store.mjs",
     "runtime_catalog.jsonl",
+    "store_migrations.mjs",
     "wrangler.toml",
     "build/graphql.rs",
     "build/index.js",

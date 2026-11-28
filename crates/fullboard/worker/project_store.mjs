@@ -147,6 +147,141 @@ export function applyMigrations(storage, migrations) {
   }
 }
 
+const INTERNAL_HOST = "store.internal";
+const STORE_SET_TTL_MS = 60_000;
+const CONSOLE_TABLES = ["platform_projects", "platform_teams", "platform_users", "platform_memberships", "platform_sessions"];
+
+/** Columns a row can be inserted with (no generated column). */
+function insertableColumns(sql, table) {
+  return sql
+    .exec(`SELECT name, type, hidden FROM pragma_table_xinfo('${table}')`)
+    .toArray()
+    .filter((column) => column.hidden === 0);
+}
+
+/** Insert D1 rows (BLOBs arrive as byte arrays) into a store table. */
+function insertRows(sql, table, rows) {
+  if (rows.length === 0) return;
+  const columns = insertableColumns(sql, table);
+  const names = new Set(columns.map((column) => column.name));
+  const blobs = new Set(columns.filter((column) => /BLOB/i.test(column.type)).map((column) => column.name));
+  for (const row of rows) {
+    const keys = Object.keys(row).filter((key) => names.has(key));
+    const values = keys.map((key) => (blobs.has(key) && Array.isArray(row[key]) ? new Uint8Array(row[key]).buffer : row[key]));
+    sql.exec(`INSERT INTO "${table}" (${keys.map((key) => `"${key}"`).join(",")}) VALUES (${keys.map(() => "?").join(",")})`, ...values);
+  }
+}
+
+let storeSet = null;
+let storeSetAt = 0;
+
+/** The store projects, read from D1 at most once a minute per isolate. */
+async function storeProjects(env) {
+  if (storeSet && Date.now() - storeSetAt < STORE_SET_TTL_MS) return storeSet;
+  const rows = await env.PLATFORM.prepare("SELECT id FROM platform_projects WHERE storage = 'store'").all();
+  storeSet = new Set((rows.results ?? []).map((row) => row.id));
+  storeSetAt = Date.now();
+  return storeSet;
+}
+
+/**
+ * The store project a request belongs to, or null for the shared D1 path. A
+ * project-scoped request names its project in `X-Appwrite-Project` (or the
+ * realtime `project` parameter); a console request manages one through
+ * `/v1/projects/{id}/…` or `/v1/organization/projects/{id}/…`. A project's own deletion stays on the D1 path, which
+ * owns the organization listing; the store is wiped after it (`afterShared`).
+ */
+/** Hosts only the Worker uses to reach its objects; a client request for one is refused. */
+export function internalHost(request) {
+  const host = new URL(request.url).hostname;
+  return host === INTERNAL_HOST || host === "realtime.internal";
+}
+
+export async function storeTarget(request, env) {
+  if (!env.PROJECT_STORE) return null;
+  const url = new URL(request.url);
+  let project = request.headers.get("x-appwrite-project") || url.searchParams.get("project") || "";
+  const managed = url.pathname.match(/^\/v1\/(?:organization\/)?projects\/([^/]+)(\/.*)?$/);
+  if ((project === "console" || project === "") && managed) {
+    if (!managed[2] && request.method === "DELETE") return null;
+    project = decodeURIComponent(managed[1]);
+  }
+  if (!project || project === "console") return null;
+  const projects = await storeProjects(env);
+  return projects.has(project) ? project : null;
+}
+
+function storeStub(env, project) {
+  return env.PROJECT_STORE.get(env.PROJECT_STORE.idFromName(project));
+}
+
+/** Forward a request to its project's store. */
+export function forwardToStore(env, project, request) {
+  const forwarded = new Request(request);
+  forwarded.headers.set("x-fullboard-store-project", project);
+  return storeStub(env, project).fetch(forwarded);
+}
+
+/**
+ * After a response on the shared D1 path: a new project is adopted by its store
+ * when `_APP_PROJECT_STORAGE` is `store`, and a deleted store project's object
+ * is wiped.
+ */
+export async function afterShared(env, request, response) {
+  if (!env.PROJECT_STORE || response.status >= 300) return response;
+  const url = new URL(request.url);
+  const creation = url.pathname === "/v1/projects" || url.pathname === "/v1/organization/projects";
+  if (request.method === "POST" && creation) {
+    const body = await response.clone().json();
+    if (newProjectsInStores(env, body.$id)) await adopt(env, body.$id);
+  }
+  const deleted = request.method === "DELETE" && url.pathname.match(/^\/v1\/(?:organization\/)?projects\/([^/]+)$/);
+  if (deleted) {
+    const project = decodeURIComponent(deleted[1]);
+    if ((await storeProjects(env)).has(project)) {
+      await storeStub(env, project).fetch(new Request(`https://${INTERNAL_HOST}/wipe`, { method: "POST", headers: { "x-fullboard-store-project": project } }));
+      storeSet?.delete(project);
+    }
+  }
+  return response;
+}
+
+/**
+ * `_APP_PROJECT_STORAGE`: `d1` (default) keeps new projects in the shared D1,
+ * `store` puts every new project in its own store, and `prefix:<text>` only
+ * new projects whose id starts with `<text>` (a staged rollout).
+ */
+function newProjectsInStores(env, project) {
+  const mode = String(env._APP_PROJECT_STORAGE ?? "d1");
+  if (mode === "store") return true;
+  return mode.startsWith("prefix:") && mode.length > 7 && String(project).startsWith(mode.slice(7));
+}
+
+/** Move a new project's rows from D1 into its store and flag it. */
+async function adopt(env, project) {
+  const tables = await env.PLATFORM.prepare(
+    `SELECT m.name FROM sqlite_master m
+     WHERE m.type = 'table' AND m.name LIKE 'platform_%'
+       AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) c WHERE c.name = 'project_id')`,
+  ).all();
+  const payload = { project: (await env.PLATFORM.prepare("SELECT * FROM platform_projects WHERE id = ?1").bind(project).all()).results, tables: {} };
+  for (const { name } of tables.results) {
+    const rows = (await env.PLATFORM.prepare(`SELECT * FROM "${name}" WHERE project_id = ?1`).bind(project).all()).results;
+    if (rows.length > 0) payload.tables[name] = rows;
+  }
+  const response = await storeStub(env, project).fetch(
+    new Request(`https://${INTERNAL_HOST}/adopt`, {
+      method: "POST",
+      headers: { "x-fullboard-store-project": project, "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  );
+  if (!response.ok) throw new Error(`store adoption of ${project} failed: ${response.status} ${await response.text()}`);
+  const deletions = Object.keys(payload.tables).map((name) => env.PLATFORM.prepare(`DELETE FROM "${name}" WHERE project_id = ?1`).bind(project));
+  await env.PLATFORM.batch([env.PLATFORM.prepare("UPDATE platform_projects SET storage = 'store' WHERE id = ?1").bind(project), ...deletions]);
+  storeSet?.add(project);
+}
+
 /**
  * The store's `EVENTS` binding. A store's outbox ids, schema jobs and function
  * executions exist only in its own SQLite, so its asynchronous work cannot go
@@ -221,6 +356,8 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null) {
           "CREATE TABLE IF NOT EXISTS _store_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL, due_at_ms INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)",
         );
       });
+      this.shared = env.PLATFORM;
+      this.consoleFingerprint = null;
       this.env = Object.create(env, {
         PLATFORM: { value: new D1Database(this.storage) },
         EVENTS: { value: new WorkerQueue(this) },
@@ -231,9 +368,93 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null) {
     }
 
     async fetch(request) {
+      const url = new URL(request.url);
+      const project = request.headers.get("x-fullboard-store-project");
+      if (project) this.project = project;
+      if (url.hostname === INTERNAL_HOST) return this.internal(url.pathname, request);
       const upgrade = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
-      if (upgrade || new URL(request.url).hostname === "realtime.internal") return this.realtimeFetch(request);
-      return RustWorker.prototype.fetch.call({ env: this.env, ctx: this.ctx }, request);
+      if (upgrade || url.hostname === "realtime.internal") return this.realtimeFetch(request);
+      const forwarded = new Request(request);
+      forwarded.headers.delete("x-fullboard-store-project");
+      if (this.consoleRequest(forwarded, url)) await this.refreshConsole();
+      const response = await RustWorker.prototype.fetch.call({ env: this.env, ctx: this.ctx }, forwarded);
+      if (response.status < 300 && request.method !== "GET" && request.method !== "HEAD") {
+        this.ctx.waitUntil(this.syncProject().catch((error) => console.error(`Store project sync failed: ${error}`)));
+      }
+      return response;
+    }
+
+    /** A console session acting on this project: the console header or admin mode. */
+    consoleRequest(request, url) {
+      return (
+        request.headers.get("x-appwrite-project") === "console" ||
+        request.headers.get("x-appwrite-mode") === "admin" ||
+        url.searchParams.get("mode") === "admin"
+      );
+    }
+
+    /** Requests only the Worker sends (`store.internal`): adoption and wipe. */
+    async internal(path, request) {
+      if (path === "/adopt" && request.method === "POST") {
+        const { project, tables } = await request.json();
+        this.storage.transactionSync(() => {
+          insertRows(this.sql, "platform_projects", project);
+          for (const [table, rows] of Object.entries(tables)) insertRows(this.sql, table, rows);
+        });
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/wipe" && request.method === "POST") {
+        await this.storage.deleteAll();
+        return new Response(null, { status: 204 });
+      }
+      return new Response("Not found", { status: 404 });
+    }
+
+    /**
+     * The console identity rows the admin grant and the console session read
+     * (`project::GRANTED`, `session::resolve`), copied from D1 for this
+     * project's organization, rewritten only when they changed.
+     */
+    async refreshConsole() {
+      if (!this.project) return;
+      const team = this.sql
+        .exec("SELECT coalesce(json_extract(project_metadata, '$.teamId'), '') AS team FROM platform_projects WHERE id = ?", this.project)
+        .toArray()[0]?.team;
+      if (!team) return;
+      const members = "SELECT user_id FROM platform_memberships WHERE project_id = 'console' AND team_id = ?1";
+      const [projects, teams, memberships, users, sessions] = await this.shared.batch([
+        this.shared.prepare("SELECT * FROM platform_projects WHERE id = 'console'"),
+        this.shared.prepare("SELECT * FROM platform_teams WHERE project_id = 'console' AND id = ?1").bind(team),
+        this.shared.prepare("SELECT * FROM platform_memberships WHERE project_id = 'console' AND team_id = ?1").bind(team),
+        this.shared.prepare(`SELECT * FROM platform_users WHERE project_id = 'console' AND id IN (${members})`).bind(team),
+        this.shared.prepare(
+          `SELECT * FROM platform_sessions WHERE project_id = 'console' AND user_id IN (${members}) AND expires_at_ms >= ?2`,
+        ).bind(team, Date.now()),
+      ]);
+      const rows = { platform_projects: projects.results, platform_teams: teams.results, platform_users: users.results, platform_memberships: memberships.results, platform_sessions: sessions.results };
+      const fingerprint = JSON.stringify(rows);
+      if (fingerprint === this.consoleFingerprint) return;
+      this.storage.transactionSync(() => {
+        for (const table of [...CONSOLE_TABLES].reverse()) {
+          this.sql.exec(`DELETE FROM "${table}" WHERE ${table === "platform_projects" ? "id" : "project_id"} = 'console'`);
+        }
+        for (const table of CONSOLE_TABLES) insertRows(this.sql, table, rows[table]);
+      });
+      this.consoleFingerprint = fingerprint;
+    }
+
+    /** Keep the shared row (organization listings, routing) equal to the store's. */
+    async syncProject() {
+      if (!this.project) return;
+      const row = this.sql.exec("SELECT * FROM platform_projects WHERE id = ?", this.project).toArray()[0];
+      if (!row) return;
+      const columns = insertableColumns(this.sql, "platform_projects")
+        .map((column) => column.name)
+        .filter((name) => name !== "id" && name !== "storage" && name in row);
+      await this.shared
+        .prepare(`UPDATE platform_projects SET ${columns.map((name, index) => `"${name}" = ?${index + 2}`).join(", ")} WHERE id = ?1`)
+        .bind(this.project, ...columns.map((name) => (row[name] instanceof ArrayBuffer ? new Uint8Array(row[name]) : row[name])))
+        .run();
     }
 
     realtimeFetch(request) {

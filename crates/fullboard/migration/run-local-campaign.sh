@@ -186,6 +186,7 @@ AUTO_MJS=(
   project-routes-proof
   project-scoped-ids-proof
   project-store-proof
+  project-store-routing-proof
   project-transfers-proof
   realtime-edges-proof
   record-relations-proof
@@ -316,6 +317,7 @@ SELF_MIGRATING_MJS=(
   project-routes-proof
   project-scoped-ids-proof
   project-store-proof
+  project-store-routing-proof
   realtime-edges-proof
   record-upsert-reference-proof
   session-refresh-proof
@@ -547,7 +549,7 @@ build_argv() {
     realtime-edges-proof|record-upsert-reference-proof|session-lifecycle-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_root" "$BINARY")
       ;;
-    abuse-proof|abuse-writes-proof|access-proof|catalog-schema-proof|account-router-proof|console-admin-proof|console-admin-access-proof|console-key-proof|cors-proof|impersonation-proof|jwt-jwks-proof|permissions-proof|worker-delivery-proof|messaging-delivery-hardening-proof|messaging-providers-proof|mock-routes-proof|origin-proof|presences-mqtt-proof|project-platform-proof|project-routes-proof|project-scoped-ids-proof|project-store-proof|users-admin-proof|users-sessions-proof|vcs-proof|worker-scheduler-proof)
+    abuse-proof|abuse-writes-proof|access-proof|catalog-schema-proof|account-router-proof|console-admin-proof|console-admin-access-proof|console-key-proof|cors-proof|impersonation-proof|jwt-jwks-proof|permissions-proof|worker-delivery-proof|messaging-delivery-hardening-proof|messaging-providers-proof|mock-routes-proof|origin-proof|presences-mqtt-proof|project-platform-proof|project-routes-proof|project-scoped-ids-proof|project-store-proof|project-store-routing-proof|users-admin-proof|users-sessions-proof|vcs-proof|worker-scheduler-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_root")
       ;;
     *)
