@@ -1130,11 +1130,17 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
      * Worker picks from. A replica scaled away refuses the read
      * (`replica retired`), and the Worker reads on an active one.
      */
-    async readSql(project, statements, minSeq = 0, index, withMeta = false) {
+    async readSql(project, statements, minSeq = 0, index, withMeta = false, behindMs = null) {
       this.learn(project);
       if (Number.isInteger(index)) this.index = index;
       this.reads = (this.reads ?? 0) + 1;
       await this.ensureReplica();
+      // `behindMs` (session consistency): a replica still behind the client's
+      // bookmark after that long says so, and the Worker reads on the primary.
+      if (this.appliedSeq() < minSeq && behindMs !== null) {
+        await this.reach(minSeq, behindMs, false);
+        if (this.appliedSeq() < minSeq) return { behind: true };
+      }
       if (this.appliedSeq() < minSeq) await this.reach(minSeq);
       if (!this.leased()) await this.renew();
       if (this.retired) throw new Error(`replica retired: ${this.replicas ?? 0}`);
@@ -1142,7 +1148,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       return withMeta ? { results, replicas: this.replicas } : results;
     }
 
-    async reach(seq) {
+    async reach(seq, waitMs = FENCE_WAIT_MS, pull = true) {
       this.waiters ??= new Set();
       let waiter;
       const shipped = new Promise((resolve) => {
@@ -1150,10 +1156,10 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         this.waiters.add(waiter);
       });
       let timer;
-      await Promise.race([shipped, new Promise((resolve) => (timer = setTimeout(resolve, FENCE_WAIT_MS)))]);
+      await Promise.race([shipped, new Promise((resolve) => (timer = setTimeout(resolve, waitMs)))]);
       clearTimeout(timer);
       this.waiters.delete(waiter);
-      if (this.appliedSeq() < seq) await this.catchUp();
+      if (pull && this.appliedSeq() < seq) await this.catchUp();
     }
 
     setApplied(seq) {
@@ -1905,9 +1911,12 @@ export class RemoteD1 {
       if (attempt === 2) this.chosen = this.replicaAt(0);
       const { index, stub } = this.replica();
       try {
-        const { results, replicas } = await stub.readSql(this.project, statements, await this.seen(), index, true);
-        this.learnReplicas(replicas);
-        return results;
+        const behindMs = this.bookmarks ? SESSION_BEHIND_MS : null;
+        const answer = await stub.readSql(this.project, statements, await this.seen(), index, true, behindMs);
+        // A replica behind this client's bookmark: the primary has its writes.
+        if (answer.behind) return this.write(statements, false);
+        this.learnReplicas(answer.replicas);
+        return answer.results;
       } catch (error) {
         // A replica scaled away names the active count: read on one of those.
         const retired = /replica retired: (\d+)/.exec(String(error?.message ?? error));
@@ -2102,6 +2111,8 @@ export function projectRealtimeClass(Realtime, Base = Object) {
 // ---- Session bookmarks (docs/per-project-storage.md §7) ---------------------
 
 const BOOKMARK_OBJECTS = 32;
+// How long a session read waits for a replica to reach its bookmark before reading on the primary.
+const SESSION_BEHIND_MS = 25;
 const BOOKMARK_KEYS_KEPT = 200_000;
 
 /**
