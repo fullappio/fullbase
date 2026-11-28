@@ -207,6 +207,11 @@ production settings `79864bd9`): **error-free to ~614 req/s**, 0.05 % at ~637 an
 peak: every k6 auth client signs in as the same user, and the reference keeps at most 10 sessions
 per user, deleting the oldest. Report screenshot: `/tmp/opencode/k6-shots/k6-strict16-1646.png`.
 
+Replica autoscaling on the same code (`cf56f78aa5`), 4 to 16 replicas at 40 reads a second
+each: error-free to ~449 req/s, then 503s while new replicas took their first copy at the next
+step of the ramp (load doubling each minute). Production keeps 16 replicas
+(`_APP_STORE_REPLICAS_MIN = 16`); autoscaling saves replica traffic at rest, not peak capacity.
+
 Session consistency did not raise the mix's ceiling: with writes no longer waiting, replicas
 were behind their clients' bookmarks more often, and the pulls and fallbacks went back to the
 single primary. Production was set back to strict consistency with 16 replicas
