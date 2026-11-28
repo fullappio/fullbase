@@ -1656,7 +1656,7 @@ export class RemoteD1 {
     this.readStub = readStub;
     this.readIndex = readIndex;
     // Calls and milliseconds per target, for `_APP_STORE_TIMING`.
-    this.calls = { primary: 0, primaryMs: 0, replica: 0, replicaMs: 0 };
+    this.calls = { primary: 0, primaryMs: 0, primaryRows: 0, replica: 0, replicaMs: 0, replicaRows: 0 };
     this.seq = 0;
   }
 
@@ -1674,10 +1674,12 @@ export class RemoteD1 {
 
   async counted(replica, call) {
     const started = Date.now();
+    const target = replica ? "replica" : "primary";
     try {
-      return await storeCall(call);
+      const results = await storeCall(call);
+      for (const result of Array.isArray(results) ? results : []) this.calls[`${target}Rows`] += result?.meta?.rows_read ?? 0;
+      return results;
     } finally {
-      const target = replica ? "replica" : "primary";
       this.calls[target] += 1;
       this.calls[`${target}Ms`] += Date.now() - started;
     }
@@ -1796,9 +1798,12 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
   }
   if (String(env._APP_STORE_TIMING ?? "") === "enabled") {
     // Statement calls the request made before answering (not its waitUntil work).
-    const { primary, primaryMs, replica, replicaMs } = database.calls;
+    const { primary, primaryMs, primaryRows, replica, replicaMs, replicaRows } = database.calls;
     response = new Response(response.body, response);
-    response.headers.set("x-fullboard-store-timing", `primary=${primary};primary_ms=${primaryMs};replica=${replica};replica_ms=${replicaMs};total_ms=${Date.now() - started}`);
+    response.headers.set(
+      "x-fullboard-store-timing",
+      `primary=${primary};primary_ms=${primaryMs};primary_rows=${primaryRows};replica=${replica};replica_ms=${replicaMs};replica_rows=${replicaRows};total_ms=${Date.now() - started}`,
+    );
   }
   return response;
 }
