@@ -1,6 +1,14 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import RustWorker, { MqttBroker, Realtime } from "./build/worker/shim.mjs";
-import { afterShared, forwardToStore, internalHost, projectStoreClass, storeTarget } from "./project_store.mjs";
+import {
+  afterShared,
+  forwardToStore,
+  internalHost,
+  migrateStores,
+  migratingResponse,
+  projectStoreClass,
+  storeTarget,
+} from "./project_store.mjs";
 import storeMigrations from "./store_migrations.mjs";
 
 export { MqttBroker, Realtime };
@@ -23,9 +31,16 @@ export class AppwriteApi extends RustWorker {
       request = new Request(request, { headers: withoutStoreHeader(request.headers) });
     }
     if (internalHost(request)) return new Response("Not found", { status: 404 });
-    const project = await storeTarget(request, this.env);
-    if (project) return forwardToStore(this.env, project, request);
+    const target = await storeTarget(request, this.env);
+    if (target?.state === "migrating") return migratingResponse();
+    if (target) return forwardToStore(this.env, target.project, request);
     return afterShared(this.env, request, await super.fetch(request));
+  }
+
+  async scheduled(event) {
+    await super.scheduled(event);
+    // Queued moves of existing projects into their stores, one bounded step a minute.
+    await migrateStores(this.env).catch((error) => console.error(`Store migrations: ${error}`));
   }
 }
 

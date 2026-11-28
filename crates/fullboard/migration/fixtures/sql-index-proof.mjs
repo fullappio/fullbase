@@ -608,6 +608,22 @@ const sweeps = [
     mode: "index-scan",
   },
   {
+    // project_store.mjs `storeProjects`: projects answering 503 while they move (0204).
+    name: "store.migrating",
+    sql: `SELECT project_id AS id FROM platform_store_migrations WHERE state IN ('draining', 'copying', 'switching')`,
+    table: "platform_store_migrations",
+    index: /platform_store_migrations_blocking/,
+    mode: "index-scan",
+  },
+  {
+    // project_store.mjs `migrateStores`: the oldest unfinished move (0204).
+    name: "store.migrations_open",
+    sql: `SELECT * FROM platform_store_migrations WHERE state NOT IN ('done', 'failed') ORDER BY updated_at_ms LIMIT 1`,
+    table: "platform_store_migrations",
+    index: /platform_store_migrations_open/,
+    mode: "index-scan",
+  },
+  {
     // events.rs `publish_pending`: the Cron recovery of unclaimed or stale claims.
     name: "events.publish_pending",
     sql: `UPDATE platform_outbox SET published_at_ms = 400000

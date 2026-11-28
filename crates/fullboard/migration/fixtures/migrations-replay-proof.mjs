@@ -66,7 +66,8 @@ const sources = migrationFiles.map((file) => ({ file, sql: readFileSync(resolve(
 // Measured on 2026-11-25 over the 131 migrations in the tree; 0201 (2026-11-26)
 // redefines one view and adds no object, so only the file count moved; 0202
 // (2026-11-27) adds a column and the `platform_outbox_project_pending` index; 0203
-// (2026-11-28) the `storage` column and its partial index. `platform_record_search`
+// (2026-11-28) the `storage` column and its partial index; 0204 the store
+// migration ledger and its two partial indexes. `platform_record_search`
 // is external-content since 0132, so it creates four shadow tables and the other
 // twelve FTS5 tables five each (64 in total). Update these numbers with the
 // migration that changes the schema; a mismatch means the replay no longer
@@ -81,13 +82,13 @@ const sources = migrationFiles.map((file) => ({ file, sql: readFileSync(resolve(
 }
 
 const EXPECTED = {
-  migrations: 134,
-  plainTables: 155,
+  migrations: 135,
+  plainTables: 156,
   ftsTables: 13,
   shadowTables: 64,
   views: 22,
   triggers: 183,
-  indexes: 226,
+  indexes: 228,
 };
 
 // Migrations whose statements are written to survive a second application:

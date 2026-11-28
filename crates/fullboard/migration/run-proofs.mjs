@@ -194,6 +194,7 @@ define(
     "presences-mqtt-proof",
     "project-store-proof",
     "project-store-routing-proof",
+    "project-store-migration-proof",
     "security-headers-proof",
     "users-admin-proof",
     "vcs-proof",

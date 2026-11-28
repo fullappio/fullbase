@@ -160,7 +160,7 @@ function insertableColumns(sql, table) {
 }
 
 /** Insert D1 rows (BLOBs arrive as byte arrays) into a store table. */
-function insertRows(sql, table, rows) {
+function insertRows(sql, table, rows, conflict = "") {
   if (rows.length === 0) return;
   const columns = insertableColumns(sql, table);
   const names = new Set(columns.map((column) => column.name));
@@ -168,18 +168,32 @@ function insertRows(sql, table, rows) {
   for (const row of rows) {
     const keys = Object.keys(row).filter((key) => names.has(key));
     const values = keys.map((key) => (blobs.has(key) && Array.isArray(row[key]) ? new Uint8Array(row[key]).buffer : row[key]));
-    sql.exec(`INSERT INTO "${table}" (${keys.map((key) => `"${key}"`).join(",")}) VALUES (${keys.map(() => "?").join(",")})`, ...values);
+    sql.exec(`INSERT ${conflict} INTO "${table}" (${keys.map((key) => `"${key}"`).join(",")}) VALUES (${keys.map(() => "?").join(",")})`, ...values);
   }
 }
 
 let storeSet = null;
 let storeSetAt = 0;
 
-/** The store projects, read from D1 at most once a minute per isolate. */
+/**
+ * The store projects (`store`) and the projects being moved into one
+ * (`migrating`, answering 503), read from D1 at most once a minute per isolate.
+ */
+function routingTtl(env) {
+  const configured = Number(env._APP_STORE_ROUTING_TTL_MS);
+  return Number.isFinite(configured) && configured >= 0 ? configured : STORE_SET_TTL_MS;
+}
+
 async function storeProjects(env) {
-  if (storeSet && Date.now() - storeSetAt < STORE_SET_TTL_MS) return storeSet;
-  const rows = await env.PLATFORM.prepare("SELECT id FROM platform_projects WHERE storage = 'store'").all();
-  storeSet = new Set((rows.results ?? []).map((row) => row.id));
+  if (storeSet && Date.now() - storeSetAt < routingTtl(env)) return storeSet;
+  const [stores, moving] = await env.PLATFORM.batch([
+    env.PLATFORM.prepare("SELECT id FROM platform_projects WHERE storage = 'store'"),
+    env.PLATFORM.prepare("SELECT project_id AS id FROM platform_store_migrations WHERE state IN ('draining', 'copying', 'switching')"),
+  ]);
+  storeSet = new Map([
+    ...(stores.results ?? []).map((row) => [row.id, "store"]),
+    ...(moving.results ?? []).map((row) => [row.id, "migrating"]),
+  ]);
   storeSetAt = Date.now();
   return storeSet;
 }
@@ -208,7 +222,21 @@ export async function storeTarget(request, env) {
   }
   if (!project || project === "console") return null;
   const projects = await storeProjects(env);
-  return projects.has(project) ? project : null;
+  const state = projects.get(project);
+  return state ? { project, state } : null;
+}
+
+/** The answer for a project that is being moved into its store. */
+export function migratingResponse() {
+  return Response.json(
+    {
+      message: "The project is being moved to dedicated storage. Please retry the request.",
+      code: 503,
+      type: "general_service_unavailable",
+      version: "2.7.2",
+    },
+    { status: 503, headers: { "Retry-After": "30" } },
+  );
 }
 
 function storeStub(env, project) {
@@ -238,7 +266,7 @@ export async function afterShared(env, request, response) {
   const deleted = request.method === "DELETE" && url.pathname.match(/^\/v1\/(?:organization\/)?projects\/([^/]+)$/);
   if (deleted) {
     const project = decodeURIComponent(deleted[1]);
-    if ((await storeProjects(env)).has(project)) {
+    if ((await storeProjects(env)).get(project) === "store") {
       await storeStub(env, project).fetch(new Request(`https://${INTERNAL_HOST}/wipe`, { method: "POST", headers: { "x-fullboard-store-project": project } }));
       storeSet?.delete(project);
     }
@@ -279,7 +307,7 @@ async function adopt(env, project) {
   if (!response.ok) throw new Error(`store adoption of ${project} failed: ${response.status} ${await response.text()}`);
   const deletions = Object.keys(payload.tables).map((name) => env.PLATFORM.prepare(`DELETE FROM "${name}" WHERE project_id = ?1`).bind(project));
   await env.PLATFORM.batch([env.PLATFORM.prepare("UPDATE platform_projects SET storage = 'store' WHERE id = ?1").bind(project), ...deletions]);
-  storeSet?.add(project);
+  storeSet?.set(project, "store");
 }
 
 /**
@@ -409,6 +437,18 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null) {
           insertRows(this.sql, "platform_projects", project);
           for (const [table, rows] of Object.entries(tables)) insertRows(this.sql, table, rows);
         });
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/rows" && request.method === "POST") {
+        const { table, rows } = await request.json();
+        this.storage.transactionSync(() => insertRows(this.sql, table, rows, "OR IGNORE"));
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/finalize" && request.method === "POST") {
+        // Copied events were dispatched (or dropped) on D1; the inserts' own
+        // trigger events describe rows that already existed. Nothing replays.
+        this.sql.exec("UPDATE platform_outbox SET dispatched_at = coalesce(dispatched_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))");
+        this.sql.exec("DELETE FROM _store_queue");
         return new Response(null, { status: 204 });
       }
       if (path === "/wipe" && request.method === "POST") {
@@ -583,4 +623,200 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null) {
       }
     }
   };
+}
+
+// Every isolate's routing set must see a state change before the next step.
+const drainMs = (env) => routingTtl(env) + 10_000;
+const MIGRATION_CHUNK = 500;
+// Their subtrees are deleted first when D1 is cleaned, so the delete triggers'
+// events find no webhook or function to deliver to.
+const CLEAN_FIRST = ["platform_webhooks", "platform_compute_resources"];
+
+/**
+ * The project tables to move, parents before children (foreign keys), without
+ * FTS virtual and shadow tables (their triggers rebuild them from base rows),
+ * the project row itself (copied first) and the migration ledger.
+ */
+async function copyableTables(env) {
+  const tables = (
+    await env.PLATFORM.prepare(
+      `SELECT m.name, m.sql FROM sqlite_master m
+       WHERE m.type = 'table' AND m.name LIKE 'platform_%'
+         AND m.name NOT IN ('platform_projects', 'platform_store_migrations')
+         AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) c WHERE c.name = 'project_id')`,
+    ).all()
+  ).results;
+  const virtual = tables.filter((table) => /^CREATE VIRTUAL/i.test(table.sql ?? "")).map((table) => table.name);
+  const base = tables
+    .filter((table) => !/^CREATE VIRTUAL/i.test(table.sql ?? ""))
+    .filter((table) => !virtual.some((name) => table.name.startsWith(`${name}_`)))
+    .map((table) => table.name);
+  const parents = new Map();
+  for (const name of base) {
+    const keys = (await env.PLATFORM.prepare(`SELECT DISTINCT "table" AS parent FROM pragma_foreign_key_list('${name}')`).all()).results;
+    parents.set(name, keys.map((key) => key.parent).filter((parent) => parent !== name && base.includes(parent)));
+  }
+  const ordered = [];
+  const visiting = new Set();
+  const visit = (name) => {
+    if (ordered.includes(name) || visiting.has(name)) return;
+    visiting.add(name);
+    for (const parent of parents.get(name) ?? []) visit(parent);
+    visiting.delete(name);
+    ordered.push(name);
+  };
+  for (const name of base.sort()) visit(name);
+  // Tables without `project_id` that hang off a project table (an upload's
+  // parts, an outbox row's delivery log and ACL, operator and schedule claims):
+  // copied after their parent through the foreign key, deleted before it.
+  const dependents = [];
+  const others = (
+    await env.PLATFORM.prepare(
+      `SELECT m.name FROM sqlite_master m
+       WHERE m.type = 'table' AND m.name LIKE 'platform_%' AND m.sql NOT LIKE 'CREATE VIRTUAL%'
+         AND NOT EXISTS (SELECT 1 FROM pragma_table_info(m.name) c WHERE c.name = 'project_id')`,
+    ).all()
+  ).results.map((row) => row.name);
+  for (const name of others) {
+    const keys = (await env.PLATFORM.prepare(`SELECT "table" AS parent, "from" AS child_column, "to" AS parent_column FROM pragma_foreign_key_list('${name}')`).all()).results;
+    const key = keys.find((entry) => base.includes(entry.parent));
+    if (key) dependents.push({ table: name, parent: key.parent, column: key.child_column, parentColumn: key.parent_column ?? "rowid" });
+  }
+  return { ordered, parents, dependents };
+}
+
+/** The rows of a dependent table that belong to the project, through its parent. */
+function dependentFilter(dependent) {
+  return `"${dependent.column}" IN (SELECT "${dependent.parentColumn}" FROM "${dependent.parent}" WHERE project_id = ?1)`;
+}
+
+/**
+ * D1 deletion order: the webhook and function subtrees first (children before
+ * parents), so the delete triggers' events find nothing to deliver to, then the
+ * other tables children first, and the outbox last.
+ */
+function cleaningOrder({ ordered, parents }) {
+  const reversed = [...ordered].reverse();
+  const descends = (name, root) => name === root || (parents.get(name) ?? []).some((parent) => descends(parent, root));
+  const first = reversed.filter((name) => CLEAN_FIRST.some((root) => descends(name, root)));
+  const rest = reversed.filter((name) => !first.includes(name) && name !== "platform_outbox");
+  return [...first, ...rest, ...(ordered.includes("platform_outbox") ? ["platform_outbox"] : [])];
+}
+
+/**
+ * One Cron step of the queued store migrations (`platform_store_migrations`),
+ * within `budgetMs`. A failure before the switch wipes the partial store and
+ * leaves the project on D1; the 503 window ends with the `failed` state.
+ */
+export async function migrateStores(env, budgetMs = 20_000) {
+  if (!env.PROJECT_STORE) return;
+  const deadline = Date.now() + budgetMs;
+  const job = await env.PLATFORM.prepare(
+    "SELECT * FROM platform_store_migrations WHERE state NOT IN ('done', 'failed') ORDER BY updated_at_ms LIMIT 1",
+  ).first();
+  if (!job) return;
+  const project = job.project_id;
+  const save = (fields) => {
+    const names = Object.keys(fields);
+    return env.PLATFORM.prepare(
+      `UPDATE platform_store_migrations SET ${names.map((name, index) => `${name} = ?${index + 2}`).join(", ")}, updated_at_ms = ?${names.length + 2} WHERE project_id = ?1`,
+    )
+      .bind(project, ...Object.values(fields), Date.now())
+      .run();
+  };
+  const store = (path, body) =>
+    storeStub(env, project).fetch(
+      new Request(`https://${INTERNAL_HOST}${path}`, {
+        method: "POST",
+        headers: { "x-fullboard-store-project": project, "content-type": "application/json" },
+        body: JSON.stringify(body ?? {}),
+      }),
+    );
+  try {
+    const now = Date.now();
+    if (job.state === "queued") {
+      const row = await env.PLATFORM.prepare("SELECT storage FROM platform_projects WHERE id = ?1").bind(project).first();
+      if (!row || row.storage !== "d1") throw new Error(`project ${project} is not a D1 project`);
+      await save({ state: "draining", state_since_ms: now });
+      storeSet?.set(project, "migrating");
+      return;
+    }
+    if (job.state === "draining") {
+      if (now - job.state_since_ms < drainMs(env)) return;
+      const projectRow = (await env.PLATFORM.prepare("SELECT * FROM platform_projects WHERE id = ?1").bind(project).all()).results;
+      const response = await store("/rows", { table: "platform_projects", rows: projectRow });
+      if (!response.ok) throw new Error(`project row copy: ${response.status} ${await response.text()}`);
+      await save({ state: "copying", state_since_ms: now, table_index: 0, cursor_rowid: 0 });
+      return;
+    }
+    const plan = await copyableTables(env);
+    const tables = plan.ordered;
+    if (job.state === "copying") {
+      let { table_index: index, cursor_rowid: cursor, copied_rows: copied } = job;
+      const steps = [
+        ...tables.map((table) => ({ table, filter: "project_id = ?1" })),
+        ...plan.dependents.map((dependent) => ({ table: dependent.table, filter: dependentFilter(dependent) })),
+      ];
+      while (index < steps.length && Date.now() < deadline) {
+        const { table, filter } = steps[index];
+        const rows = (
+          await env.PLATFORM.prepare(`SELECT rowid AS __rowid, * FROM "${table}" WHERE ${filter} AND rowid > ?2 ORDER BY rowid LIMIT ${MIGRATION_CHUNK}`)
+            .bind(project, cursor)
+            .all()
+        ).results;
+        if (rows.length === 0) {
+          index += 1;
+          cursor = 0;
+        } else {
+          cursor = rows[rows.length - 1].__rowid;
+          for (const row of rows) delete row.__rowid;
+          const response = await store("/rows", { table, rows });
+          if (!response.ok) throw new Error(`${table} copy: ${response.status} ${await response.text()}`);
+          copied += rows.length;
+        }
+        await save({ table_index: index, cursor_rowid: cursor, copied_rows: copied });
+      }
+      if (index < steps.length) return;
+      const finalized = await store("/finalize");
+      if (!finalized.ok) throw new Error(`finalize: ${finalized.status}`);
+      await env.PLATFORM.batch([
+        env.PLATFORM.prepare("UPDATE platform_projects SET storage = 'store' WHERE id = ?1").bind(project),
+        env.PLATFORM.prepare("UPDATE platform_store_migrations SET state = 'switching', state_since_ms = ?2, updated_at_ms = ?2 WHERE project_id = ?1").bind(project, Date.now()),
+      ]);
+      storeSet?.set(project, "store");
+      return;
+    }
+    if (job.state === "switching") {
+      if (now - job.state_since_ms < drainMs(env)) return;
+      await save({ state: "cleaning", table_index: 0, cursor_rowid: 0 });
+      return;
+    }
+    if (job.state === "cleaning") {
+      const order = [
+        ...plan.dependents.map((dependent) => ({ table: dependent.table, filter: dependentFilter(dependent) })),
+        ...cleaningOrder(plan).map((table) => ({ table, filter: "project_id = ?1" })),
+      ];
+      let index = job.table_index;
+      while (index < order.length && Date.now() < deadline) {
+        const { table, filter } = order[index];
+        const result = await env.PLATFORM.prepare(
+          `DELETE FROM "${table}" WHERE rowid IN (SELECT rowid FROM "${table}" WHERE ${filter} LIMIT ${MIGRATION_CHUNK})`,
+        )
+          .bind(project)
+          .run();
+        if ((result.meta?.changes ?? 0) === 0) index += 1;
+        await save({ table_index: index });
+      }
+      if (index >= order.length) await save({ state: "done" });
+    }
+  } catch (error) {
+    console.error(`Store migration of ${project} failed: ${error}`);
+    if (job.state !== "switching" && job.state !== "cleaning") {
+      await store("/wipe").catch(() => undefined);
+      await save({ state: "failed", error: String(error).slice(0, 1000) });
+      storeSet?.delete(project);
+    } else {
+      await save({ error: String(error).slice(0, 1000) });
+    }
+  }
 }
