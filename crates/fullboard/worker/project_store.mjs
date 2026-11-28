@@ -743,6 +743,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       const before = lastChange(this.sql);
       const run = () => statements.map(({ query, params }) => new D1PreparedStatement(this.env.PLATFORM, query, params).execute());
       const results = transactional ? this.storage.transactionSync(run) : run();
+      let replicaWaitMs = 0;
       this.publishOutbox();
       if (!this.alarmEnsured) {
         this.alarmEnsured = true;
@@ -753,9 +754,11 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         // own project row, only when that row changed.
         const projectChanged = this.sql.exec("SELECT 1 FROM _changelog WHERE seq > ? AND tbl = 'platform_projects' LIMIT 1", before).toArray().length > 0;
         if (projectChanged) this.ctx.waitUntil(this.syncProject().catch((error) => console.error(`Store project sync failed: ${error}`)));
+        const waiting = Date.now();
         await this.replicate();
+        replicaWaitMs = Date.now() - waiting;
       }
-      return withSeq ? { results, seq: lastChange(this.sql), replicas: this.activeReplicas() } : results;
+      return withSeq ? { results, seq: lastChange(this.sql), replicas: this.activeReplicas(), waitMs: replicaWaitMs } : results;
     }
 
     /**
@@ -1818,7 +1821,7 @@ export class RemoteD1 {
     this.reading = env !== null && replicaLimits(env).max > 0;
     this.chosen = null;
     // Calls and milliseconds per target, for `_APP_STORE_TIMING`.
-    this.calls = { primary: 0, primaryMs: 0, primaryRows: 0, replica: 0, replicaMs: 0, replicaRows: 0 };
+    this.calls = { primary: 0, primaryMs: 0, primaryRows: 0, replicaWaitMs: 0, replica: 0, replicaMs: 0, replicaRows: 0 };
     this.seq = 0;
   }
 
@@ -1833,7 +1836,8 @@ export class RemoteD1 {
   }
 
   async write(statements, transactional) {
-    const { results, seq, replicas } = await this.stub.runSql(this.project, statements, transactional, true);
+    const { results, seq, replicas, waitMs } = await this.stub.runSql(this.project, statements, transactional, true);
+    this.calls.replicaWaitMs += waitMs ?? 0;
     this.seq = Math.max(this.seq, seq);
     this.learnReplicas(replicas);
     return results;
@@ -2098,11 +2102,11 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
   }
   if (String(env._APP_STORE_TIMING ?? "") === "enabled") {
     // Statement calls the request made before answering (not its waitUntil work).
-    const { primary, primaryMs, primaryRows, replica, replicaMs, replicaRows } = database.calls;
+    const { primary, primaryMs, primaryRows, replicaWaitMs, replica, replicaMs, replicaRows } = database.calls;
     response = new Response(response.body, response);
     response.headers.set(
       "x-fullboard-store-timing",
-      `primary=${primary};primary_ms=${primaryMs};primary_rows=${primaryRows};replica=${replica};replica_ms=${replicaMs};replica_rows=${replicaRows};total_ms=${Date.now() - started}`,
+      `primary=${primary};primary_ms=${primaryMs};primary_rows=${primaryRows};primary_replica_wait_ms=${replicaWaitMs};replica=${replica};replica_ms=${replicaMs};replica_rows=${replicaRows};total_ms=${Date.now() - started}`,
     );
   }
   return response;
