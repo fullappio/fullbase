@@ -659,8 +659,7 @@ class DurableObjectNamespace {
 Object.defineProperty(DurableObjectNamespace, "name", { value: "DurableObjectNamespace" });
 
 const CRON_INTERVAL_MS = 60_000;
-// The store queue: wakes within this window share a drain, batches of this size.
-const DRAIN_COALESCE_MS = 50;
+// The store queue's batch size.
 const DRAIN_BATCH = 50;
 const RETRY_DELAY_MS = 30_000;
 const MAX_ATTEMPTS = 5;
@@ -1492,20 +1491,13 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
     }
 
     /**
-     * Run due messages shortly and keep an alarm for the next one. Wakes within
-     * `DRAIN_COALESCE_MS` share one drain, so under write load a batch carries
-     * many events instead of one: the consumer settles a batch with a fixed
-     * number of statements and one realtime pulse.
+     * Run due messages now and keep an alarm for the next one. Messages that
+     * arrive while a drain runs join its next batch (up to `DRAIN_BATCH`). A
+     * drain is not delayed to gather more: a schema job finishing after the
+     * next schema request began made that request fail on its revision check.
      */
     wake() {
-      if (this.wakeTimer) return;
-      this.wakeTimer = true;
-      this.ctx.waitUntil(
-        new Promise((resolve) => setTimeout(resolve, DRAIN_COALESCE_MS)).then(() => {
-          this.wakeTimer = false;
-          return this.drain();
-        }),
-      );
+      this.ctx.waitUntil(this.drain());
     }
 
     async drain() {
