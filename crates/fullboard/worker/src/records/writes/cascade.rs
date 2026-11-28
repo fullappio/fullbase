@@ -229,34 +229,40 @@ pub(crate) fn descendant_restrict_reason(scope: &str) -> String {
     )
 }
 
+/// The plan's descendants, by primary key. A correlated `EXISTS` over the plan
+/// made SQLite visit every record of every collection for each deletion, with
+/// or without descendants; the plan is small, so it drives the lookup instead.
 pub(crate) fn delete_descendants(cte: &str, match_plan: &str, gate: &str) -> String {
     format!(
         r#"{cte}
            DELETE FROM platform_data_records
-           WHERE EXISTS (
-               SELECT 1 FROM platform_record_delete_plan p
-               WHERE p.project_id=platform_data_records.project_id
-                 AND p.database_id=platform_data_records.database_id
-                 AND p.collection_id=platform_data_records.collection_id
-                 AND p.record_id=platform_data_records.id
-                 AND p.depth>0 AND {match_plan})
+           WHERE (project_id, database_id, collection_id, id) IN (
+               SELECT p.project_id, p.database_id, p.collection_id, p.record_id
+               FROM platform_record_delete_plan p
+               WHERE p.depth>0 AND {match_plan})
              AND {gate}"#
     )
 }
 
+/// The junction rows touching a planned record, found from the plan through the
+/// parent and child record indexes rather than by visiting every junction row
+/// (`CROSS JOIN` keeps the plan as the outer loop whatever the statistics).
 pub(crate) fn delete_junctions(cte: &str, match_plan: &str, gate: &str) -> String {
     format!(
         r#"{cte}
            DELETE FROM platform_record_relations
-           WHERE EXISTS (
-               SELECT 1 FROM platform_record_delete_plan p
-               WHERE p.project_id=platform_record_relations.project_id
-                 AND p.database_id=platform_record_relations.database_id
-                 AND {match_plan}
-                 AND ((p.collection_id=platform_record_relations.parent_collection_id
-                       AND p.record_id=platform_record_relations.parent_id)
-                   OR (p.collection_id=platform_record_relations.child_collection_id
-                       AND p.record_id=platform_record_relations.child_id)))
+           WHERE rowid IN (
+               SELECT rel.rowid FROM platform_record_delete_plan p
+               CROSS JOIN platform_record_relations rel
+                 ON rel.project_id=p.project_id AND rel.database_id=p.database_id
+                AND rel.parent_collection_id=p.collection_id AND rel.parent_id=p.record_id
+               WHERE {match_plan}
+               UNION
+               SELECT rel.rowid FROM platform_record_delete_plan p
+               CROSS JOIN platform_record_relations rel
+                 ON rel.project_id=p.project_id AND rel.database_id=p.database_id
+                AND rel.child_collection_id=p.collection_id AND rel.child_id=p.record_id
+               WHERE {match_plan})
              AND {gate}"#
     )
 }

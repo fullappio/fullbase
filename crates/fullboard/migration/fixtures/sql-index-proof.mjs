@@ -12,6 +12,8 @@
 //   * runs `EXPLAIN QUERY PLAN` on each hot list route and each Cron sweep and
 //     asserts the statement seeks an index (`SEARCH`) and performs no plain
 //     table scan (`SCAN <table>` without `USING INDEX`);
+//   * checks a record deletion's cascade statements reach records and
+//     junctions by key, walking only the in-flight delete plan;
 //   * seeds rows for two projects and checks the scoped statements return only
 //     their own rows, in cursor order, and that the claim/delete statements
 //     affect only the intended rows (row-count sanity).
@@ -639,6 +641,53 @@ for (const sweep of sweeps) {
   assert.deepEqual(plainScans(plan), [], `${sweep.name}: table scan\n${plan.join("\n")}`);
 }
 pass(`the ${sweeps.length} cleanup/claim statements seek an index with no table scan`);
+
+// A record deletion's cascade statements (records/writes/cascade.rs) reach the
+// records and junctions of its plan by key. They used a correlated EXISTS over
+// the plan, which visited every record (and every junction) of every project
+// for each deletion. The plan itself only holds the deletions in flight, so it
+// is the one table these statements may walk.
+const planDriven = [
+  {
+    name: "records.delete_descendants",
+    sql: `DELETE FROM platform_data_records
+          WHERE (project_id, database_id, collection_id, id) IN (
+              SELECT p.project_id, p.database_id, p.collection_id, p.record_id
+              FROM platform_record_delete_plan p
+              WHERE p.depth>0 AND p.scope_id='c/r' AND p.operation_index=0)`,
+    table: "platform_data_records",
+  },
+  {
+    name: "records.delete_junctions",
+    sql: `DELETE FROM platform_record_relations
+          WHERE rowid IN (
+              SELECT rel.rowid FROM platform_record_delete_plan p
+              CROSS JOIN platform_record_relations rel
+                ON rel.project_id=p.project_id AND rel.database_id=p.database_id
+               AND rel.parent_collection_id=p.collection_id AND rel.parent_id=p.record_id
+              WHERE p.scope_id='c/r' AND p.operation_index=0
+              UNION
+              SELECT rel.rowid FROM platform_record_delete_plan p
+              CROSS JOIN platform_record_relations rel
+                ON rel.project_id=p.project_id AND rel.database_id=p.database_id
+               AND rel.child_collection_id=p.collection_id AND rel.child_id=p.record_id
+              WHERE p.scope_id='c/r' AND p.operation_index=0)`,
+    table: "platform_record_relations",
+  },
+];
+for (const statement of planDriven) {
+  const plan = explain(db, statement.sql);
+  assert.ok(
+    plan.some((line) => line.startsWith(`SEARCH ${statement.table} USING`)),
+    `${statement.name}: ${statement.table} is not reached by key\n${plan.join("\n")}`,
+  );
+  assert.deepEqual(
+    plan.filter((line) => /^SCAN /.test(line) && !/^SCAN p( |$)/.test(line)),
+    [],
+    `${statement.name}: a table other than the delete plan is scanned\n${plan.join("\n")}`,
+  );
+}
+pass("a record deletion's cascade reaches its records and junctions by key");
 
 // The project-delete cascade is the last resort after the deletion worker has
 // drained the tenant. Every child it touches must seek its tenant key: the two

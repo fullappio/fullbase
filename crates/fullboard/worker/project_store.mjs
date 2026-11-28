@@ -18,6 +18,17 @@ function bindable(value) {
   return value;
 }
 
+/**
+ * A D1-shaped error. The `worker` crate shows a D1 error by its `cause`
+ * (`D1Error`'s `Display`), as D1 sets it; an error without one reaches the Rust
+ * code as "undefined", which hides constraint failures and overloads.
+ */
+export function d1Error(error) {
+  if (error instanceof Error && error.cause instanceof Error) return error;
+  const message = String(error?.message ?? error);
+  return new Error(message, { cause: new Error(message) });
+}
+
 function d1Row(row) {
   for (const key of Object.keys(row)) {
     const value = row[key];
@@ -27,7 +38,8 @@ function d1Row(row) {
 }
 
 // `_APP_STORE_SQL_PROFILE=<rows>`: log every store statement that reads at
-// least that many rows (diagnostics; off by default).
+// least that many rows (diagnostics; off by default). Only the statement text
+// is logged: bound values may hold digests and personal data.
 let profileRows = 0;
 
 class D1PreparedStatement {
@@ -44,10 +56,16 @@ class D1PreparedStatement {
   /** Runs the statement synchronously and returns a D1 result. */
   execute() {
     const sql = this.database.sql;
-    const cursor = sql.exec(this.query, ...this.params);
-    const results = cursor.toArray().map(d1Row);
+    let cursor;
+    let results;
+    try {
+      cursor = sql.exec(this.query, ...this.params);
+      results = cursor.toArray().map(d1Row);
+    } catch (error) {
+      throw d1Error(error);
+    }
     if (profileRows > 0 && cursor.rowsRead >= profileRows) {
-      console.log(JSON.stringify({ event: "store_sql", rows_read: cursor.rowsRead, rows_written: cursor.rowsWritten, query: this.query.replace(/\s+/g, " ").slice(0, 300) }));
+      console.log(JSON.stringify({ event: "store_sql", rows_read: cursor.rowsRead, rows_written: cursor.rowsWritten, query: this.query.replace(/\s+/g, " ").slice(0, 4000) }));
     }
     const status = sql.exec("SELECT changes() AS changes, last_insert_rowid() AS id").one();
     return {
@@ -84,8 +102,14 @@ class D1PreparedStatement {
 
   async raw(options = {}) {
     const sql = this.database.sql;
-    const cursor = sql.exec(this.query, ...this.params);
-    const rows = cursor.raw().toArray().map((row) => row.map((value) => (value instanceof ArrayBuffer ? Array.from(new Uint8Array(value)) : value)));
+    let cursor;
+    let rows;
+    try {
+      cursor = sql.exec(this.query, ...this.params);
+      rows = cursor.raw().toArray().map((row) => row.map((value) => (value instanceof ArrayBuffer ? Array.from(new Uint8Array(value)) : value)));
+    } catch (error) {
+      throw d1Error(error);
+    }
     return options.columnNames ? [cursor.columnNames, ...rows] : rows;
   }
 }
@@ -328,6 +352,8 @@ async function adopt(env, project) {
 // ---- Change capture and replica application -------------------------------
 
 const CHANGELOG_KEPT = 50_000;
+// Log entries in one shipment: a replica far behind takes several.
+const SHIPMENT_MAX_ENTRIES = 2_000;
 // How long a read waits for a shipment on its way before the replica pulls.
 const FENCE_WAIT_MS = 250;
 
@@ -787,6 +813,18 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       clearTimeout(timer);
     }
 
+    /**
+     * The change set for (from, to], built once for every replica at the same
+     * position (replicas in step share one object instead of sixteen copies).
+     */
+    shipment(from, to) {
+      const cached = this.lastShipment;
+      if (cached && cached.from === from && cached.to === to) return cached.changes;
+      const changes = changeSet(this.sql, from, to);
+      this.lastShipment = { from, to, changes };
+      return changes;
+    }
+
     shipTo(index, target) {
       // After a restart nothing is known of a replica: the next shipment starts
       // at the current position, and a replica behind it sees the gap and pulls.
@@ -794,12 +832,13 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       this.shipping ??= new Map();
       if (!this.shipped.has(index)) this.shipped.set(index, this.startSeq ?? 0);
       const run = (this.shipping.get(index) ?? Promise.resolve()).then(async () => {
-        const shipped = this.shipped.get(index);
-        if (target <= shipped) return;
-        const last = lastChange(this.sql);
-        const changes = changeSet(this.sql, shipped, last);
-        await this.replicaStub(index).applyChanges(this.project, changes);
-        this.shipped.set(index, Math.max(this.shipped.get(index), last));
+        // A replica behind gets bounded shipments, one after the other.
+        while (this.shipped.get(index) < target) {
+          const shipped = this.shipped.get(index);
+          const to = Math.min(target, shipped + SHIPMENT_MAX_ENTRIES);
+          await this.replicaStub(index).applyChanges(this.project, this.shipment(shipped, to));
+          this.shipped.set(index, Math.max(this.shipped.get(index), to));
+        }
       });
       const settled = run.catch((error) => console.error(`Replica ${index} of ${this.project}: ${error}`));
       this.shipping.set(index, settled);
@@ -1011,6 +1050,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         this.replicaRole = false;
         this.outboxCursor = 0;
         this.shipped = null;
+        this.lastShipment = null;
         this.shipping = null;
         this.startSeq = 0;
         return new Response(null, { status: 204 });
@@ -1461,9 +1501,9 @@ async function storeCall(call) {
       console.error(`Store RPC failed: ${message.slice(0, 300)}`);
     }
     if (/overloaded|too many requests|queue/i.test(message) && !/constraint/i.test(message)) {
-      throw new Error(`D1 DB is overloaded (project store): ${message}`);
+      throw d1Error(`D1 DB is overloaded (project store): ${message}`);
     }
-    throw error;
+    throw d1Error(error);
   }
 }
 
