@@ -1,0 +1,153 @@
+# fullbase API — deployment template rendered by deploy/deploy-api.sh.
+# Placeholders (@API_HOST@, @MAIL_FROM@, @D1_DATABASE_ID@) come from
+# deploy/environments/<env>.env and from the account's `fullbase-platform` D1 database,
+# looked up at deploy time. No account or database ID is stored in the repository.
+name = "fullbase"
+main = "entry.mjs"
+compatibility_date = "2026-11-19"
+compatibility_flags = ["enable_ctx_exports"]
+workers_dev = true
+# Custom domain of this environment; workers.dev stays reachable.
+routes = [{ pattern = "@API_HOST@", custom_domain = true }]
+preview_urls = false
+
+[vars]
+# Per-project storage (docs/per-project-storage.md): every new project gets its
+# own store (owner decision).
+_APP_PROJECT_STORAGE = "store"
+# Read replicas per project store (docs/per-project-storage.md §7).
+_APP_STORE_READ_REPLICAS = "16"
+# Replica autoscaling (docs/per-project-storage.md §7): 16 replicas (autoscaling measured, see production-tests.md §5.8).
+_APP_STORE_REPLICAS_MIN = "16"
+_APP_STORE_REPLICA_TARGET_RPS = "40"
+_APP_STORE_TIMING = "disabled"
+_APP_STORE_REPLICA_LEASE_MS = "1000"
+# Session consistency, Cloudflare D1 model (owner decision).
+_APP_STORE_CONSISTENCY = "strict"
+# Auth and project e-mails from the onboarded sending domain (owner decision).
+AUTH_EMAIL_FROM = "@MAIL_FROM@"
+APP_LOCALE = "en"
+APP_STORAGE_ANTIVIRUS = "disabled"
+APP_STORAGE_SIGNATURE = "local"
+
+# Workers Logs and trace events. Persisted logs require a Workers Paid plan.
+# `wrangler tail` stays live-only; these settings give post-hoc history.
+# Query strings are stripped because OAuth callbacks carry `code`/`state`.
+# See docs/observability.md.
+[observability]
+enabled = true
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
+persist = true
+
+[[d1_databases]]
+binding = "PLATFORM"
+database_name = "fullbase-platform"
+database_id = "@D1_DATABASE_ID@"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "fullbase-files"
+
+[[r2_buckets]]
+binding = "FUNCTIONS"
+bucket_name = "fullbase-functions"
+
+[[r2_buckets]]
+binding = "SITES"
+bucket_name = "fullbase-sites"
+
+[[r2_buckets]]
+binding = "BUILDS"
+bucket_name = "fullbase-builds"
+
+[[r2_buckets]]
+binding = "AVATARS"
+bucket_name = "fullbase-avatars"
+
+[[worker_loaders]]
+binding = "COMPUTE_LOADER"
+
+[triggers]
+crons = ["* * * * *"]
+
+[[send_email]]
+name = "AUTH_EMAIL"
+
+[[queues.producers]]
+binding = "EVENTS"
+queue = "fullbase-events"
+
+[[queues.consumers]]
+queue = "fullbase-events"
+max_batch_size = 20
+max_batch_timeout = 1
+# At most five consumer invocations at once, and a 30 s pause before a retry.
+# Unbounded, Cloudflare scaled consumers with the backlog (about 60 at once) and
+# overloaded D1 under a 90 req/s load (2026-11-27, docs/production-tests.md);
+# with outbox events settled per batch, five keep up with a seed while leaving
+# D1 to user requests after a spike. The D1 outbox and Cron still recover.
+max_concurrency = 5
+retry_delay = 30
+# Retries are per message; after this many, Cloudflare moves the body to the
+# dead-letter queue. The D1 outbox stays the authoritative recovery path.
+max_retries = 5
+dead_letter_queue = "fullbase-events-dlq"
+
+[[durable_objects.bindings]]
+name = "REALTIME"
+class_name = "Realtime"
+
+[[migrations]]
+tag = "realtime-v1"
+new_sqlite_classes = ["Realtime"]
+
+[[durable_objects.bindings]]
+name = "MQTT"
+class_name = "MqttBroker"
+
+[[migrations]]
+tag = "mqtt-v1"
+new_sqlite_classes = ["MqttBroker"]
+
+# One SQLite Durable Object per `store` project (docs/per-project-storage.md).
+[[durable_objects.bindings]]
+name = "PROJECT_STORE"
+class_name = "ProjectStore"
+
+[[migrations]]
+tag = "project-store-v1"
+new_sqlite_classes = ["ProjectStore"]
+
+# Each store project's realtime sockets (docs/per-project-storage.md §7).
+[[durable_objects.bindings]]
+name = "PROJECT_REALTIME"
+class_name = "ProjectRealtime"
+
+[[migrations]]
+tag = "project-realtime-v1"
+new_sqlite_classes = ["ProjectRealtime"]
+
+# Session consistency bookmarks (docs/per-project-storage.md §7).
+[[durable_objects.bindings]]
+name = "STORE_BOOKMARKS"
+class_name = "StoreBookmarks"
+
+[[migrations]]
+tag = "store-bookmarks-v1"
+new_sqlite_classes = ["StoreBookmarks"]
+
+# project_store.mjs applies the D1 migrations to each store: bundle them as text.
+[[rules]]
+type = "Text"
+globs = ["migrations/*.sql"]
+fallthrough = true

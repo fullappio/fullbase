@@ -199,6 +199,9 @@ Repository-wide guidance that predates the migration lives in [`AGENTS.md`](../A
 delivery decision, reference commit and campaign plan are in
 [`rfc/migration-rust-cloudflare.md`](../rfc/migration-rust-cloudflare.md).
 
+Continuous deployment (branches `dev` → Mabza, `main` → Vocostar and FullApp, Workers Builds
+settings, deployed-version tags) is in [`deploy/README.md`](../deploy/README.md).
+
 Agent-skill configuration (issue tracker, triage labels, domain-doc layout) is in
 [`docs/agents/`](agents/), and the improvement journal is in
 [`.agents/feedback/`](../.agents/feedback/README.md); see the “Skills de l’agent” section of

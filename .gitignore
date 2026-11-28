@@ -52,3 +52,7 @@ dev/openldap/certs/
 .proof-runner/
 crates/fullboard/**/state/
 crates/fullboard/**/*-state/
+
+# Rendered by deploy/*.sh during a Workers Build
+crates/fullboard/worker/wrangler.deploy.toml
+apps/console/wrangler.deploy.toml
