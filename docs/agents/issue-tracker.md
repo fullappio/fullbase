@@ -2,8 +2,7 @@
 
 Les tickets et les spécifications de ce dépôt sont enregistrés comme tickets GitHub. Utilisez la CLI `gh` pour toutes les opérations.
 
-> **Dépôt :** `mabzadev/fullboard`. Ce clone n'a pas encore de remote : `gh` échouera tant que
-> le dépôt GitHub n'est pas créé et branché en `origin`. Ne rebranchez jamais `appwrite/appwrite`
+> **Dépôt :** `mabzadev/fullbase` (remote `origin`). Ne rebranchez jamais `appwrite/appwrite`
 > (référence en lecture seule ; ses PR et issues ne sont pas celles de fullboard).
 
 
