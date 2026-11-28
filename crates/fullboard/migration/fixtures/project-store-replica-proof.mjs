@@ -2,7 +2,8 @@
 //
 // With `_APP_STORE_READ_REPLICAS=2`, the read statements of a store project's
 // GET requests run on one of two replica objects that follow the primary by
-// synchronous row shipment. Through the real `entry.mjs`:
+// row shipment; a read names the log position its isolate's writes reached,
+// and a replica behind it waits or pulls. Through the real `entry.mjs`:
 //   - every write is visible to the very next read (20 write-then-read rounds),
 //     including updates and deletes;
 //   - a fulltext search and a list-cache GET (whose cache write goes to the

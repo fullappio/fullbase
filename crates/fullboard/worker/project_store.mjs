@@ -321,6 +321,8 @@ async function adopt(env, project) {
 // ---- Change capture and replica application -------------------------------
 
 const CHANGELOG_KEPT = 50_000;
+// How long a read waits for a shipment on its way before the replica pulls.
+const FENCE_WAIT_MS = 250;
 
 /**
  * Tables only the primary reads: the event pipeline's bookkeeping (outbox,
@@ -608,8 +610,8 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         this.sql.exec("CREATE TABLE IF NOT EXISTS _replication (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), shipped_seq INTEGER NOT NULL)");
         if (this.isReplica()) prepareReplicaSchema(this.sql, this.storage);
         else installChangeCapture(this.sql);
+        this.startSeq = lastChange(this.sql);
       });
-      this.replicating = Promise.resolve();
       this.outboxCursor = 0;
       this.shared = env.PLATFORM;
       this.consoleFingerprint = null;
@@ -662,7 +664,11 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
     }
 
     /** Statements in order; `transactional` runs them as one D1 batch (all or none). */
-    async runSql(project, statements, transactional) {
+    /**
+     * `withSeq` (the Worker's `RemoteD1`) answers `{ results, seq }`: the log
+     * position after these statements, which the Worker's later reads name.
+     */
+    async runSql(project, statements, transactional, withSeq = false) {
       this.learn(project);
       const before = lastChange(this.sql);
       const run = () => statements.map(({ query, params }) => new D1PreparedStatement(this.env.PLATFORM, query, params).execute());
@@ -677,10 +683,9 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         // own project row, only when that row changed.
         const projectChanged = this.sql.exec("SELECT 1 FROM _changelog WHERE seq > ? AND tbl = 'platform_projects' LIMIT 1", before).toArray().length > 0;
         if (projectChanged) this.ctx.waitUntil(this.syncProject().catch((error) => console.error(`Store project sync failed: ${error}`)));
-        // Synchronous replication: the caller sees its write on every replica.
         await this.replicate();
       }
-      return results;
+      return withSeq ? { results, seq: lastChange(this.sql) } : results;
     }
 
     /**
@@ -735,36 +740,62 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       return this.env.PROJECT_STORE.get(this.env.PROJECT_STORE.idFromName(`${this.project}#r${index}`));
     }
 
+    /** How long a write waits for its replicas before it answers (`_APP_STORE_REPLICA_WAIT_MS`). */
+    replicaWaitMs() {
+      const configured = Number(this.env._APP_STORE_REPLICA_WAIT_MS ?? 50);
+      return Number.isFinite(configured) && configured >= 0 ? Math.min(configured, 5_000) : 50;
+    }
+
     /**
-     * Ship every row changed since the last shipment to every replica, in order;
-     * a replica behind (new, restarted, missed a shipment) pulls what it lacks.
-     * Shipments are chained, so a later write never overtakes an earlier one.
+     * Ship every row changed since a replica's last shipment to that replica.
+     * Each replica has its own chain, so a replica slow to make its write
+     * durable delays only itself; within a chain a later shipment never
+     * overtakes an earlier one. The caller waits for the replicas at most
+     * `replicaWaitMs`: a read names the position it needs (`readSql`'s
+     * `minSeq`), so a replica still behind waits or pulls before it answers.
      */
-    replicate() {
-      const run = this.replicating.then(async () => {
-        if (this.isReplica()) return;
-        const count = this.replicaCount();
-        const shipped = this.sql.exec("SELECT shipped_seq FROM _replication").toArray()[0]?.shipped_seq ?? 0;
-        const last = lastChange(this.sql);
-        if (count === 0 || !this.project) {
-          this.sql.exec("DELETE FROM _changelog WHERE seq < ?", last);
-          return;
-        }
-        if (last <= shipped) return;
-        const changes = changeSet(this.sql, shipped, last);
-        await Promise.all(
-          Array.from({ length: count }, (_, index) =>
-            this.replicaStub(index)
-              .applyChanges(this.project, changes)
-              .catch((error) => console.error(`Replica ${index} of ${this.project}: ${error}`)),
-          ),
-        );
-        this.sql.exec("INSERT INTO _replication (singleton, shipped_seq) VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET shipped_seq = excluded.shipped_seq", last);
-        // A replica further behind than the kept log takes a full copy instead.
+    async replicate() {
+      if (this.isReplica()) return;
+      const count = this.replicaCount();
+      const last = lastChange(this.sql);
+      if (count === 0 || !this.project) {
+        this.sql.exec("DELETE FROM _changelog WHERE seq < ?", last);
+        return;
+      }
+      // A replica further behind than the kept log takes a full copy instead.
+      if (last - (this.prunedAt ?? 0) >= 1000) {
+        this.prunedAt = last;
         this.sql.exec("DELETE FROM _changelog WHERE seq <= ? AND seq < ?", last - CHANGELOG_KEPT, last);
+      }
+      const shipments = Array.from({ length: count }, (_, index) => this.shipTo(index, last));
+      const wait = this.replicaWaitMs();
+      let timer;
+      await Promise.race([
+        Promise.all(shipments),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, wait);
+        }),
+      ]);
+      clearTimeout(timer);
+    }
+
+    shipTo(index, target) {
+      // After a restart nothing is known of a replica: the next shipment starts
+      // at the current position, and a replica behind it sees the gap and pulls.
+      this.shipped ??= new Map();
+      this.shipping ??= new Map();
+      if (!this.shipped.has(index)) this.shipped.set(index, this.startSeq ?? 0);
+      const run = (this.shipping.get(index) ?? Promise.resolve()).then(async () => {
+        const shipped = this.shipped.get(index);
+        if (target <= shipped) return;
+        const last = lastChange(this.sql);
+        const changes = changeSet(this.sql, shipped, last);
+        await this.replicaStub(index).applyChanges(this.project, changes);
+        this.shipped.set(index, Math.max(this.shipped.get(index), last));
       });
-      this.replicating = run.catch(() => undefined);
-      return run;
+      const settled = run.catch((error) => console.error(`Replica ${index} of ${this.project}: ${error}`));
+      this.shipping.set(index, settled);
+      return settled;
     }
 
     /** For a replica catching up: the rows changed after `seq`, or null when the log no longer reaches back. */
@@ -800,14 +831,43 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       if (changes.to <= applied) return;
       if (changes.from > applied + 1) return this.catchUp();
       applyRows(this.storage, this.sql, changes.rows);
-      this.sql.exec("UPDATE _replica_state SET applied_seq = ?", changes.to);
+      this.setApplied(changes.to);
     }
 
-    /** Read statements on a replica. */
-    async readSql(project, statements) {
+    /**
+     * Read statements on a replica, once it has applied the primary's log up
+     * to `minSeq` (the position the caller's writes, or its isolate's, reached).
+     * A replica behind waits briefly for the shipment on its way, then pulls.
+     */
+    async readSql(project, statements, minSeq = 0) {
       this.learn(project);
       await this.ensureReplica();
+      if (this.appliedSeq() < minSeq) await this.reach(minSeq);
       return statements.map(({ query, params }) => new D1PreparedStatement(this.env.PLATFORM, query, params).execute());
+    }
+
+    async reach(seq) {
+      this.waiters ??= new Set();
+      let waiter;
+      const shipped = new Promise((resolve) => {
+        waiter = { seq, resolve };
+        this.waiters.add(waiter);
+      });
+      let timer;
+      await Promise.race([shipped, new Promise((resolve) => (timer = setTimeout(resolve, FENCE_WAIT_MS)))]);
+      clearTimeout(timer);
+      this.waiters.delete(waiter);
+      if (this.appliedSeq() < seq) await this.catchUp();
+    }
+
+    setApplied(seq) {
+      this.sql.exec("UPDATE _replica_state SET applied_seq = ?", seq);
+      for (const waiter of this.waiters ?? []) {
+        if (waiter.seq <= seq) {
+          this.waiters.delete(waiter);
+          waiter.resolve();
+        }
+      }
     }
 
     appliedSeq() {
@@ -857,15 +917,17 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
           return { tbl: page.table, rid, row };
         }));
       }
-      this.sql.exec("UPDATE _replica_state SET applied_seq = ?", start);
+      this.setApplied(start);
       await this.catchUp();
     }
 
     async catchUp() {
       const changes = await this.primaryStub().changesSince(this.project, this.appliedSeq());
       if (changes === null) return this.fullCopy();
+      // A shipment applied while this pull was on its way is newer: keep it.
+      if (changes.to <= this.appliedSeq()) return;
       if (changes.rows.length > 0) applyRows(this.storage, this.sql, changes.rows);
-      if (changes.to > this.appliedSeq()) this.sql.exec("UPDATE _replica_state SET applied_seq = ?", changes.to);
+      if (changes.to > this.appliedSeq()) this.setApplied(changes.to);
     }
 
     async runExec(project, query) {
@@ -940,6 +1002,9 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         await this.storage.deleteAll();
         this.replicaRole = false;
         this.outboxCursor = 0;
+        this.shipped = null;
+        this.shipping = null;
+        this.startSeq = 0;
         return new Response(null, { status: 204 });
       }
       return new Response("Not found", { status: 404 });
@@ -1413,7 +1478,7 @@ class RemoteStatement {
     const { stub, readStub, project } = this.database;
     const replica = readStub !== null && readOnly(this.query);
     const [result] = await this.database.counted(replica, () =>
-      replica ? readStub.readSql(project, [this.wire()]) : stub.runSql(project, [this.wire()], false),
+      replica ? readStub.readSql(project, [this.wire()], this.database.seen()) : this.database.write([this.wire()], false),
     );
     return result;
   }
@@ -1442,7 +1507,11 @@ class RemoteStatement {
   }
 }
 
-/** The D1 surface the Rust code uses, executed by the project's store object. */
+// project -> the highest log position a write answered in this isolate. A
+// read names it, so a replica never answers from before a write this isolate
+// has already acknowledged (docs/per-project-storage.md §7).
+const knownSeq = new Map();
+
 /**
  * A statement a read replica may run: a SELECT (or WITH … SELECT) naming no
  * write keyword and no primary-only table. Anything else, including a write
@@ -1464,6 +1533,19 @@ export class RemoteD1 {
     this.readStub = readStub;
     // Calls and milliseconds per target, for `_APP_STORE_TIMING`.
     this.calls = { primary: 0, primaryMs: 0, replica: 0, replicaMs: 0 };
+    this.seq = 0;
+  }
+
+  /** The log position this request's reads need: its own writes, and any its isolate has seen. */
+  seen() {
+    return Math.max(this.seq, knownSeq.get(this.project) ?? 0);
+  }
+
+  async write(statements, transactional) {
+    const { results, seq } = await this.stub.runSql(this.project, statements, transactional, true);
+    this.seq = Math.max(this.seq, seq);
+    if (seq > (knownSeq.get(this.project) ?? 0)) knownSeq.set(this.project, seq);
+    return results;
   }
 
   async counted(replica, call) {
@@ -1485,9 +1567,9 @@ export class RemoteD1 {
   async batch(statements) {
     const wired = statements.map((statement) => statement.wire());
     if (this.readStub && statements.every((statement) => readOnly(statement.query))) {
-      return this.counted(true, () => this.readStub.readSql(this.project, wired));
+      return this.counted(true, () => this.readStub.readSql(this.project, wired, this.seen()));
     }
-    return this.counted(false, () => this.stub.runSql(this.project, wired, true));
+    return this.counted(false, () => this.write(wired, true));
   }
 
   async exec(query) {
@@ -1564,9 +1646,10 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
     url.searchParams.get("mode") === "admin";
   if (consoleRequest) await stub.refreshConsoleFor(project);
   // Every read-only statement goes to a read replica when the project has some
-  // (`_APP_STORE_READ_REPLICAS`), in any request: replication is synchronous,
-  // so a replica already holds every write that has answered, including this
-  // request's own. Writes and mixed batches go to the primary.
+  // (`_APP_STORE_READ_REPLICAS`), in any request. A read names the log position
+  // of the writes this request and its isolate have seen, and the replica
+  // answers only once it has applied them. Writes and mixed batches go to the
+  // primary.
   const replicas = Number(env._APP_STORE_READ_REPLICAS ?? 0);
   const reading = Number.isInteger(replicas) && replicas > 0;
   const readStub = reading ? env.PROJECT_STORE.get(env.PROJECT_STORE.idFromName(`${project}#r${Math.floor(Math.random() * Math.min(replicas, 32))}`)) : null;
