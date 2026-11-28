@@ -19,6 +19,25 @@
 >   ([`production-deployment.md`](production-deployment.md)). Non configurés par décision : envoi
 >   d'e-mails, domaine personnalisé.
 >
+> **Point au 28 novembre 2026 — production `cf56f78aa5` (stockage par projet).**
+>
+> - **Stockage par projet :** chaque nouveau projet a son propre magasin SQLite (Durable Object
+>   `ProjectStore`) ; ses requêtes s'exécutent dans le Worker et seul son SQL atteint le magasin.
+>   Lectures sur 4 à 16 répliques sous bail (lectures linéarisables), realtime dans un objet
+>   `ProjectRealtime` par projet ([`per-project-storage.md`](per-project-storage.md) §5–§8).
+> - **Charge, un seul projet (k6, mélange complet) :** sans erreur jusqu'à ~614 req/s avec
+>   16 répliques, contre ~140 req/s le matin ; écritures seules ~230/s par projet, borne des
+>   écritures durables d'un Durable Object ([`production-tests.md`](production-tests.md) §5.8).
+>   Le mode « session » (modèle D1) est codé et prouvé mais désactivé : il n'a pas relevé le
+>   plafond du mélange.
+> - **Validation sur la version déployée :** fumée API 86/86, parcours Console 6/6 avec
+>   33 captures (`/tmp/opencode/prod-final3-1709/console/`), rapports k6 en capture
+>   (`/tmp/opencode/k6-shots/`).
+> - **Migrations D1 :** 136 fichiers (0205 : séquence des lignes indexée).
+> - **Reste ouvert :** découpage des grosses tables sur plusieurs magasins pour dépasser
+>   ~600 req/s sur un seul projet (non commencé) ; domaine personnalisé et envoi d'e-mails (non
+>   configurés par décision).
+>
 > Le reste de ce document est un instantané antérieur (25 novembre) conservé pour l'historique.
 
 Instantané de la branche `work/migration-rust-cloudflare`, HEAD `2bef6fc8cd`, au
