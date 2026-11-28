@@ -956,8 +956,17 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       // Session consistency (`_APP_STORE_CONSISTENCY = session`): a write does not
       // wait for its replicas; each client's reads name its own last write.
       if (sessionConsistency(this.env)) {
+        // No write waits, so each replica's shipments go out at most every
+        // SESSION_SHIP_MS, carrying every write since the last one: under write
+        // load a replica gets ~20 shipments a second instead of one per write.
+        this.shipTicks ??= new Set();
         for (let index = 0; index < count; index += 1) {
-          this.shipTo(index, last).catch(() => undefined);
+          if (this.shipTicks.has(index)) continue;
+          this.shipTicks.add(index);
+          setTimeout(() => {
+            this.shipTicks.delete(index);
+            this.shipTo(index, lastChange(this.sql)).catch(() => undefined);
+          }, SESSION_SHIP_MS);
         }
         return;
       }
@@ -1189,7 +1198,10 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       // `behindMs` (session consistency): a replica still behind the client's
       // bookmark after that long says so, and the Worker reads on the primary.
       if (this.appliedSeq() < minSeq && behindMs !== null) {
+        // Still behind the client's bookmark: pull what is missing from the
+        // primary (one light call) rather than sending the reads there.
         await this.reach(minSeq, behindMs, false);
+        if (this.appliedSeq() < minSeq) await this.renew().catch(() => undefined);
         if (this.appliedSeq() < minSeq) return { behind: true };
       }
       if (this.appliedSeq() < minSeq) await this.reach(minSeq);
@@ -2162,8 +2174,10 @@ export function projectRealtimeClass(Realtime, Base = Object) {
 // ---- Session bookmarks (docs/per-project-storage.md §7) ---------------------
 
 const BOOKMARK_OBJECTS = 32;
-// How long a session read waits for a replica to reach its bookmark before reading on the primary.
+// How long a session read waits for a replica to reach its bookmark before it pulls.
 const SESSION_BEHIND_MS = 25;
+// Under session consistency, a replica's shipments leave at most this often.
+const SESSION_SHIP_MS = 50;
 const BOOKMARK_KEYS_KEPT = 200_000;
 
 /**
