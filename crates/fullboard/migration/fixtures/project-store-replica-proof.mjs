@@ -11,7 +11,10 @@
 //   - both replicas hold exactly the primary's rows, so they did serve and
 //     follow the project;
 //   - the event pipeline's tables (outbox, delivery log, …) stay on the
-//     primary: no replica holds one of their rows.
+//     primary: no replica holds one of their rows;
+//   - with replicas slower than their read lease (fault injection), a read
+//     sent straight to a replica, as from another isolate, still sees every
+//     write that has answered.
 //
 // Prerequisites: a built Worker bundle.
 //
@@ -49,47 +52,46 @@ symlinkSync(resolve(bundle, "worker/shim.mjs"), resolve(root, "build/worker/shim
 
 const apiHost = "api.store.example.com";
 const password = "Store-routing-pass-1234";
-const runtime = new Miniflare(
-  convertV4MiniflareOptions({
-    host: "127.0.0.1",
-    port: 0,
-    modules: [
-      { type: "ESModule", path: resolve(root, "entry.mjs") },
-      { type: "ESModule", path: resolve(root, "project_store.mjs") },
-      { type: "ESModule", path: resolve(root, "store_migrations.mjs") },
-      { type: "ESModule", path: resolve(root, "build/index.js") },
-      { type: "ESModule", path: resolve(root, "build/worker/shim.mjs") },
-      { type: "CompiledWasm", path: resolve(root, "build/index_bg.wasm") },
-      ...readdirSync(resolve(workerDir, "migrations"))
-        .filter((name) => name.endsWith(".sql"))
-        .map((name) => ({ type: "Text", path: resolve(root, "migrations", name) })),
-    ],
-    modulesRoot: root,
-    compatibilityDate: "2026-11-19",
-    compatibilityFlags: ["enable_ctx_exports"],
-    d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000000" },
-    resourcePersistencePath: resolve(state, "persist"),
-    queueProducers: { EVENTS: "store-routing-events" },
-    queueConsumers: { "store-routing-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
-    durableObjects: {
-      REALTIME: { className: "Realtime", useSQLite: true },
-      MQTT: { className: "MqttBroker", useSQLite: true },
-      PROJECT_STORE: { className: "ProjectStore", useSQLite: true },
-    },
-    r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS", "AVATARS"],
-    bindings: {
-      APP_LOCALE: "en",
-      APP_STORAGE_ANTIVIRUS: "disabled",
-      APP_STORAGE_SIGNATURE: "local",
-      _APP_OPENSSL_KEY_V1: "d".repeat(64),
-      _APP_CONSOLE_WHITELIST_ROOT: "disabled",
-      _APP_DOMAIN: apiHost,
-      _APP_OPTIONS_ABUSE: "disabled",
-      _APP_PROJECT_STORAGE: "store",
-      _APP_STORE_READ_REPLICAS: "2",
-    },
-  }),
-);
+const options = {
+  host: "127.0.0.1",
+  port: 0,
+  modules: [
+    { type: "ESModule", path: resolve(root, "entry.mjs") },
+    { type: "ESModule", path: resolve(root, "project_store.mjs") },
+    { type: "ESModule", path: resolve(root, "store_migrations.mjs") },
+    { type: "ESModule", path: resolve(root, "build/index.js") },
+    { type: "ESModule", path: resolve(root, "build/worker/shim.mjs") },
+    { type: "CompiledWasm", path: resolve(root, "build/index_bg.wasm") },
+    ...readdirSync(resolve(workerDir, "migrations"))
+      .filter((name) => name.endsWith(".sql"))
+      .map((name) => ({ type: "Text", path: resolve(root, "migrations", name) })),
+  ],
+  modulesRoot: root,
+  compatibilityDate: "2026-11-19",
+  compatibilityFlags: ["enable_ctx_exports"],
+  d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000000" },
+  resourcePersistencePath: resolve(state, "persist"),
+  queueProducers: { EVENTS: "store-routing-events" },
+  queueConsumers: { "store-routing-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
+  durableObjects: {
+    REALTIME: { className: "Realtime", useSQLite: true },
+    MQTT: { className: "MqttBroker", useSQLite: true },
+    PROJECT_STORE: { className: "ProjectStore", useSQLite: true },
+  },
+  r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS", "AVATARS"],
+  bindings: {
+    APP_LOCALE: "en",
+    APP_STORAGE_ANTIVIRUS: "disabled",
+    APP_STORAGE_SIGNATURE: "local",
+    _APP_OPENSSL_KEY_V1: "d".repeat(64),
+    _APP_CONSOLE_WHITELIST_ROOT: "disabled",
+    _APP_DOMAIN: apiHost,
+    _APP_OPTIONS_ABUSE: "disabled",
+    _APP_PROJECT_STORAGE: "store",
+    _APP_STORE_READ_REPLICAS: "2",
+  },
+};
+const runtime = new Miniflare(convertV4MiniflareOptions(options));
 
 const scenarios = [];
 const passed = (id) => scenarios.push({ id: `project-store-replica-proof:${id}`, status: "passed" });
@@ -199,6 +201,27 @@ try {
     assert.equal(mirrored, 0, `replica ${index} holds ${mirrored} outbox rows`);
   }
   passed("event_pipeline_tables_stay_on_the_primary");
+
+  // Reads from any isolate see every write that has answered, even through a
+  // replica slower than a lease: here every replica applies a shipment 600 ms
+  // late (fault injection), past its 250 ms lease. A write then answers once
+  // the replicas' leases ended, and a replica without a lease renews it from
+  // the primary before it reads. The reads go straight to each replica with
+  // no log position, as from an isolate that never saw the write.
+  await runtime.setOptions(convertV4MiniflareOptions({ ...options, bindings: { ...options.bindings, _APP_STORE_FAULT_APPLY_DELAY_MS: "600" } }));
+  const slowNamespace = await runtime.getDurableObjectNamespace("PROJECT_STORE");
+  const rowCount = { query: "SELECT count(*) AS n FROM platform_data_records WHERE project_id = 'replicated' AND id LIKE 'slow%'", params: [] };
+  for (let i = 0; i < 5; i += 1) {
+    const started = Date.now();
+    expect(await api("/tablesdb/db/tables/t/rows", { method: "POST", body: { rowId: `slow${i}`, data: { title: `slow ${i}` } } }), 201, `slow write ${i}`);
+    const took = Date.now() - started;
+    assert.ok(took < 3_000, `a write waited ${took} ms for replicas slower than a lease`);
+    for (const index of [0, 1]) {
+      const seen = (await slowNamespace.get(slowNamespace.idFromName(`replicated#r${index}`)).readSql("replicated", [rowCount], 0, index))[0].results[0].n;
+      assert.equal(seen, i + 1, `replica ${index} answered ${seen} of ${i + 1} answered writes`);
+    }
+  }
+  passed("reads_from_any_isolate_see_every_answered_write");
 
   console.log(JSON.stringify({ suite: "project-store-replica-proof", scope: "candidate", status: "passed", scenarios }));
 } finally {

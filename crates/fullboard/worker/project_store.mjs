@@ -352,6 +352,10 @@ async function adopt(env, project) {
 // ---- Change capture and replica application -------------------------------
 
 const CHANGELOG_KEPT = 50_000;
+// A replica's read lease, and the clock-skew margin a replica keeps from its
+// end (docs/per-project-storage.md §7).
+const DEFAULT_LEASE_MS = 250;
+const LEASE_SKEW_MS = 50;
 // Log entries in one shipment: a replica far behind takes several.
 const SHIPMENT_MAX_ENTRIES = 2_000;
 // How long a read waits for a shipment on its way before the replica pulls.
@@ -645,6 +649,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         if (this.isReplica()) prepareReplicaSchema(this.sql, this.storage);
         else installChangeCapture(this.sql);
         this.startSeq = lastChange(this.sql);
+        this.bornAt = Date.now();
       });
       this.outboxCursor = 0;
       this.shared = env.PLATFORM;
@@ -774,19 +779,41 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       return this.env.PROJECT_STORE.get(this.env.PROJECT_STORE.idFromName(`${this.project}#r${index}`));
     }
 
-    /** How long a write waits for its replicas before it answers (`_APP_STORE_REPLICA_WAIT_MS`). */
-    replicaWaitMs() {
-      const configured = Number(this.env._APP_STORE_REPLICA_WAIT_MS ?? 50);
-      return Number.isFinite(configured) && configured >= 0 ? Math.min(configured, 5_000) : 50;
+    /** A replica's read lease, in milliseconds (`_APP_STORE_REPLICA_LEASE_MS`). */
+    leaseMs() {
+      const configured = Number(this.env._APP_STORE_REPLICA_LEASE_MS ?? DEFAULT_LEASE_MS);
+      return Number.isFinite(configured) ? Math.min(Math.max(configured, 50), 5_000) : DEFAULT_LEASE_MS;
+    }
+
+    /** Grant replica `index` a read lease until now + lease (primary clock), and remember it. */
+    grant(index) {
+      const until = Date.now() + this.leaseMs();
+      this.leases ??= new Map();
+      this.leases.set(index, Math.max(this.leases.get(index) ?? 0, until));
+      return until;
     }
 
     /**
-     * Ship every row changed since a replica's last shipment to that replica.
-     * Each replica has its own chain, so a replica slow to make its write
-     * durable delays only itself; within a chain a later shipment never
-     * overtakes an earlier one. The caller waits for the replicas at most
-     * `replicaWaitMs`: a read names the position it needs (`readSql`'s
-     * `minSeq`), so a replica still behind waits or pulls before it answers.
+     * The latest lease replica `index` may still hold. A primary that just
+     * started does not know the leases its previous run granted, so it treats
+     * every replica as leased for one lease after it started.
+     */
+    leaseDeadline(index) {
+      return Math.max(this.leases?.get(index) ?? 0, (this.bornAt ?? 0) + this.leaseMs());
+    }
+
+    /**
+     * Ship the changes to every replica, each on its own chain (a replica slow
+     * to make its write durable delays only itself; within a chain a later
+     * shipment never overtakes an earlier one), and wait until each replica
+     * either applied them or can no longer serve a read without them.
+     *
+     * Reads are linearizable through leases: a shipment that brings a replica
+     * to the primary's position grants it a read lease, a replica serves a read
+     * only within its lease (less a clock-skew margin) and otherwise renews it
+     * from the primary first, and a write waits, per replica, for its shipment
+     * or for the end of the last lease granted before the write — at most one
+     * lease, however slow that replica is.
      */
     async replicate() {
       if (this.isReplica()) return;
@@ -801,16 +828,23 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         this.prunedAt = last;
         this.sql.exec("DELETE FROM _changelog WHERE seq <= ? AND seq < ?", last - CHANGELOG_KEPT, last);
       }
-      const shipments = Array.from({ length: count }, (_, index) => this.shipTo(index, last));
-      const wait = this.replicaWaitMs();
-      let timer;
-      await Promise.race([
-        Promise.all(shipments),
-        new Promise((resolve) => {
-          timer = setTimeout(resolve, wait);
+      // Leases granted before these changes were committed; later grants include them.
+      const deadlines = Array.from({ length: count }, (_, index) => this.leaseDeadline(index));
+      await Promise.all(
+        Array.from({ length: count }, async (_, index) => {
+          // A failed shipment is not an application: the write then waits for the lease.
+          const applied = this.shipTo(index, last).then(
+            () => true,
+            () => false,
+          );
+          const wait = deadlines[index] - Date.now();
+          if (wait <= 0) return;
+          let timer;
+          const expired = new Promise((resolve) => (timer = setTimeout(() => resolve(true), wait)));
+          if (!(await Promise.race([applied, expired]))) await expired;
+          clearTimeout(timer);
         }),
-      ]);
-      clearTimeout(timer);
+      );
     }
 
     /**
@@ -832,27 +866,37 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       this.shipping ??= new Map();
       if (!this.shipped.has(index)) this.shipped.set(index, this.startSeq ?? 0);
       const run = (this.shipping.get(index) ?? Promise.resolve()).then(async () => {
-        // A replica behind gets bounded shipments, one after the other.
+        // A replica behind gets bounded shipments, one after the other; only a
+        // shipment that reaches the primary's position grants a lease.
         while (this.shipped.get(index) < target) {
           const shipped = this.shipped.get(index);
-          const to = Math.min(target, shipped + SHIPMENT_MAX_ENTRIES);
-          await this.replicaStub(index).applyChanges(this.project, this.shipment(shipped, to));
+          const last = lastChange(this.sql);
+          const to = Math.min(last, shipped + SHIPMENT_MAX_ENTRIES);
+          const lease = to === last ? this.grant(index) : 0;
+          await this.replicaStub(index).applyChanges(this.project, this.shipment(shipped, to), lease, index);
           this.shipped.set(index, Math.max(this.shipped.get(index), to));
         }
       });
-      const settled = run.catch((error) => console.error(`Replica ${index} of ${this.project}: ${error}`));
-      this.shipping.set(index, settled);
-      return settled;
+      this.shipping.set(
+        index,
+        run.catch((error) => console.error(`Replica ${index} of ${this.project}: ${error}`)),
+      );
+      return run;
     }
 
-    /** For a replica catching up: the rows changed after `seq`, or null when the log no longer reaches back. */
-    async changesSince(project, seq) {
+    /**
+     * For a replica catching up: the rows changed after `seq` and, for a
+     * numbered replica, a new read lease; null when the log no longer reaches
+     * back (the replica takes a full copy).
+     */
+    async changesSince(project, seq, index) {
       this.learn(project);
       const oldest = this.sql.exec("SELECT min(seq) AS seq FROM _changelog").one().seq;
       const last = lastChange(this.sql);
-      if (last <= seq) return { from: seq + 1, to: seq, rows: [] };
+      const lease = Number.isInteger(index) ? this.grant(index) : 0;
+      if (last <= seq) return { from: seq + 1, to: seq, rows: [], lease };
       if (oldest === null || oldest > seq + 1) return null;
-      return changeSet(this.sql, seq, last);
+      return { ...changeSet(this.sql, seq, last), lease };
     }
 
     /** For a new replica: one page of one table, after `rowid`, and the log position. */
@@ -865,9 +909,13 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
       return { done: false, table, rows, seq: lastChange(this.sql) };
     }
 
-    /** Apply a primary's shipment (replica side). */
-    async applyChanges(project, changes) {
+    /** Apply a primary's shipment and take its lease (replica side). */
+    async applyChanges(project, changes, lease = 0, index) {
       this.learn(project);
+      if (Number.isInteger(index)) this.index = index;
+      // Fault injection for the replica proof only: a replica slower than a lease.
+      const delay = Number(this.env._APP_STORE_FAULT_APPLY_DELAY_MS ?? 0);
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(delay, 10_000)));
       if (!this.isReplica() || this.appliedSeq() < 0) {
         // A replica still copying is not waited for: its first read waits for
         // the copy, which ends by catching up past this shipment.
@@ -875,10 +923,30 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         return;
       }
       const applied = this.appliedSeq();
-      if (changes.to <= applied) return;
       if (changes.from > applied + 1) return this.catchUp();
-      applyRows(this.storage, this.sql, changes.rows);
-      this.setApplied(changes.to);
+      if (changes.to > applied) {
+        applyRows(this.storage, this.sql, changes.rows);
+        this.setApplied(changes.to);
+      }
+      // The lease covers the primary's position when it was granted, which
+      // this replica now holds.
+      this.takeLease(lease);
+    }
+
+    takeLease(until) {
+      if (until > (this.leaseUntil ?? 0)) this.leaseUntil = until;
+    }
+
+    leased() {
+      return Number.isInteger(this.index) && Date.now() < (this.leaseUntil ?? 0) - LEASE_SKEW_MS;
+    }
+
+    /** One renewal at a time: concurrent reads share it. */
+    renew() {
+      this.renewing ??= this.catchUp().finally(() => {
+        this.renewing = null;
+      });
+      return this.renewing;
     }
 
     /**
@@ -886,10 +954,12 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
      * to `minSeq` (the position the caller's writes, or its isolate's, reached).
      * A replica behind waits briefly for the shipment on its way, then pulls.
      */
-    async readSql(project, statements, minSeq = 0) {
+    async readSql(project, statements, minSeq = 0, index) {
       this.learn(project);
+      if (Number.isInteger(index)) this.index = index;
       await this.ensureReplica();
       if (this.appliedSeq() < minSeq) await this.reach(minSeq);
+      if (!this.leased()) await this.renew();
       return statements.map(({ query, params }) => new D1PreparedStatement(this.env.PLATFORM, query, params).execute());
     }
 
@@ -969,12 +1039,14 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
     }
 
     async catchUp() {
-      const changes = await this.primaryStub().changesSince(this.project, this.appliedSeq());
+      const changes = await this.primaryStub().changesSince(this.project, this.appliedSeq(), this.index);
       if (changes === null) return this.fullCopy();
       // A shipment applied while this pull was on its way is newer: keep it.
-      if (changes.to <= this.appliedSeq()) return;
-      if (changes.rows.length > 0) applyRows(this.storage, this.sql, changes.rows);
-      if (changes.to > this.appliedSeq()) this.setApplied(changes.to);
+      if (changes.to > this.appliedSeq()) {
+        if (changes.rows.length > 0) applyRows(this.storage, this.sql, changes.rows);
+        this.setApplied(changes.to);
+      }
+      this.takeLease(changes.lease ?? 0);
     }
 
     async runExec(project, query) {
@@ -1051,6 +1123,9 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
         this.outboxCursor = 0;
         this.shipped = null;
         this.lastShipment = null;
+        this.leases = null;
+        this.leaseUntil = 0;
+        this.bornAt = Date.now();
         this.shipping = null;
         this.startSeq = 0;
         return new Response(null, { status: 204 });
@@ -1526,7 +1601,7 @@ class RemoteStatement {
     const { stub, readStub, project } = this.database;
     const replica = readStub !== null && readOnly(this.query);
     const [result] = await this.database.counted(replica, () =>
-      replica ? readStub.readSql(project, [this.wire()], this.database.seen()) : this.database.write([this.wire()], false),
+      replica ? readStub.readSql(project, [this.wire()], this.database.seen(), this.database.readIndex) : this.database.write([this.wire()], false),
     );
     return result;
   }
@@ -1575,10 +1650,11 @@ function readOnly(query) {
 }
 
 export class RemoteD1 {
-  constructor(stub, project, readStub = null) {
+  constructor(stub, project, readStub = null, readIndex = null) {
     this.stub = stub;
     this.project = project;
     this.readStub = readStub;
+    this.readIndex = readIndex;
     // Calls and milliseconds per target, for `_APP_STORE_TIMING`.
     this.calls = { primary: 0, primaryMs: 0, replica: 0, replicaMs: 0 };
     this.seq = 0;
@@ -1615,7 +1691,7 @@ export class RemoteD1 {
   async batch(statements) {
     const wired = statements.map((statement) => statement.wire());
     if (this.readStub && statements.every((statement) => readOnly(statement.query))) {
-      return this.counted(true, () => this.readStub.readSql(this.project, wired, this.seen()));
+      return this.counted(true, () => this.readStub.readSql(this.project, wired, this.seen(), this.readIndex));
     }
     return this.counted(false, () => this.write(wired, true));
   }
@@ -1694,14 +1770,16 @@ export async function runInWorker(RustWorker, env, ctx, project, request) {
     url.searchParams.get("mode") === "admin";
   if (consoleRequest) await stub.refreshConsoleFor(project);
   // Every read-only statement goes to a read replica when the project has some
-  // (`_APP_STORE_READ_REPLICAS`), in any request. A read names the log position
-  // of the writes this request and its isolate have seen, and the replica
-  // answers only once it has applied them. Writes and mixed batches go to the
-  // primary.
+  // (`_APP_STORE_READ_REPLICAS`), in any request. A replica answers only within
+  // its read lease, which no write outlives (`ProjectStore.replicate`), so a
+  // read sees every write that has answered, from any isolate; it also names
+  // the log position this request's own writes reached. Writes and mixed
+  // batches go to the primary.
   const replicas = Number(env._APP_STORE_READ_REPLICAS ?? 0);
   const reading = Number.isInteger(replicas) && replicas > 0;
-  const readStub = reading ? env.PROJECT_STORE.get(env.PROJECT_STORE.idFromName(`${project}#r${Math.floor(Math.random() * Math.min(replicas, 32))}`)) : null;
-  const database = new RemoteD1(stub, project, readStub);
+  const readIndex = reading ? Math.floor(Math.random() * Math.min(replicas, 32)) : null;
+  const readStub = reading ? env.PROJECT_STORE.get(env.PROJECT_STORE.idFromName(`${project}#r${readIndex}`)) : null;
+  const database = new RemoteD1(stub, project, readStub, readIndex);
   const bound = Object.create(env, {
     // The store publishes its own outbox rows (`ProjectStore.publishOutbox`).
     _APP_STORE_PUBLISHES: { value: "store" },
