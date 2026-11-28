@@ -22,5 +22,6 @@ candidate's behaviour stays and the difference is a documented, deliberate diver
 | 12 | Auth e-mail sender (`AUTH_EMAIL_FROM`) | Configured per instance | **Not configured for now** | Mail-sending routes answer 503 until a verified Email Sending sender is set; no redeploy needed |
 | 13 | Public hostnames | Per instance | **workers.dev**: API `fullboard.mbza.workers.dev`, Console on a second workers.dev subdomain | No custom domain for now |
 | 14 | Project variable rotated while a site runs | The running site keeps the old environment until a redeploy or 600 s of inactivity (`Variables/Update.php:117-123` marks sites `live: false`) | **Keep** the candidate's immediate rotation (decided 2026-11-27) | A rotated or revoked value takes effect at once; `project_variables_site_reads_rotated_value` is a documented divergence |
+| 15 | Storage of a project | One shared database | **One SQLite Durable Object per project** for every new project (decided 2026-11-28); the existing test projects were deleted rather than migrated | The load ceiling is per project (about 100–150 req/s of the k6 mix each) instead of about 60 req/s for the whole platform (`production-tests.md` §5.5–§5.7) |
 
 Cloudflare publication was approved by the owner on 2026-11-27 (`production-deployment.md`).

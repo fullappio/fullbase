@@ -1,8 +1,8 @@
 # Per-project storage — design (phase 2)
 
 **Status:** decided by the owner on 2026-11-28 ("both, in order": D1 optimizations first,
-then per-project storage). Stages 1 and 2 are implemented and proven, and stage 2 runs on
-Cloudflare for new projects whose id matches `_APP_PROJECT_STORAGE` (§5).
+then per-project storage). Stages 1 to 5 are implemented and proven; on Cloudflare every new
+project gets its own store (§5).
 
 ## 1. Why
 
@@ -87,7 +87,7 @@ usage, project lists) read the shared tables and aggregate store summaries pushe
 | 2 | Records family (TablesDB, legacy, DocumentsDB, VectorsDB, transactions) and its outbox/realtime | `database-*` proofs and manifests in stores; k6 ramp error-free well beyond 75 req/s per project |
 | 3 | Users, sessions, teams, storage, functions, messaging | full A/B in stores |
 | 4 | **Done (`8c14bf833f`, `34c1bbe0c6`).** Cron-driven, resumable move of an existing project (`platform_store_migrations`, 0204): 503 window, foreign-key ordered copy with dependents, switch, D1 cleanup; a failure before the switch wipes the store and leaves the project on D1 | `project-store-migration-proof.mjs`; a 5,330-row move on Cloudflare with identical reads (`production-tests.md` §5.6) |
-| 5 | Rollout: every new project in a store (`_APP_PROJECT_STORAGE = store`) and the existing projects queued; backup and restore per store | owner decision |
+| 5 | **Done (2026-11-28, owner decision 15).** Every new project in a store (`_APP_PROJECT_STORAGE = store`); the existing test projects were deleted instead of moved. The router reads each project's storage (`953be2b2`) | `production-tests.md` §5.7: 86/86 API, 33/33 Console, k6 error-free to ~223 req/s on two stores |
 
 Risks: Durable Object request limits per object (one hot project is still one object), storage
 size per object (10 GB), joins between shared and store tables that the lint must find, and

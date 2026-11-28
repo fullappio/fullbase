@@ -159,3 +159,21 @@ read each table's foreign keys separately, which exceeded a Cron step's budget o
 move, the list, the fulltext search, the row, the user and the file's bytes answered byte for
 byte as before, a new row was written (201), and D1 kept the project's shared row (`storage =
 store`) and none of its data.
+
+### 5.7 Every new project in its own store (owner decision 15, `5b9f7350`, `953be2b2`)
+
+The owner chose not to migrate: the existing projects were test projects and were deleted, and
+`_APP_PROJECT_STORAGE = "store"` now gives every new project its own store. On that
+deployment:
+
+| Lane | Result |
+|---|---|
+| k6 ramp (two store tenants) | error-free to **~223 req/s**; ≤ 2 % errors up to 260 req/s |
+| Console journeys (project created in the Console, so in a store) | **33 / 33** steps, screenshots in `/tmp/opencode/prod-allstore*/console/` |
+| API smoke | 84 / 86 on `5b9f7350`, then **86 / 86** on `953be2b2` |
+
+The two failures on `5b9f7350` were a routing defect: a project adopted by its store on one
+isolate was routed to D1 for up to a minute by isolates whose cached list of store projects
+predated it, so its first key requests answered 401 (`/project/variables`, `/proxy/rules`).
+`953be2b2` routes each project by its own storage lookup (once a minute per isolate and
+project, 5 s for an unknown id).

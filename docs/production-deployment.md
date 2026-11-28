@@ -40,7 +40,11 @@ immediately at https://fullboard-console.mbza.workers.dev/sign-up.
 | `97eb9ca1-e60e-447c-9d78-c15f99ee81a2` | `7cdf6e007a` (frozen, verified; manifest `~/.config/fullboard/manifest-7cdf6e007a.json`) | email/URL row formats, console admins on user sessions and identities, queue consumer `max_batch_timeout = 1`, `retry_delay = 30`, `max_concurrency = 2` | `production-tests.md` §3 |
 | `c19f3ae8-246d-46e5-81bf-2e096f1bcbd0` | `c4451ea98c` (same bundle, `wrangler.toml` only) | `max_concurrency = 20` | `production-tests.md` §3 |
 
-No new migration (132 applied). The production config carries the same consumer settings.
+| `6badd679`–`376f77b0` | `4cb740a430`, `591bb726b7` | k6 fixes: outbox claims (0202), per-batch outbox settlement, realtime close and lock, 503 on D1 overload, consumer bounds | `production-tests.md` §5 |
+| `7dbe57a8`–`ab784d72` | `52ded75763`–`34c1bbe0c6` | per-project stores (0203, 0204), `_APP_PROJECT_STORAGE = "prefix:prod-load-"` | `production-tests.md` §5.5–§5.6 |
+| `5b9f7350`, `953be2b2` | `e80be476a9`, latest | `_APP_PROJECT_STORAGE = "store"` (owner decision 15); per-project routing lookup | `production-tests.md` §5.7 |
+
+Migrations 0202–0204 were applied remotely (135 in all). The production config carries the same consumer settings and `_APP_PROJECT_STORAGE`.
 
 ## Console — 2026-11-27
 
