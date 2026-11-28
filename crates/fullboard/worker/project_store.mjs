@@ -637,24 +637,41 @@ const CLEAN_FIRST = ["platform_webhooks", "platform_compute_resources"];
  * FTS virtual and shadow tables (their triggers rebuild them from base rows),
  * the project row itself (copied first) and the migration ledger.
  */
+let migrationPlan = null;
+
 async function copyableTables(env) {
-  const tables = (
-    await env.PLATFORM.prepare(
-      `SELECT m.name, m.sql FROM sqlite_master m
-       WHERE m.type = 'table' AND m.name LIKE 'platform_%'
-         AND m.name NOT IN ('platform_projects', 'platform_store_migrations')
-         AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) c WHERE c.name = 'project_id')`,
-    ).all()
-  ).results;
+  if (migrationPlan) return migrationPlan;
+  // Three statements: on Cloudflare one round trip per table took longer than a
+  // Cron step's budget, so the copy never started.
+  const [tablesResult, projectColumns, foreignKeys] = await env.PLATFORM.batch([
+    env.PLATFORM.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name LIKE 'platform_%'"),
+    env.PLATFORM.prepare(
+      "SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type = 'table' AND m.name LIKE 'platform_%' AND c.name = 'project_id'",
+    ),
+    env.PLATFORM.prepare(
+      `SELECT m.name AS child, f."table" AS parent, f."from" AS child_column, f."to" AS parent_column
+       FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+       WHERE m.type = 'table' AND m.name LIKE 'platform_%'`,
+    ),
+  ]);
+  const tables = tablesResult.results;
+  const withProject = new Set(projectColumns.results.map((row) => row.name));
   const virtual = tables.filter((table) => /^CREATE VIRTUAL/i.test(table.sql ?? "")).map((table) => table.name);
+  const shadow = (name) => virtual.includes(name) || virtual.some((parent) => name.startsWith(`${parent}_`));
   const base = tables
-    .filter((table) => !/^CREATE VIRTUAL/i.test(table.sql ?? ""))
-    .filter((table) => !virtual.some((name) => table.name.startsWith(`${name}_`)))
-    .map((table) => table.name);
-  const parents = new Map();
-  for (const name of base) {
-    const keys = (await env.PLATFORM.prepare(`SELECT DISTINCT "table" AS parent FROM pragma_foreign_key_list('${name}')`).all()).results;
-    parents.set(name, keys.map((key) => key.parent).filter((parent) => parent !== name && base.includes(parent)));
+    .map((table) => table.name)
+    .filter((name) => withProject.has(name) && !shadow(name) && name !== "platform_projects" && name !== "platform_store_migrations");
+  const parents = new Map(base.map((name) => [name, []]));
+  const dependents = [];
+  for (const key of foreignKeys.results) {
+    if (base.includes(key.child)) {
+      if (key.parent !== key.child && base.includes(key.parent)) parents.get(key.child).push(key.parent);
+    } else if (!withProject.has(key.child) && !shadow(key.child) && base.includes(key.parent) && !dependents.some((entry) => entry.table === key.child)) {
+      // Tables without `project_id` that hang off a project table (an upload's
+      // parts, an outbox row's delivery log and ACL, operator and schedule
+      // claims): copied after their parent through the key, deleted before it.
+      dependents.push({ table: key.child, parent: key.parent, column: key.child_column, parentColumn: key.parent_column ?? "rowid" });
+    }
   }
   const ordered = [];
   const visiting = new Set();
@@ -665,24 +682,9 @@ async function copyableTables(env) {
     visiting.delete(name);
     ordered.push(name);
   };
-  for (const name of base.sort()) visit(name);
-  // Tables without `project_id` that hang off a project table (an upload's
-  // parts, an outbox row's delivery log and ACL, operator and schedule claims):
-  // copied after their parent through the foreign key, deleted before it.
-  const dependents = [];
-  const others = (
-    await env.PLATFORM.prepare(
-      `SELECT m.name FROM sqlite_master m
-       WHERE m.type = 'table' AND m.name LIKE 'platform_%' AND m.sql NOT LIKE 'CREATE VIRTUAL%'
-         AND NOT EXISTS (SELECT 1 FROM pragma_table_info(m.name) c WHERE c.name = 'project_id')`,
-    ).all()
-  ).results.map((row) => row.name);
-  for (const name of others) {
-    const keys = (await env.PLATFORM.prepare(`SELECT "table" AS parent, "from" AS child_column, "to" AS parent_column FROM pragma_foreign_key_list('${name}')`).all()).results;
-    const key = keys.find((entry) => base.includes(entry.parent));
-    if (key) dependents.push({ table: name, parent: key.parent, column: key.child_column, parentColumn: key.parent_column ?? "rowid" });
-  }
-  return { ordered, parents, dependents };
+  for (const name of [...base].sort()) visit(name);
+  migrationPlan = { ordered, parents, dependents };
+  return migrationPlan;
 }
 
 /** The rows of a dependent table that belong to the project, through its parent. */
