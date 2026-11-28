@@ -26,7 +26,9 @@ const BINARY: &str = env!("CARGO_BIN_EXE_fullboard-migration");
 const ARTIFACTS: &[&str] = &[
     "Cargo.lock",
     "entry.mjs",
+    "project_store.mjs",
     "runtime_catalog.jsonl",
+    "store_migrations.mjs",
     "wrangler.toml",
     "migrations/0001_platform.sql",
     "migrations/0002_sessions.sql",
