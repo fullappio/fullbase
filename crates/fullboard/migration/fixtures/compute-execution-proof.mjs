@@ -165,7 +165,8 @@ function sqlStatements(sql) {
 }
 
 function functionProgram() {
-  return `export default {
+  return `let calls = 0;
+export default {
     async fetch(request, env) {
       const url = new URL(request.url);
       const api = env.APPWRITE_FUNCTION_API_ENDPOINT;
@@ -203,6 +204,7 @@ function functionProgram() {
         query: url.search,
         method: request.method,
         execution: request.headers.get("x-appwrite-execution-id"),
+        calls: ++calls,
       });
     }
   }`;
@@ -600,6 +602,24 @@ try {
   const stored = await executionRow(projectA, syncExecution.$id);
   assert.equal(JSON.parse(stored.response).status, "completed");
   passed("execution_sync_success");
+
+  // --- One Dynamic Worker per deployment and environment --------------------------------
+  // Cloudflare bills each distinct Dynamic Worker once a day; `load(code)` made one per
+  // call. Two identical calls must reach the same running guest (its module counter
+  // goes on), and a changed environment must start a new one (the counter restarts).
+  const calls = async () => {
+    const execution = await api(projectA, "POST", "/functions/worker-function/executions", {
+      status: 201,
+      json: { method: "POST", path: "/calls", body: "same-payload" },
+    });
+    assert.equal(execution.body.status, "completed");
+    return JSON.parse(execution.body.responseBody).calls;
+  };
+  const firstCall = await calls();
+  assert.equal(await calls(), firstCall + 1, "a second identical call reuses the deployment's Dynamic Worker");
+  await seedVariable(projectA, "function", "worker-function", "1", "function-rotation", "ROTATION", "one");
+  assert.equal(await calls(), 1, "a changed variable starts a new Dynamic Worker, never the old environment");
+  passed("execution_reuses_one_dynamic_worker");
 
   // --- Execution lifecycle: a throwing guest persists a failure ---------------------------
   const failedSync = await api(projectA, "POST", "/functions/worker-function/executions", {

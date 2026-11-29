@@ -5,7 +5,7 @@ use worker::{
     Date, Env, Headers, Method, Request, RequestInit, Response, Result, Url,
     d1::{D1Database, D1Type},
     js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array},
-    wasm_bindgen::{JsCast, JsValue},
+    wasm_bindgen::{JsCast, JsValue, closure::Closure},
     wasm_bindgen_futures::JsFuture,
 };
 
@@ -423,8 +423,9 @@ pub(crate) async fn run(
         // execution backend is not reachable, not that the guest failed.
         return executor_unavailable();
     };
+    let worker_id = guest_worker_id(deployment, &origin, &variables)?;
     let outbound = gateway.call2(&JsValue::UNDEFINED, &origin.into(), &deployment.project.into())?;
-    match invoke(env, variables, bundle, &authorized, outbound).await {
+    match invoke(env, &worker_id, variables, bundle, &authorized, outbound).await {
         Ok(response) => Ok(response),
         // The reference settles a thrown guest on a 500 and keeps the failure; it never reports success.
         Err(error) => {
@@ -432,6 +433,38 @@ pub(crate) async fn run(
             http::error(500, "general_server_error", "An internal server error occurred.")
         }
     }
+}
+
+/// The Dynamic Worker ID of one deployment in one environment.
+///
+/// Cloudflare bills each distinct Dynamic Worker once a day, and `load(code)` made a
+/// new one for every call. `get` with this ID reuses one per deployment: it covers
+/// everything the guest's code and environment are built from (the deployment and
+/// its sequences, the API origin the gateway calls, every variable), so a redeploy
+/// or a changed variable yields a new ID and an old environment is never reused.
+/// Variables that carry per-call values (a v2 function's data and caller) still
+/// give one ID per distinct call, as before.
+fn guest_worker_id(
+    deployment: &Deployment<'_>,
+    origin: &str,
+    variables: &serde_json::Map<String, serde_json::Value>,
+) -> Result<String> {
+    let sorted: std::collections::BTreeMap<&String, &serde_json::Value> = variables.iter().collect();
+    let mut hasher = Sha256::new();
+    hasher.update(origin.as_bytes());
+    hasher.update([0]);
+    hasher.update(serde_json::to_vec(&sorted)?);
+    let digest = hasher.finalize();
+    let environment: String = digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!(
+        "{}:{}:{}:{}:{}:{}:{environment}",
+        deployment.kind,
+        deployment.project,
+        deployment.resource,
+        deployment.resource_sequence,
+        deployment.id,
+        deployment.sequence
+    ))
 }
 
 fn executor_unavailable() -> Result<Response> {
@@ -492,6 +525,7 @@ pub(crate) fn forwarded_request(forwarded: &mut Request, execution: &str, trigge
 
 async fn invoke(
     env: &Env,
+    worker_id: &str,
     variables: serde_json::Map<String, serde_json::Value>,
     bundle: Bundle,
     request: &Request,
@@ -537,10 +571,15 @@ async fn invoke(
     else {
         return executor_unavailable();
     };
-    let worker = method(&binding, "load")?.call1(&binding, &code)?;
+    // `get` starts this deployment's Dynamic Worker from `code` only when it is not
+    // already running, and reuses it otherwise (see `guest_worker_id`).
+    let provide = Closure::<dyn FnMut() -> JsValue>::new(move || -> JsValue { code.clone().into() });
+    let worker = method(&binding, "get")?.call2(&binding, &JsValue::from_str(worker_id), provide.as_ref())?;
     let entrypoint = method(&worker, "getEntrypoint")?.call0(&worker)?;
     let pending = method(&entrypoint, "fetch")?.call1(&entrypoint, request.inner())?;
     let returned = JsFuture::from(Promise::resolve(&pending)).await?;
+    // The loader asks for the code before the guest answers; it is not needed after.
+    drop(provide);
     let web = returned.dyn_into::<web_sys::Response>().map_err(worker::Error::from)?;
     // A loader Response has immutable headers. Build one new web Response from
     // the original body stream and a mutable header copy; this keeps domain
