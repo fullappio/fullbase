@@ -18,6 +18,6 @@ routes = [{ pattern = "$ADMIN_HOST", custom_domain = true }]
 directory = "./dist/client"
 not_found_handling = "single-page-application"
 TOML
-wrangler deploy --config "$config" --tag "$VERSION_TAG" --message "$VERSION_MESSAGE"
+deploy_with_retry --config "$config" --tag "$VERSION_TAG" --message "$VERSION_MESSAGE"
 rm -f "$config"
 echo "deployed $VERSION_TAG to https://$ADMIN_HOST"

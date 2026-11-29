@@ -30,3 +30,15 @@ VERSION_MESSAGE="fullbase ${BRANCH_NAME} ${COMMIT}"
 
 # The pinned Wrangler from the Worker's lockfile.
 wrangler() { "$WORKER/node_modules/.bin/wrangler" "$@"; }
+
+# Retry a deploy up to three times: a Cloudflare upload can drop mid-way, and redeploying
+# the same version is idempotent.
+deploy_with_retry() {
+  local attempt
+  for attempt in 1 2 3; do
+    if wrangler deploy "$@"; then return 0; fi
+    echo "wrangler deploy failed (attempt $attempt of 3)" >&2
+    sleep $((attempt * 15))
+  done
+  return 1
+}

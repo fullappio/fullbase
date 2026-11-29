@@ -21,7 +21,7 @@ sed -e "s#@API_HOST@#$API_HOST#g" -e "s#@MAIL_FROM@#$MAIL_FROM#g" -e "s#@D1_DATA
 if grep -q '@[A-Z0-9_]*@' "$config"; then echo "unrendered placeholder in $config" >&2; exit 1; fi
 
 wrangler d1 migrations apply fullbase-platform --remote --config "$config"
-wrangler deploy --config "$config" --tag "$VERSION_TAG" --message "$VERSION_MESSAGE"
+deploy_with_retry --config "$config" --tag "$VERSION_TAG" --message "$VERSION_MESSAGE"
 rm -f "$config"
 
 # Smoke check: the custom domain answers with the deployed bundle.
