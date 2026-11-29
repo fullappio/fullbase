@@ -1448,6 +1448,13 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
     }
 
     async alarm(info) {
+      // A replica serves reads only: its primary runs the store's queue and Cron.
+      // Running them on every replica multiplied the per-minute work by the replica
+      // count, with or without traffic, so a replica drops any alarm it still holds.
+      if (this.isReplica()) {
+        await this.storage.deleteAlarm();
+        return;
+      }
       if (this.realtime?.alarm) await this.realtime.alarm(info);
       await this.replicate();
       await this.drain();
@@ -1477,6 +1484,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
 
     /** One alarm serves realtime re-authentication, queued work and the Cron. */
     async scheduleAlarm() {
+      if (this.isReplica()) return;
       const candidates = [this.lastCron + CRON_INTERVAL_MS];
       const queued = this.sql.exec("SELECT min(due_at_ms) AS at FROM _store_queue").one().at;
       if (queued !== null) candidates.push(queued);
@@ -1487,6 +1495,7 @@ export function projectStoreClass(RustWorker, migrations, Realtime = null, Base 
 
     /** A store with a project keeps its minute alarm (Cron) running. */
     async ensureAlarm() {
+      if (this.isReplica()) return;
       if ((await this.storage.getAlarm()) === null) await this.storage.setAlarm(Date.now() + CRON_INTERVAL_MS);
     }
 
