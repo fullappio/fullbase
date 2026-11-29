@@ -5,6 +5,15 @@
 entirely locally on a GitHub-hosted runner: it reads no Cloudflare credential,
 creates no remote resource and deploys nothing.
 
+> **2026-11-29:** the workflows inherited from Appwrite were removed from
+> `mabzadev/fullbase`, `ci.yml` included: they targeted Appwrite's private
+> `gcrunner` runners (jobs queued forever), its image registry, its mirrors and
+> its Cloud console. The GitHub workflows left are `rust-worker.yml`,
+> `console.yml` and `codeql-analysis.yml`, on `main` and `dev`. Deployment is
+> not a GitHub workflow: see [deploy/README.md](../deploy/README.md). The
+> `ci.yml` sections below describe the removed workflow; the Extension and
+> PHP E2E suites now run only locally.
+
 ## Jobs
 
 | Job | What it proves | Timeout |

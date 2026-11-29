@@ -54,7 +54,7 @@ Use `npm ci` and `--locked`; never refresh a lockfile as a side effect of a buil
 | `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` | Lint gate |
 | `cargo +1.99.1 check --locked --offline -p fullboard-worker` | Host compile check; the wasm bundle is `worker-build`'s job |
 | `cargo +1.99.1 test -p <crate>` | One crate; run the narrowest thing first |
-| `cargo +1.99.1 test --locked --workspace --exclude utopia-extension --all-features` | Whole suite, as CI's Extension job runs it |
+| `cargo +1.99.1 test --locked --workspace --exclude utopia-extension --all-features` | Whole suite; no GitHub job runs it since `ci.yml` was removed, so run it locally |
 | `cargo +1.99.1 test --locked --offline -p utopia-auth -p utopia-validators -p utopia-image -p utopia-locale -p utopia-emails -p utopia-domains -p utopia-dsn -p utopia-user-agent -p php-std` | CI's offline foundation slice |
 | `cargo +1.99.1 test -p fullboard-migration` | Candidate-freeze integration tests |
 
