@@ -384,9 +384,19 @@ pub(crate) async fn run(
             return Err(error);
         }
     };
-    if let Err(error) = metadata::extend_environment(db, deployment, &origin, request, body, &mut variables).await {
-        worker::console_error!("compute environment failed: {error}");
-        return Err(error);
+    match metadata::extend_environment(db, deployment, &origin, &mut variables).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return http::error(
+                404,
+                "function_runtime_unsupported",
+                "This function uses the retired v2 runtime contract. Redeploy it on a v5 runtime.",
+            );
+        }
+        Err(error) => {
+            worker::console_error!("compute environment failed: {error}");
+            return Err(error);
+        }
     }
     let key = match keys::issue_runtime(env, db, deployment).await {
         Ok(key) => key,
@@ -442,8 +452,8 @@ pub(crate) async fn run(
 /// everything the guest's code and environment are built from (the deployment and
 /// its sequences, the API origin the gateway calls, every variable), so a redeploy
 /// or a changed variable yields a new ID and an old environment is never reused.
-/// Variables that carry per-call values (a v2 function's data and caller) still
-/// give one ID per distinct call, as before.
+/// No variable carries a per-call value: the call's trigger, caller and data reach
+/// the guest in its request.
 fn guest_worker_id(
     deployment: &Deployment<'_>,
     origin: &str,

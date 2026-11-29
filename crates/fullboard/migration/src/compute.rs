@@ -96,6 +96,11 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             return Err(invalid("invalid execute roles").into());
         }
         let execute = literal(&serde_json::to_string(&resource.execute)?);
+        // fullbase runs only the v5 function contract: a v2 function read its call's
+        // trigger, caller and data from its environment, which no longer exists.
+        if kind == "function" && resource.profile.get("version").and_then(Value::as_str) == Some("v2") {
+            return Err(invalid("v2 functions are not supported: redeploy the function on a v5 runtime first").into());
+        }
         let mut document = compute_models::document(kind, &resource.profile);
         document.insert("$id".to_owned(), resource.id.as_str().into());
         if let Some(timeout) = resource.timeout {

@@ -193,9 +193,10 @@ export default {
       return Response.json({
         project: env.APPWRITE_FUNCTION_PROJECT_ID,
         deployment: env.APPWRITE_FUNCTION_DEPLOYMENT,
-        trigger: env.APPWRITE_FUNCTION_TRIGGER,
-        user: env.APPWRITE_FUNCTION_USER_ID,
-        data: env.APPWRITE_FUNCTION_DATA,
+        trigger: request.headers.get("x-appwrite-trigger"),
+        user: request.headers.get("x-appwrite-user-id"),
+        data: await request.text(),
+        legacy: ["APPWRITE_FUNCTION_TRIGGER", "APPWRITE_FUNCTION_USER_ID", "APPWRITE_FUNCTION_JWT", "APPWRITE_FUNCTION_DATA"].filter((name) => name in env),
         greeting: env.GREETING,
         shared: env.SHARED,
         read: read.status,
@@ -289,7 +290,7 @@ async function seedResource(project, kind, id, sequence, { active = "", timeout 
     $updatedAt: stamp,
     name: id,
     runtime: "node-22",
-    version: "v2",
+    version: "v5",
     runtimeSpecification: "s-1vcpu-512mb",
     buildRuntime: "node-22",
     buildSpecification: "s-1vcpu-512mb",
@@ -499,6 +500,9 @@ try {
     await seedVariable(project, "project", "", "", "project-greeting", "GREETING", "project-greeting");
     await seedVariable(project, "function", "worker-function", "1", "function-greeting", "GREETING", "function-greeting");
   }
+  // A function left on the retired v2 contract (only an old import could store one).
+  await seedResource(projectA, "function", "legacy-v2-function", "1", { active: "legacy-active", document: { version: "v2" } });
+  await seedDeployment(projectA, "function", "legacy-v2-function", "1", "legacy-active", "1");
   await seedResource(projectA, "function", "worker-site", "1", { active: "site-active" });
   await seedResource(projectB, "function", "worker-site", "1", { active: "site-active" });
   await seedRule(projectB, "rule-compute-b", "compute-proof-b.compute.example.com", "function", "worker-function", {
@@ -585,6 +589,7 @@ try {
   assert.equal(syncBody.trigger, "http");
   assert.equal(syncBody.user, "");
   assert.equal(syncBody.data, "payload");
+  assert.deepEqual(syncBody.legacy, [], "no v2 contract variable reaches a function");
   assert.equal(syncBody.greeting, "function-greeting");
   assert.equal(syncBody.shared, "project-value");
   assert.equal(syncBody.read, 200);
@@ -620,6 +625,17 @@ try {
   await seedVariable(projectA, "function", "worker-function", "1", "function-rotation", "ROTATION", "one");
   assert.equal(await calls(), 1, "a changed variable starts a new Dynamic Worker, never the old environment");
   passed("execution_reuses_one_dynamic_worker");
+
+  // --- The v2 function contract is retired: such a function never runs -----------------
+  const legacy = await api(projectA, "POST", "/functions/legacy-v2-function/executions", {
+    status: 404,
+    json: { method: "POST", path: "/hello", body: "payload" },
+  });
+  assert.equal(legacy.body.type, "function_runtime_unsupported", "a v2 function is refused, never run");
+  assert.match(legacy.body.message, /v2 runtime contract/);
+  const legacyExecutions = await api(projectA, "GET", "/functions/legacy-v2-function/executions");
+  assert.equal(legacyExecutions.body.total, 0, "a refused v2 call leaves no execution behind");
+  passed("execution_refuses_v2_contract");
 
   // --- Execution lifecycle: a throwing guest persists a failure ---------------------------
   const failedSync = await api(projectA, "POST", "/functions/worker-function/executions", {

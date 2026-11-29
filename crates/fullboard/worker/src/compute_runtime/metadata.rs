@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use worker::{
-    Env, Request, Result, Url,
+    Env, Result, Url,
     d1::{D1Database, D1Type},
 };
 
@@ -17,14 +17,15 @@ struct Row {
     branch: String,
 }
 
+/// Adds the reference runtime variables to `bindings`. Answers `false`, without
+/// touching them, for a function on the retired v2 contract: fullbase runs only v5
+/// functions, which read their call's trigger, caller and data from the request.
 pub(super) async fn extend_environment(
     db: &D1Database,
     deployment: &Deployment<'_>,
     api_origin: &str,
-    request: &Request,
-    body: &str,
     bindings: &mut Map<String, Value>,
-) -> Result<()> {
+) -> Result<bool> {
     let row = db
         .prepare(
             "SELECT coalesce(nullif(json_extract(p.project_metadata,'$.region'),''),'default') AS region,
@@ -55,6 +56,9 @@ pub(super) async fn extend_environment(
         .ok_or("Compute deployment is no longer ready.")?;
 
     let resource: Value = serde_json::from_str(&row.resource)?;
+    if deployment.kind == "function" && text(&resource, "version") == "v2" {
+        return Ok(false);
+    }
     let details: Value = serde_json::from_str(&row.deployment)?;
     let extra: Value = serde_json::from_str(&row.extra)?;
     let kind = match deployment.kind {
@@ -81,18 +85,6 @@ pub(super) async fn extend_environment(
     ] {
         bindings.insert(format!("APPWRITE_{kind}_{suffix}"), value.into());
     }
-    if kind == "FUNCTION" && text(&resource, "version") == "v2" {
-        let header = |name: &str| request.headers().get(name).ok().flatten().unwrap_or_default();
-        let data = body.to_owned();
-        for (name, value) in [
-            ("APPWRITE_FUNCTION_TRIGGER", header("x-appwrite-trigger")),
-            ("APPWRITE_FUNCTION_USER_ID", header("x-appwrite-user-id")),
-            ("APPWRITE_FUNCTION_JWT", header("x-appwrite-user-jwt")),
-            ("APPWRITE_FUNCTION_DATA", data),
-        ] {
-            bindings.insert(name.to_owned(), value.into());
-        }
-    }
     for (name, value) in [
         ("APPWRITE_VERSION", http::API_VERSION),
         ("APPWRITE_REGION", row.region.as_str()),
@@ -112,7 +104,7 @@ pub(super) async fn extend_environment(
     ] {
         bindings.insert(name.to_owned(), value.into());
     }
-    Ok(())
+    Ok(true)
 }
 
 fn text<'a>(document: &'a Value, field: &str) -> &'a str {

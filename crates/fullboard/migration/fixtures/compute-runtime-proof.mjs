@@ -168,9 +168,10 @@ function functionProgram() {
       return Response.json({
         project: env.APPWRITE_FUNCTION_PROJECT_ID,
         deployment: env.APPWRITE_FUNCTION_DEPLOYMENT,
-        trigger: env.APPWRITE_FUNCTION_TRIGGER,
-        userId: env.APPWRITE_FUNCTION_USER_ID,
-        data: env.APPWRITE_FUNCTION_DATA,
+        trigger: request.headers.get("x-appwrite-trigger"),
+        userId: request.headers.get("x-appwrite-user-id"),
+        data: await request.text(),
+        legacy: ["APPWRITE_FUNCTION_TRIGGER", "APPWRITE_FUNCTION_USER_ID", "APPWRITE_FUNCTION_JWT", "APPWRITE_FUNCTION_DATA"].filter((name) => name in env),
         custom: env.CUSTOM_VAR,
         shared: env.SHARED_VAR,
         method: request.method,
@@ -289,7 +290,7 @@ async function seedResource(project, kind, id, sequence, { active = "", timeout 
     $updatedAt: stamp,
     name: id,
     runtime: "node-22",
-    version: "v2",
+    version: "v5",
     runtimeSpecification: "s-1vcpu-512mb",
     buildRuntime: "node-22",
     buildSpecification: "s-1vcpu-512mb",
@@ -555,6 +556,7 @@ try {
   assert.equal(body.trigger, "http");
   assert.equal(body.userId, "");
   assert.equal(body.data, "payload");
+  assert.deepEqual(body.legacy, [], "no v2 contract variable reaches a function");
   assert.equal(body.custom, "function-value");
   assert.equal(body.shared, "project-value", "resource variables win over project variables");
   assert.equal(body.method, "POST");

@@ -64,6 +64,7 @@ struct Function {
     enabled: u8,
     execute_roles: String,
     revision: String,
+    version: Option<String>,
     deployment: Option<String>,
     deployment_sequence: Option<String>,
     status: Option<String>,
@@ -142,6 +143,7 @@ pub(super) async fn respond(
     let Some(function) = db
         .prepare(
             "SELECT r.source_sequence,r.enabled,r.execute_roles,r.revision,
+                json_extract(r.document,'$.version') AS version,
                 d.id AS deployment,d.source_sequence AS deployment_sequence,d.status
          FROM platform_compute_resources r LEFT JOIN platform_compute_deployments d
            ON (d.project_id,d.resource_kind,d.resource_id,d.resource_sequence,d.id)=
@@ -158,6 +160,15 @@ pub(super) async fn respond(
     else {
         return http::error(404, "function_not_found", "Function with the requested ID could not be found.");
     };
+    // fullbase runs only the v5 contract; a v2 function (only an old import could store
+    // one) is refused here rather than recorded as an execution that never ran.
+    if function.version.as_deref() == Some("v2") {
+        return http::error(
+            404,
+            "function_runtime_unsupported",
+            "This function uses the retired v2 runtime contract. Redeploy it on a v5 runtime.",
+        );
+    }
     let (Some(deployment_id), Some(deployment_sequence)) = (&function.deployment, &function.deployment_sequence) else {
         return http::error(
             404,
