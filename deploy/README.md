@@ -1,7 +1,6 @@
-# Continuous deployment — Workers Builds
+# Continuous deployment
 
-fullbase deploys with [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/):
-each Cloudflare account watches one branch of `mabzadev/fullbase` and rebuilds on every push.
+Every push to `dev` or `main` on `mabzadev/fullbase` deploys automatically:
 
 | Branch | Environment | Account | API (`fullbase`) | Console (`fullbase-admin`) |
 |---|---|---|---|---|
@@ -11,55 +10,60 @@ each Cloudflare account watches one branch of `mabzadev/fullbase` and rebuilds o
 
 Work lands on `dev` first; merging `dev` into `main` deploys production.
 Each environment's public settings are in [`environments/`](environments/). Account IDs and
-D1 database IDs are not stored anywhere in the repository: Workers Builds runs inside the
-account, and `deploy-api.sh` looks up the `fullbase-platform` database by name.
+D1 database IDs are not stored anywhere in the repository.
 
-## What a build does
+## How it runs
 
-| Worker | Build command | Deploy command |
-|---|---|---|
-| `fullbase` | `bash deploy/build-api.sh`: installs Rust 1.99.1, worker-build 0.8.7 and the pinned Wrangler, builds `crates/fullboard/worker/build/` | `bash deploy/deploy-api.sh`: renders [`wrangler.api.toml.in`](wrangler.api.toml.in), applies pending D1 migrations, deploys, checks `/v1/health/version` |
-| `fullbase-admin` | `bash ../../deploy/build-admin.sh`: builds the Console SPA against the environment's API | `bash ../../deploy/deploy-admin.sh`: checks the endpoint baked into the shell, deploys the static assets |
+The deployer is [`watch.sh`](watch.sh), a systemd user timer on **mabzawork** installed by
+[`install-watcher.sh`](install-watcher.sh). Every two minutes it fetches `dev` and `main`;
+when a head moved, it checks that commit out in its own clone
+(`~/.local/share/fullbase-deploy/repo`), then:
 
-A script refuses to run when the pushed branch is not the environment's branch, so a
-misconfigured connection cannot deploy `dev` to production.
+1. builds the API once (`build-api.sh`: Rust 1.99.1, worker-build 0.8.7, pinned Wrangler);
+2. for each environment of the branch: `deploy-api.sh` renders
+   [`wrangler.api.toml.in`](wrangler.api.toml.in) with the account's `fullbase-platform` D1
+   database (looked up by name), applies pending D1 migrations, deploys and checks
+   `/v1/health/version`; then `build-admin.sh` and `deploy-admin.sh` build the Console against
+   that environment's API and deploy it;
+3. posts the result on the commit as the `fullbase/deploy` status (pending, success, failure).
+
+Only commits pushed to `dev` and `main` deploy: pull requests and forks never reach the
+machine. A failed commit is not retried; push a fix. The scripts refuse to deploy an
+environment from another branch (`dev` can never reach production).
+
+Cloudflare access is this machine's Wrangler login; each environment's account ID lives in
+`~/.config/fullbase/<env>/wrangler.production.toml`. The same `build-*.sh` and `deploy-*.sh`
+scripts also run unchanged under Cloudflare Workers Builds, if the repository is later
+connected there (root `/` or `apps/console`, build variable `FULLBASE_ENV`).
 
 ## Which version is deployed
 
-Every deployment is tagged `<branch>-<commit12>` with the message `fullbase <branch> <commit>`.
-Read it in the dashboard (**Workers & Pages → fullbase → Deployments**) or with:
+- On GitHub: the `fullbase/deploy` status on each commit of `dev` and `main`.
+- On Cloudflare: every deployment is tagged `<branch>-<commit12>` with the message
+  `fullbase <branch> <commit>` (**Workers & Pages → fullbase → Deployments**, or
+  `npx wrangler deployments list --name fullbase`).
+- On mabzawork: `~/.local/share/fullbase-deploy/state/<branch>.deployed` and the logs in
+  `~/.local/share/fullbase-deploy/logs/`.
+
+## Operating the watcher
 
 ```sh
-npx wrangler deployments list --name fullbase
-npx wrangler deployments list --name fullbase-admin
+deploy/install-watcher.sh                       # install or update the timer
+systemctl --user list-timers fullbase-deploy.timer
+journalctl --user -u fullbase-deploy.service -n 50
+systemctl --user start fullbase-deploy.service  # check now instead of waiting
+rm ~/.local/share/fullbase-deploy/state/main.failed   # retry a failed main commit
 ```
-
-## Connection settings (one-time, per account)
-
-In **Workers & Pages → fullbase → Settings → Build → Connect**, choose GitHub, the
-`mabzadev/fullbase` repository, then:
-
-| Setting | `fullbase` (API) | `fullbase-admin` (Console) |
-|---|---|---|
-| Branch | `dev` on Mabza, `main` on Vocostar and FullApp | same |
-| Root directory | `/` | `apps/console` |
-| Build command | `bash deploy/build-api.sh` | `bash ../../deploy/build-admin.sh` |
-| Deploy command | `bash deploy/deploy-api.sh` | `bash ../../deploy/deploy-admin.sh` |
-| Build variables | `FULLBASE_ENV` = `mabza`, `vocostar` or `fullapp`; `SKIP_DEPENDENCY_INSTALL` = `1` | `FULLBASE_ENV` = same value |
-| Non-production branch builds | off | off |
-| Build cache | on | on |
-
-The build token needs, in addition to the default permissions, **D1: Edit** (migrations)
-and **Queues: Edit** (the `fullbase-events` consumer).
 
 ## Runtime secrets
 
 `_APP_OPENSSL_KEY_V1`, `_APP_DOMAIN`, `_APP_CONSOLE_DOMAIN`, `_APP_CONSOLE_URL` and
-`_APP_CONSOLE_HOSTNAMES` are set once per account (`wrangler secret put`) and are kept by
-every later deployment. Never rotate `_APP_OPENSSL_KEY_V1` without re-encrypting the data.
+`_APP_CONSOLE_HOSTNAMES` are set once per account and kept by every later deployment
+(copies in `~/.config/fullbase/<env>/secrets.json`). Never rotate `_APP_OPENSSL_KEY_V1`
+without re-encrypting the data.
 
 ## Limits
 
-A Workers Build stops after 20 minutes on 4 vCPU and 8 GB. The build cache only keeps npm and
-bun packages, so every API build installs Rust and worker-build and compiles the whole Worker
-with full LTO from scratch.
+An API build compiles the whole Rust Worker with full LTO: about six minutes from a cold
+cache, less once `~/.local/share/fullbase-deploy/target` is warm. A `main` push deploys the
+two production environments one after the other.
