@@ -17,7 +17,9 @@ REPO_URL=https://github.com/mabzadev/fullbase.git
 GITHUB_REPO=mabzadev/fullbase
 BRANCHES=(dev main)
 mkdir -p "$BASE/state" "$BASE/logs"
-export PATH="$HOME/.cargo/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+node_bin=$(ls -d "$HOME"/.nvm/versions/node/v24*/bin 2>/dev/null | sort -V | tail -1 || true)
+export PATH="${node_bin:+$node_bin:}$HOME/.cargo/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+command -v npm >/dev/null || { echo "npm not found (expected Node 24 under ~/.nvm)" >&2; exit 1; }
 export CARGO_TARGET_DIR="$BASE/target"
 
 exec 9>"$BASE/state/lock"
@@ -50,7 +52,9 @@ for branch in "${BRANCHES[@]}"; do
 
   log="$BASE/logs/$(date -u +%Y%m%dT%H%M%SZ)-$branch-${sha:0:12}.log"
   status "$sha" pending "Deploying $branch to ${envs[*]:-nothing}"
-  if (
+  # Not inside `if`: bash ignores `set -e` in a condition, so a failed step would not stop the run.
+  set +e
+  (
     set -euo pipefail
     git -C "$repo" checkout --quiet --force --detach "$sha"
     git -C "$repo" clean -ffdxq -e node_modules
@@ -65,7 +69,10 @@ for branch in "${BRANCHES[@]}"; do
       bash "$repo/deploy/deploy-api.sh"
       (cd "$repo/apps/console" && bash ../../deploy/build-admin.sh && bash ../../deploy/deploy-admin.sh)
     done
-  ) >"$log" 2>&1; then
+  ) >"$log" 2>&1
+  rc=$?
+  set -e
+  if ((rc == 0)); then
     echo "$sha" >"$BASE/state/$branch.deployed"
     rm -f "$BASE/state/$branch.failed"
     status "$sha" success "Deployed $branch-${sha:0:12} to ${envs[*]}"
