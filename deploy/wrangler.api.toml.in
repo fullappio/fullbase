@@ -15,10 +15,11 @@ preview_urls = false
 # Per-project storage (docs/per-project-storage.md): every new project gets its
 # own store (owner decision).
 _APP_PROJECT_STORAGE = "store"
-# Read replicas per project store (docs/per-project-storage.md §7).
-_APP_STORE_READ_REPLICAS = "16"
-# Replica autoscaling (docs/per-project-storage.md §7): 16 replicas (autoscaling measured, see production-tests.md §5.8).
-_APP_STORE_REPLICAS_MIN = "16"
+# Read replicas per project store: none. Each replica re-read its whole store every
+# minute (about 130,000 rows), which billed Durable Objects rows read with no traffic.
+_APP_STORE_READ_REPLICAS = "0"
+# Replica autoscaling floor (docs/per-project-storage.md §7).
+_APP_STORE_REPLICAS_MIN = "0"
 _APP_STORE_REPLICA_TARGET_RPS = "40"
 _APP_STORE_TIMING = "disabled"
 _APP_STORE_REPLICA_LEASE_MS = "1000"
