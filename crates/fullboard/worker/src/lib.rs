@@ -64,7 +64,7 @@ mod worker_bundle;
 use worker::{Context, Env, Method, Request, Response, Result, event};
 
 use access::{Access, Scope};
-pub use compute_runtime::runtime_gateway_request;
+pub use compute_runtime::{runtime_gateway_request, runtime_gateway_route};
 use http::error;
 
 #[event(connect)]

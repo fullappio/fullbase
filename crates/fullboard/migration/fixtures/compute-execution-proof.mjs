@@ -25,6 +25,7 @@ const stamp = "2026-01-01T00:00:00.000+00:00";
 const scenarios = [];
 const passed = (id) => scenarios.push({ id: "compute-execution-proof:" + id, status: "passed" });
 let outboundRequests = 0;
+const internetRequests = [];
 
 const runtime = new Miniflare(
   convertV4MiniflareOptions({
@@ -102,6 +103,10 @@ const runtime = new Miniflare(
         }
         return new Response("Not found", { status: 404 });
       }
+      if (url.hostname === "egress.example.net") {
+        internetRequests.push({ method: request.method, path: url.pathname + url.search, project: request.headers.get("x-appwrite-project") });
+        return Response.json({ reached: "internet", path: url.pathname });
+      }
       outboundRequests += 1;
       return new Response("Outbound traffic disabled", { status: 503 });
     },
@@ -171,6 +176,10 @@ export default {
       const url = new URL(request.url);
       const api = env.APPWRITE_FUNCTION_API_ENDPOINT;
       const headers = { "x-appwrite-project": env.APPWRITE_FUNCTION_PROJECT_ID, "x-appwrite-key": request.headers.get("x-appwrite-key") };
+      if (url.pathname === "/internet") {
+        const outside = await fetch("https://egress.example.net/hello?from=guest", { headers: { "x-appwrite-project": env.APPWRITE_FUNCTION_PROJECT_ID } });
+        return Response.json({ status: outside.status, body: await outside.json() });
+      }
       if (url.pathname === "/gateway-guards") {
         const other = env.APPWRITE_FUNCTION_PROJECT_ID === "${projectA}" ? "${projectB}" : "${projectA}";
         const rejected = [];
@@ -181,6 +190,8 @@ export default {
           [api + "/projects", headers],
           [new URL(api).origin + "/outside-v1", headers],
           ["http://127.0.0.1:1/v1/users", headers],
+          ["http://169.254.169.254/latest/meta-data", headers],
+          ["http://localhost:8787/v1/users", headers],
         ]) {
           rejected.push((await fetch(target, { headers: supplied })).status);
         }
@@ -789,9 +800,15 @@ try {
 
   const guards = await siteGet("compute-proof-a.compute.example.com", "/gateway-guards");
   assert.equal(guards.status, 200);
-  assert.deepEqual(await guards.json(), { rejected: [403, 403, 403, 403, 403, 403] });
-  assert.equal(outboundRequests, 0, "the runtime gateway never opens an external connection");
+  assert.deepEqual(await guards.json(), { rejected: [403, 403, 403, 403, 403, 403, 403, 403] });
+  assert.equal(outboundRequests, 0, "refused destinations never open an external connection");
   passed("runtime_gateway_denials");
+
+  const internet = await siteGet("compute-proof-a.compute.example.com", "/internet");
+  assert.equal(internet.status, 200);
+  assert.deepEqual(await internet.json(), { status: 200, body: { reached: "internet", path: "/hello" } });
+  assert.deepEqual(internetRequests, [{ method: "GET", path: "/hello?from=guest", project: projectA }]);
+  passed("runtime_gateway_internet_egress");
 
   // --- SSR site execution and request logs ------------------------------------------------
   const site = await siteGet("sites-compute-proof-a.compute.example.com", "/page?x=1");

@@ -61,6 +61,11 @@ export default class Fullboard extends AppwriteApi {}
 export class RuntimeGateway extends WorkerEntrypoint {
   async fetch(request) {
     const { origin, project } = this.ctx.props;
+    // A guest reaches the Internet like an Appwrite function; only its own API host is
+    // routed locally, through the project-scoped checks below.
+    const route = RustWorker.prototype.runtime_gateway_route(request.url, origin);
+    if (route === "internet") return fetch(request);
+    if (route !== "api") return new Response(null, { status: 403 });
     const local = RustWorker.prototype.runtime_gateway_request(request, origin, project);
     return local ? this.ctx.exports.AppwriteApi.fetch(local) : new Response(null, { status: 403 });
   }

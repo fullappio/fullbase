@@ -21,7 +21,7 @@ pub(crate) mod catalog;
 mod gateway;
 mod metadata;
 
-pub use gateway::runtime_gateway_request;
+pub use gateway::{runtime_gateway_request, runtime_gateway_route};
 
 pub(crate) struct Deployment<'a> {
     pub project: &'a str,
