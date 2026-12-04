@@ -5,7 +5,7 @@ Every push to `dev` or `main` on `fullappio/fullbase` deploys automatically:
 | Branch | Environment | Account | API (`fullbase`) | Console (`fullbase-admin`) |
 |---|---|---|---|---|
 | `dev` | development | Mabza | `api.mabza.dev` | `admin.mabza.dev` |
-| `main` | production | Vocostar | `fullbase-api.vocostar.com` | `fullbase-admin.vocostar.com` |
+| `main` | production | Vocostar | `api.vocostar.com` | `admin.vocostar.com` |
 | `main` | production | FullApp | `api.fullapp.dev` | `admin.fullapp.dev` |
 
 Work lands on `dev` first; merging `dev` into `main` deploys production.
