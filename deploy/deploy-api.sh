@@ -24,9 +24,12 @@ wrangler d1 migrations apply fullbase-platform --remote --config "$config"
 deploy_with_retry --config "$config" --tag "$VERSION_TAG" --message "$VERSION_MESSAGE"
 rm -f "$config"
 
-# Smoke check: the custom domain answers with the deployed bundle.
+# Smoke check: the custom domain answers with the deployed bundle. Resolve through Cloudflare's
+# DNS over HTTPS: a new API_HOST queried before it existed stays NXDOMAIN in a local resolver
+# for the zone's negative TTL (30 minutes), which failed the Vocostar move on 2026-12-04.
 for attempt in 1 2 3 4 5 6; do
-  status=$(curl -s -o /dev/null -w '%{http_code}' "https://$API_HOST/v1/health/version" || true)
+  status=$(curl -s -o /dev/null -w '%{http_code}' --doh-url https://cloudflare-dns.com/dns-query \
+    "https://$API_HOST/v1/health/version" || true)
   [[ "$status" == 200 ]] && { echo "deployed $VERSION_TAG to https://$API_HOST"; exit 0; }
   sleep 5
 done

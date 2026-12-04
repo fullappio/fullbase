@@ -2,7 +2,7 @@
 date: 2026-12-04
 type: amelioration
 cible: deploy/deploy-api.sh (contrôle de fumée après déploiement)
-statut: ouvert
+statut: integre
 ---
 
 ## Observation
@@ -29,3 +29,8 @@ d'hôte vient de changer.
 
 Un changement de `API_HOST` déployé juste après une requête sur le nouveau nom
 passe le contrôle de fumée du premier coup.
+
+## Suite
+
+Intégré le 4 décembre 2026 : `deploy/deploy-api.sh` résout le contrôle de fumée
+par `--doh-url https://cloudflare-dns.com/dns-query`.
