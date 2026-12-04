@@ -1,8 +1,23 @@
-import { describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
   shouldRedirectGuestToSignIn,
   shouldRedirectToConsoleMfa,
 } from '@/components/global/auth/RequireAuth'
+
+// The redirect rules read the active Console profile, which looks at
+// `localStorage` whenever `window` exists. Bun runs every test file in one
+// process, and an earlier file can leave a `window` without `localStorage`.
+// Run these checks as the server does, without `window`, and put it back.
+const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+
+beforeAll(() => {
+  Reflect.deleteProperty(globalThis, 'window')
+})
+
+afterAll(() => {
+  if (previousWindow)
+    Object.defineProperty(globalThis, 'window', previousWindow)
+})
 
 describe('native OAuth2 relay auth redirects', () => {
   test('keeps the success and failure relays on the page for guests', () => {

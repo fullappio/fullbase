@@ -11,7 +11,9 @@ Les tests unitaires de la Console dépendent de l'ordre des fichiers. Avec
 `bun test --randomize --seed=<n> tests/unit`, plusieurs tests échouent selon la
 graine : `AddSmtpDomainWizard claim step` (corrigé le 4 décembre 2026),
 `isInitRecapPromoPath` (graines 4 et 7), `GitHub Education entry points` et
-`resolveMagicUrlRedirect` (graine 20). L'ordre du runner GitHub diffère de
+`resolveMagicUrlRedirect` (graine 20), et `native OAuth2 relay auth redirects`
+(corrigé le 4 décembre 2026 : un fichier précédent laissait `window` sans
+`localStorage`). L'ordre du runner GitHub diffère de
 l'ordre local : le premier a fait échouer le CI alors que tout passait en local.
 
 ## Contexte
