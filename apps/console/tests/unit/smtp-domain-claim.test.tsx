@@ -121,7 +121,12 @@ describe('AddSmtpDomainWizard claim step', () => {
     const view = render(createElement(AddSmtpDomainWizard))
 
     act(() => typeDomain('mail.example.com'))
-    fireEvent.click(view.getByText('Add'))
+    // The rule create rejects asynchronously. Let act flush the updates that
+    // follow: outside act they go through React's scheduler, which an earlier
+    // test file may have loaded against a happy-dom window that is now closed.
+    await act(async () => {
+      fireEvent.click(view.getByText('Add'))
+    })
 
     expect(await view.findByText('Verify domain ownership')).toBeTruthy()
     expect(
@@ -131,7 +136,9 @@ describe('AddSmtpDomainWizard claim step', () => {
     ).toBeTruthy()
     expect(view.getAllByText('_appwrite.mail').length).toBeGreaterThan(0)
 
-    fireEvent.click(view.getByText('Verify'))
+    await act(async () => {
+      fireEvent.click(view.getByText('Verify'))
+    })
     await view.findByRole('alert')
     expect(creates).toEqual(['mail.example.com', 'mail.example.com'])
   })
