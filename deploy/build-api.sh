@@ -10,14 +10,19 @@
 RUST_TOOLCHAIN=1.99.1
 WORKER_BUILD_VERSION=0.8.7
 
-export PATH="$HOME/.cargo/bin:$PATH"
+# worker-build lives in its own root: another project on the same machine may
+# keep a different version in ~/.cargo/bin, and a reinstall over it would flip
+# both projects' builds on every run.
+WORKER_BUILD_ROOT=${WORKER_BUILD_ROOT:-$HOME/.local/share/fullbase-deploy/tools}
+
+export PATH="$WORKER_BUILD_ROOT/bin:$HOME/.cargo/bin:$PATH"
 if ! rustup --version >/dev/null 2>&1; then
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN" --target wasm32-unknown-unknown
 fi
 rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
 if [[ "$(worker-build --version 2>/dev/null || true)" != *"$WORKER_BUILD_VERSION"* ]]; then
-  cargo +"$RUST_TOOLCHAIN" install worker-build --version "$WORKER_BUILD_VERSION" --locked
+  cargo +"$RUST_TOOLCHAIN" install worker-build --version "$WORKER_BUILD_VERSION" --locked --root "$WORKER_BUILD_ROOT"
 fi
 
 npm --prefix "$WORKER" ci --no-audit --no-fund
