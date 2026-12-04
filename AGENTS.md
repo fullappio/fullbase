@@ -336,7 +336,7 @@ an existing audit to match new code; add the new evidence and cite it.
 
 ### Suivi des tickets
 
-Issues GitHub de `mabzadev/fullbase`, via `gh`. Voir `docs/agents/issue-tracker.md`.
+Issues GitHub de `fullappio/fullbase`, via `gh`. Voir `docs/agents/issue-tracker.md`.
 
 ### Étiquettes de triage
 

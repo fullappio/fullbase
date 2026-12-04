@@ -1,6 +1,6 @@
 # Continuous deployment
 
-Every push to `dev` or `main` on `mabzadev/fullbase` deploys automatically:
+Every push to `dev` or `main` on `fullappio/fullbase` deploys automatically:
 
 | Branch | Environment | Account | API (`fullbase`) | Console (`fullbase-admin`) |
 |---|---|---|---|---|

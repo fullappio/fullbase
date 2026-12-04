@@ -2,7 +2,7 @@
 
 Les tickets et les spécifications de ce dépôt sont enregistrés comme tickets GitHub. Utilisez la CLI `gh` pour toutes les opérations.
 
-> **Dépôt :** `mabzadev/fullbase` (remote `origin`). Ne rebranchez jamais `appwrite/appwrite`
+> **Dépôt :** `fullappio/fullbase` (remote `origin`). Ne rebranchez jamais `appwrite/appwrite`
 > (référence en lecture seule ; ses PR et issues ne sont pas celles de fullboard).
 
 

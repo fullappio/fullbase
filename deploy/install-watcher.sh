@@ -24,7 +24,7 @@ EOF
 
 cat >"$units/fullbase-deploy.timer" <<EOF
 [Unit]
-Description=Check mabzadev/fullbase for new commits on dev and main every two minutes
+Description=Check fullappio/fullbase for new commits on dev and main every two minutes
 
 [Timer]
 OnBootSec=2min
@@ -37,7 +37,7 @@ EOF
 
 if [[ "${1:-}" == "--mark-deployed" ]]; then
   for branch in dev main; do
-    git ls-remote https://github.com/mabzadev/fullbase.git "refs/heads/$branch" | cut -f1 >"$base/state/$branch.deployed"
+    git ls-remote https://github.com/fullappio/fullbase.git "refs/heads/$branch" | cut -f1 >"$base/state/$branch.deployed"
   done
 fi
 

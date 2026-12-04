@@ -2,7 +2,7 @@
 # Continuous deployment of fullbase from this machine (mabzawork).
 #
 # Run every two minutes by the systemd user timer that deploy/install-watcher.sh installs.
-# For each branch of https://github.com/mabzadev/fullbase (`dev`, `main`) whose head moved,
+# For each branch of https://github.com/fullappio/fullbase (`dev`, `main`) whose head moved,
 # it checks the commit out in its own clone, builds the API once, then deploys the API and
 # the Console to every environment of that branch (deploy/environments/*.env, BRANCH=...).
 # Only pushed commits on those two branches deploy: pull requests and forks never do.
@@ -13,8 +13,8 @@
 set -euo pipefail
 
 BASE=${FULLBASE_DEPLOY_HOME:-$HOME/.local/share/fullbase-deploy}
-REPO_URL=https://github.com/mabzadev/fullbase.git
-GITHUB_REPO=mabzadev/fullbase
+REPO_URL=https://github.com/fullappio/fullbase.git
+GITHUB_REPO=fullappio/fullbase
 BRANCHES=(dev main)
 mkdir -p "$BASE/state" "$BASE/logs"
 node_bin=$(ls -d "$HOME"/.nvm/versions/node/v24*/bin 2>/dev/null | sort -V | tail -1 || true)
