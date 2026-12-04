@@ -297,8 +297,6 @@ export const ANALYTICS_ACTIONS = {
   'firewall-spider-promo-modal-learn-more':
     'Firewall Spider Promo Modal Learn More Clicked',
   'firewall-spider-promo-sound': 'Firewall Spider Promo Sound Toggled',
-  'github-star-wizard-star': 'GitHub Star Wizard Star Clicked',
-  'github-star-wizard-skip': 'GitHub Star Wizard Skip Clicked',
   'create-table': 'Create Table Clicked',
   'create-row': 'Create Row Clicked',
   'create-bucket': 'Create Bucket Clicked',

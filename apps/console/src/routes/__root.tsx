@@ -40,7 +40,6 @@ import { DebugMenuMount } from '@/components/global/providers/DebugMenuMount'
 import { PromoBannerProvider } from '@/components/global/providers/PromoBanner'
 import { CookieConsentProvider } from '@/components/global/providers/CookieConsent'
 import { CommunitySupportPromptProvider } from '@/components/global/providers/CommunitySupportPromptProvider'
-import { GithubStarPromptProvider } from '@/components/global/providers/GithubStarPromptProvider'
 import { PasswordBreachCurtain } from '@/components/global/shared/PasswordBreachCurtain'
 import { DebugModeProvider } from '@/components/global/providers/DebugMode'
 import { ScreenshotModeProvider } from '@/components/global/providers/ScreenshotMode'
@@ -720,9 +719,6 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                                 <RootAppProviders>{children}</RootAppProviders>
                                 <ClientOnly>
                                   <CommunitySupportPromptProvider />
-                                </ClientOnly>
-                                <ClientOnly>
-                                  <GithubStarPromptProvider />
                                 </ClientOnly>
                                 <ClientOnly>
                                   <PasswordBreachCurtain />

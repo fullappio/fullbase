@@ -39,7 +39,6 @@ export const INIT_RECAP_PROMO_BANNER_ID = 'init-recap-promo-2026-09'
 export const NATIVE_OAUTH_PROMO_BANNER_ID = 'native-oauth-promo-2026-09'
 export const FIREWALL_PROMO_BANNER_ID = 'firewall-promo-2026-09'
 export const FIREWALL_SPIDER_PROMO_BANNER_ID = 'firewall-spider-promo-2026-10'
-export const GITHUB_STAR_WIZARD_BANNER_ID = 'github-star-wizard-2026'
 export const MCP1_LAUNCH_BANNER_ID = 'mcp1-launch-2026-11'
 export const FIREWALL_MOVED_BANNER_ID = 'firewall-moved-2026-11'
 
@@ -168,14 +167,6 @@ export const FIREWALL_SPIDER_PROMO_BANNER_END_MS = Date.UTC(
   999,
 )
 
-/**
- * GitHub star wizard: evergreen (no campaign end), gated by visit-day
- * tracking in `console.githubStarVisitDays` rather than by schedule
- * (inclusive, UTC).
- */
-export const GITHUB_STAR_WIZARD_START_MS = Date.UTC(2026, 10, 2, 0, 0, 0, 0)
-export const GITHUB_STAR_WIZARD_END_MS = Date.UTC(2099, 11, 31, 23, 59, 59, 999)
-
 /** MCP1 launch: three days from launch day, 9–11 Nov 2026 (inclusive, UTC). */
 export const MCP1_LAUNCH_BANNER_START_MS = Date.UTC(2026, 10, 9, 0, 0, 0, 0)
 export const MCP1_LAUNCH_BANNER_END_MS = Date.UTC(
@@ -284,15 +275,6 @@ export const CONSOLE_BANNERS: readonly ConsoleBannerDefinition[] = [
     endMs: FIREWALL_SPIDER_PROMO_BANNER_END_MS,
     cloudOnly: true,
     event: 'firewall-spider-promo-block',
-  },
-  {
-    id: GITHUB_STAR_WIZARD_BANNER_ID,
-    title: 'Star Appwrite on GitHub',
-    scope: 'console',
-    placement: 'fullscreen',
-    startMs: GITHUB_STAR_WIZARD_START_MS,
-    endMs: GITHUB_STAR_WIZARD_END_MS,
-    event: 'github-star-wizard-star',
   },
   {
     id: MCP1_LAUNCH_BANNER_ID,
