@@ -122,7 +122,6 @@ interface CsvImportBoxProps {
 }
 
 export function CsvImportBox({ projectId }: CsvImportBoxProps) {
-  const t = useT()
   const { sessionImportIds, dismissedImportIds, dismissImport } =
     useSessionMigrations(projectId)
   const { migrations } = useCsvImportMigrations(projectId, sessionImportIds)

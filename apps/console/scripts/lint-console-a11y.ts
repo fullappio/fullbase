@@ -322,29 +322,6 @@ function skipTemplate(source: string, index: number): number {
   return i
 }
 
-function skipRegex(source: string, index: number): number {
-  let i = index + 1
-  let inClass = false
-  while (i < source.length) {
-    const char = source[i]
-    if (char === '\\') {
-      i += 2
-      continue
-    }
-    if (char === '[') inClass = true
-    else if (char === ']') inClass = false
-    else if (char === '/' && !inClass) {
-      i += 1
-      while (i < source.length && /[a-z]/i.test(source[i])) i += 1
-      return i
-    } else if (char === '\n') {
-      return index + 1
-    }
-    i += 1
-  }
-  return i
-}
-
 /** Skip a balanced `{...}` or similar pair, ignoring strings and comments. */
 function scanBalanced(
   source: string,
@@ -438,7 +415,6 @@ function looksLikeJsxStart(source: string, index: number): boolean {
 function parseAttributes(
   source: string,
   index: number,
-  tagName: string,
 ): { attributes: JsxAttribute[]; end: number; selfClosing: boolean } {
   const attributes: JsxAttribute[] = []
   let i = index
@@ -577,7 +553,7 @@ function parseJsxDocument(source: string): JsxTag[] {
       i = JSX_NAME.lastIndex
     }
 
-    const { attributes, end, selfClosing } = parseAttributes(source, i, name)
+    const { attributes, end, selfClosing } = parseAttributes(source, i)
     const tag: JsxTag = {
       name,
       start: index,

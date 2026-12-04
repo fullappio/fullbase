@@ -478,7 +478,7 @@ export function CreateGitDeploymentModal({
             </>
           )}
         </div>
-        {unsupportedError && (
+        {unsupportedError != null && (
           <div className="border-t border-border px-6 py-4">
             <Alert className="border-amber-500/30 bg-amber-500/5">
               <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />

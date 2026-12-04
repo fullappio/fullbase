@@ -7,7 +7,7 @@
  */
 
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Query, type Models } from '@appwrite.io/console'
+import { Query, ScheduleResourceType, type Models } from '@appwrite.io/console'
 import { sdk } from '@/lib/appwrite/sdk'
 import { DEFAULT_STALE_TIME } from './constants'
 
@@ -116,12 +116,13 @@ export function useCreateSchedule(projectId: string | null | undefined) {
 
       return await sdk.forConsole.projects.createSchedule({
         projectId,
-        resourceType: input.resourceType,
+        resourceType: input.resourceType as ScheduleResourceType,
         resourceId: input.resourceId.trim(),
         schedule: input.schedule?.trim() || undefined,
         interval: input.interval ?? 0,
         active: input.active ?? false,
-        data: input.data,
+        // The form has already checked that the text is JSON.
+        data: input.data ? (JSON.parse(input.data) as object) : undefined,
       })
     },
     onSuccess: async () => {

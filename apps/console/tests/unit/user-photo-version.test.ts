@@ -18,7 +18,9 @@ describe('user photo version', () => {
   })
 
   test('bumping notifies subscribers with the new version', () => {
-    const previousWindow = (globalThis as { window?: unknown }).window
+    // Restore the descriptor, not the value: a `window` left at `undefined`
+    // still answers `'window' in globalThis` for later test files.
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
     ;(globalThis as { window?: unknown }).window = new EventTarget()
     try {
       const seen: number[] = []
@@ -35,7 +37,11 @@ describe('user photo version', () => {
       bumpUserPhotoVersion()
       expect(seen).toEqual([before + 1])
     } finally {
-      ;(globalThis as { window?: unknown }).window = previousWindow
+      if (previousWindow) {
+        Object.defineProperty(globalThis, 'window', previousWindow)
+      } else {
+        Reflect.deleteProperty(globalThis, 'window')
+      }
     }
   })
 })

@@ -8,19 +8,20 @@ import {
 } from '@/lib/react-query/hooks/user-security'
 import { pageTitle } from '@/lib/utils/page-title'
 
+type LoaderData = { user?: { name?: string; email?: string } }
+
 export const Route = createFileRoute(
   '/_public/projects/$projectId/auth/users/$userId/security',
 )({
-  head: ({ loaderData }) => ({
-    meta: [
-      {
-        title: pageTitle(
-          loaderData?.user?.name ?? loaderData?.user?.email ?? 'User',
-          'Auth',
-        ),
-      },
-    ],
-  }),
+  head: ({ loaderData }) => {
+    // The router infers this loader's data as `never`; name the shape it returns.
+    const user = (loaderData as LoaderData | undefined)?.user
+    return {
+      meta: [
+        { title: pageTitle(user?.name ?? user?.email ?? 'User', 'Auth') },
+      ],
+    }
+  },
   loader: async ({ params, context }) => {
     // Only run on client side (SDK requires browser environment)
     if (typeof window === 'undefined') {

@@ -323,7 +323,7 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
       !!tabs && tabs.length > 0 && tabs.every((tab) => !!tab.to)
     const tabListId = useId()
     const tabPanelId = `${tabListId}-panel`
-    const tabDomId = (tab: Tab) => `${tabListId}-tab-${tab.id}`
+    const tabDomId = (tabId: string) => `${tabListId}-tab-${tabId}`
     const tabsLabel =
       typeof title === 'string' && title ? title : 'Sections'
 
@@ -416,7 +416,7 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
               ? { 'aria-current': isActive ? ('page' as const) : undefined }
               : {
                   role: 'tab' as const,
-                  id: tabDomId(tab),
+                  id: tabDomId(tab.id),
                   'aria-selected': isActive,
                   // Only point at a panel that this component actually renders.
                   'aria-controls': tabPanel ? tabPanelId : undefined,

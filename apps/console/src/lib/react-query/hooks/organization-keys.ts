@@ -1,49 +1,34 @@
 import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient, queryOptions } from '@tanstack/react-query'
-import { ID, type ProjectKeyScopes } from '@appwrite.io/console'
+import { ID, OrganizationKeyScopes } from '@appwrite.io/console'
 import { sdk } from '@/lib/appwrite/sdk'
 import { LONG_STALE_TIME } from './constants'
 import { mapApiKeysFromResponse } from './projects'
 
-/**
- * Project keys managed through the organization API.
- *
- * Routes: `/v1/organization/projects/:projectId/keys`. The Console SDK exposes
- * them on the organization service, which sends `X-Appwrite-Organization`.
- */
-export async function fetchOrganizationApiKeys(
-  organizationId: string,
-  projectId: string,
-) {
-  if (!organizationId || !projectId) {
-    throw new Error('Organization ID and project ID are required')
+export async function fetchOrganizationApiKeys(organizationId: string) {
+  if (!organizationId) {
+    throw new Error('Organization ID is required')
   }
-  return sdk.forConsole
-    .organization(organizationId)
-    .listProjectKeys({ projectId, total: true })
+  return sdk.forConsole.organization(organizationId).listKeys({ total: true })
 }
 
 export async function fetchOrganizationApiKey(
   organizationId: string,
-  projectId: string,
   keyId: string,
 ) {
-  if (!organizationId || !projectId || !keyId) {
-    throw new Error('Organization ID, project ID and API key ID are required')
+  if (!organizationId || !keyId) {
+    throw new Error('Organization ID and API key ID are required')
   }
-  return sdk.forConsole
-    .organization(organizationId)
-    .getProjectKey({ projectId, keyId })
+  return sdk.forConsole.organization(organizationId).getKey({ keyId })
 }
 
 export function organizationApiKeysQueryOptions(
   organizationId: string | null | undefined,
-  projectId: string | null | undefined,
 ) {
   return queryOptions({
-    queryKey: ['apiKeys', 'organization', organizationId, projectId],
-    queryFn: () => fetchOrganizationApiKeys(organizationId!, projectId!),
-    enabled: !!organizationId && !!projectId,
+    queryKey: ['apiKeys', 'organization', organizationId],
+    queryFn: () => fetchOrganizationApiKeys(organizationId!),
+    enabled: !!organizationId,
     staleTime: LONG_STALE_TIME,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -57,7 +42,6 @@ export type OrganizationApiKeysResponseRaw = Awaited<
 
 export function useOrganizationApiKeys(
   organizationId: string | undefined,
-  projectId: string | undefined,
   options?: { initialData?: OrganizationApiKeysResponseRaw | null },
 ) {
   const {
@@ -66,7 +50,7 @@ export function useOrganizationApiKeys(
     error,
     refetch,
   } = useQuery({
-    ...organizationApiKeysQueryOptions(organizationId, projectId),
+    ...organizationApiKeysQueryOptions(organizationId),
     initialData: options?.initialData ?? undefined,
     initialDataUpdatedAt: options?.initialData ? 1 : 0,
   })
@@ -86,7 +70,6 @@ export function useOrganizationApiKeys(
 
 export function useCreateOrganizationApiKey(
   organizationId: string | null | undefined,
-  projectId: string | null | undefined,
 ) {
   const queryClient = useQueryClient()
 
@@ -100,25 +83,22 @@ export function useCreateOrganizationApiKey(
       scopes?: string[]
       expire?: string
     }) => {
-      if (!organizationId || !projectId) {
-        throw new Error('Organization ID and project ID are required')
+      if (!organizationId) {
+        throw new Error('Organization ID is required')
       }
       if (!name.trim()) {
         throw new Error('API key name is required')
       }
-      return await sdk.forConsole
-        .organization(organizationId)
-        .createProjectKey({
-          projectId,
-          keyId: ID.unique(),
-          name: name.trim(),
-          scopes: (scopes ?? []) as ProjectKeyScopes[],
-          expire,
-        })
+      return await sdk.forConsole.organization(organizationId).createKey({
+        keyId: ID.unique(),
+        name: name.trim(),
+        scopes: (scopes ?? []) as OrganizationKeyScopes[],
+        expire,
+      })
     },
     onSuccess: async () => {
       await queryClient.refetchQueries({
-        queryKey: ['apiKeys', 'organization', organizationId, projectId],
+        queryKey: ['apiKeys', 'organization', organizationId],
       })
     },
   })
@@ -126,7 +106,6 @@ export function useCreateOrganizationApiKey(
 
 export function useUpdateOrganizationApiKey(
   organizationId: string | null | undefined,
-  projectId: string | null | undefined,
 ) {
   const queryClient = useQueryClient()
 
@@ -142,8 +121,8 @@ export function useUpdateOrganizationApiKey(
       scopes?: string[]
       expire?: string
     }) => {
-      if (!organizationId || !projectId) {
-        throw new Error('Organization ID and project ID are required')
+      if (!organizationId) {
+        throw new Error('Organization ID is required')
       }
       if (!keyId) {
         throw new Error('API key ID is required')
@@ -151,19 +130,16 @@ export function useUpdateOrganizationApiKey(
       if (!name.trim()) {
         throw new Error('API key name is required')
       }
-      return await sdk.forConsole
-        .organization(organizationId)
-        .updateProjectKey({
-          projectId,
-          keyId,
-          name: name.trim(),
-          scopes: (scopes ?? []) as ProjectKeyScopes[],
-          expire,
-        })
+      return await sdk.forConsole.organization(organizationId).updateKey({
+        keyId,
+        name: name.trim(),
+        scopes: (scopes ?? []) as OrganizationKeyScopes[],
+        expire,
+      })
     },
     onSuccess: async () => {
       await queryClient.refetchQueries({
-        queryKey: ['apiKeys', 'organization', organizationId, projectId],
+        queryKey: ['apiKeys', 'organization', organizationId],
       })
     },
   })
@@ -171,25 +147,24 @@ export function useUpdateOrganizationApiKey(
 
 export function useDeleteOrganizationApiKey(
   organizationId: string | null | undefined,
-  projectId: string | null | undefined,
 ) {
   const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: async (keyId: string) => {
-      if (!organizationId || !projectId) {
-        throw new Error('Organization ID and project ID are required')
+      if (!organizationId) {
+        throw new Error('Organization ID is required')
       }
       if (!keyId) {
         throw new Error('API key ID is required')
       }
-      return await sdk.forConsole
-        .organization(organizationId)
-        .deleteProjectKey({ projectId, keyId })
+      return await sdk.forConsole.organization(organizationId).deleteKey({
+        keyId,
+      })
     },
     onSuccess: async () => {
       await queryClient.refetchQueries({
-        queryKey: ['apiKeys', 'organization', organizationId, projectId],
+        queryKey: ['apiKeys', 'organization', organizationId],
         type: 'all',
       })
     },

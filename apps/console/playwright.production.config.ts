@@ -33,7 +33,7 @@ const config: PlaywrightTestConfig = {
     ...devices['Desktop Chrome'],
     baseURL: consoleUrl,
     viewport: E2E_VIEWPORT,
-    screen: E2E_VIEWPORT,
+    contextOptions: { screen: E2E_VIEWPORT },
     actionTimeout: 30_000,
     navigationTimeout: 60_000,
     trace: 'retain-on-failure',

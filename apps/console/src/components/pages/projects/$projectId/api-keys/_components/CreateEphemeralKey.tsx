@@ -116,7 +116,7 @@ export function CreateEphemeralKey({
         <div className="border-t border-border" />
 
         <div className="px-6 pb-4 pt-0">
-          {phase === 'form' || phase === 'creating' ? (
+          {phase !== 'success' ? (
             <div className="space-y-4">
               <div className="space-y-2">
                 <Label>{t('Scopes')}</Label>
